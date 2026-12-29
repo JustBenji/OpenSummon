@@ -1,0 +1,8 @@
+<Bindings>
+  <Binding name="OPENSUMMON_TOGGLE" header="OPENSUMMON" category="ADDONS">
+    if OpenSummon and OpenSummon.MainWindow and OpenSummon.MainWindow.Toggle then
+      OpenSummon.MainWindow.Toggle()
+    end
+  </Binding>
+  <Binding name="CLICK OpenSummonCastButton:LeftButton" category="ADDONS"/>
+</Bindings>

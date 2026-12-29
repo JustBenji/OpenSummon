@@ -1,4 +1,4 @@
-// OpenSummon Lua unit & integration test suite powered by fengari.
+// OpenSummon Lua unit & 2-client E2E test suite powered by fengari.
 // Loads the REAL production .lua files from OpenSummon/OpenSummon/ in exact TOC order.
 
 import fs from "node:fs";
@@ -23,7 +23,7 @@ function readTocFiles() {
     .map((rel) => path.join(ADDON_DIR, rel.replace(/\\/g, path.sep)));
 }
 
-function createLuaState() {
+function createLuaState(initOverridesLua = "") {
   const L = lauxlib.luaL_newstate();
   lualib.luaL_openlibs(L);
 
@@ -34,20 +34,50 @@ function createLuaState() {
       playerName = "Test Warlock",
       faction = "Horde",
       realm = "EU-PvE",
+      guid = "Player-4454-00001234",
       zone = "Orgrimmar",
       subZone = "",
+      mapID = 1454,
+      mapType = 3,
+      mapX = 0.452,
+      mapY = 0.638,
       shards = 10,
       dead = false,
       combat = false,
+      inInstance = false,
+      instanceType = "none",
+      onTaxi = false,
+      afk = false,
+      mounted = false,
+      inGroup = false,
+      inRaid = false,
+      isLeader = true,
+      isAssist = false,
+      groupMembers = {},
+      interactInRange = true,
+      playerTradeMoney = 0,
+      summonTimeLeft = 120,
+      summonSummoner = "Test Warlock",
+      sendAddonResult = 0,
       restricted = {},
       secretSet = {},
       sentAddon = {},
       sentChat = {},
       invited = {},
+      uninvited = {},
+      initiatedTrade = {},
+      leftParty = 0,
       acceptedGroup = 0,
       confirmedSummon = 0,
       chatOpened = {},
+      tellsOpened = {},
+      soundsPlayed = {},
+      flashedIcon = 0,
+      popups = {},
+      hiddenPopups = {},
       prints = {},
+      joinedAttempts = {},
+      refusedChannels = {},
       channels = {
         ["OpenSummonH"] = 7,
         ["WuberRideH"] = 8,
@@ -63,20 +93,114 @@ function createLuaState() {
         [1] = "General",
       },
       frames = {},
+      textures = {},
     }
+
+    Enum = {
+      AddOnRestrictionType = {
+        Combat = 0,
+        Encounter = 1,
+        ChallengeMode = 2,
+        PvPMatch = 3,
+        Map = 4,
+      },
+      SendAddonMessageResult = {
+        Success = 0,
+        AddonMessageThrottle = 3,
+        ChannelThrottle = 8,
+      },
+    }
+
+    SOUNDKIT = {
+      TELL_MESSAGE = 3081,
+      IG_PLAYER_INVITE = 880,
+      READY_CHECK = 8960,
+      IG_QUEST_LIST_COMPLETE = 878,
+      IG_QUEST_LIST_CLOSE = 876,
+    }
+
+    ERR_TRADE_COMPLETE = "Trade complete."
 
     function GetTime() return MockState.time end
     function time() return MockState.epoch end
-    function UnitName(u) if u == "player" then return MockState.playerName end return nil end
+    function UnitName(u)
+      if u == "player" then return MockState.playerName end
+      if u == "NPC" then return MockState.npcName, MockState.npcRealm end
+      for i = 1, #MockState.groupMembers do
+        local m = MockState.groupMembers[i]
+        if m.unit == u then return m.name, m.realm end
+      end
+      return nil
+    end
+    function UnitGUID(u) if u == "player" then return MockState.guid end return nil end
     function UnitFactionGroup(u) return MockState.faction, MockState.faction end
     function UnitClass(u) return "Warlock", "WARLOCK" end
     function UnitIsDeadOrGhost(u) return MockState.dead end
+    function UnitIsConnected(u)
+      for i = 1, #MockState.groupMembers do
+        local m = MockState.groupMembers[i]
+        if m.unit == u then return m.connected ~= false end
+      end
+      return true
+    end
+    function UnitOnTaxi(u) return MockState.onTaxi end
+    function UnitIsAFK(u) return MockState.afk end
+    function IsInInstance() return MockState.inInstance, MockState.instanceType end
+    function IsMounted() return MockState.mounted end
+    function IsInGroup() return MockState.inGroup end
+    function IsInRaid() return MockState.inRaid end
+    function GetNumGroupMembers()
+      if not MockState.inGroup and not MockState.inRaid then return 0 end
+      return #MockState.groupMembers + 1
+    end
+    function UnitIsGroupLeader(u) return MockState.isLeader end
+    function UnitIsGroupAssistant(u) return MockState.isAssist end
+    function GetRaidRosterInfo(idx)
+      local m = MockState.groupMembers[idx]
+      if not m then return nil end
+      local full = m.realm and (m.name .. "-" .. m.realm) or m.name
+      return full, m.rank or 0, 1, 60, "Warlock", "WARLOCK", MockState.zone, m.connected ~= false
+    end
     function GetRealmName() return MockState.realm end
     function GetRealZoneText() return MockState.zone end
     function GetSubZoneText() return MockState.subZone end
     function GetItemCount(id) if id == 6265 then return MockState.shards end return 0 end
     function InCombatLockdown() return MockState.combat end
     function issecretvalue(v) return MockState.secretSet[v] == true end
+    function CheckInteractDistance(unit, dist) return MockState.interactInRange end
+    function InitiateTrade(unit) MockState.initiatedTrade[#MockState.initiatedTrade + 1] = unit end
+    function GetPlayerTradeMoney() return MockState.playerTradeMoney end
+    function PlaySound(id, ch) MockState.soundsPlayed[#MockState.soundsPlayed + 1] = id end
+    function FlashClientIcon() MockState.flashedIcon = MockState.flashedIcon + 1 end
+    function GetCursorPosition() return 100, 100 end
+
+    C_Item = {
+      GetItemCount = function(id) if id == 6265 then return MockState.shards end return 0 end
+    }
+
+    C_Spell = {
+      GetSpellName = function(id)
+        if id == 698 then return "Ritual of Summoning" end
+        return nil
+      end
+    }
+
+    C_Map = {
+      GetBestMapForUnit = function(u)
+        if u == "player" then return MockState.mapID end
+        return nil
+      end,
+      GetMapInfo = function(mapID)
+        if not mapID or mapID <= 0 then return nil end
+        return { mapID = mapID, mapType = MockState.mapType, name = MockState.zone }
+      end,
+      GetPlayerMapPosition = function(mapID, unit)
+        if not mapID or mapID <= 0 or MockState.mapX == nil then return nil end
+        return {
+          GetXY = function() return MockState.mapX, MockState.mapY end
+        }
+      end,
+    }
 
     C_RestrictedActions = {
       IsAddOnRestrictionActive = function(code)
@@ -90,21 +214,39 @@ function createLuaState() {
         MockState.sentAddon[#MockState.sentAddon + 1] = {
           prefix = prefix, msg = msg, chatType = chatType, target = target
         }
-        return 0
+        return MockState.sendAddonResult
+      end,
+      SendChatMessage = function(msg, chatType, lang, chanId)
+        MockState.sentChat[#MockState.sentChat + 1] = {
+          msg = msg, chatType = chatType, chanId = chanId
+        }
       end,
     }
 
     C_PartyInfo = {
       InviteUnit = function(name)
         MockState.invited[#MockState.invited + 1] = name
-      end
+      end,
+      LeaveParty = function()
+        MockState.leftParty = MockState.leftParty + 1
+        MockState.inGroup = false
+        MockState.inRaid = false
+      end,
     }
     function InviteUnit(name) MockState.invited[#MockState.invited + 1] = name end
+    function UninviteUnit(name) MockState.uninvited[#MockState.uninvited + 1] = name end
     function AcceptGroup() MockState.acceptedGroup = MockState.acceptedGroup + 1 end
+    function LeaveParty() C_PartyInfo.LeaveParty() end
+
     C_SummonInfo = {
-      ConfirmSummon = function() MockState.confirmedSummon = MockState.confirmedSummon + 1 end
+      ConfirmSummon = function() MockState.confirmedSummon = MockState.confirmedSummon + 1 end,
+      GetSummonConfirmTimeLeft = function() return MockState.summonTimeLeft end,
+      GetSummonConfirmSummoner = function() return MockState.summonSummoner end,
     }
-    function ConfirmSummon() MockState.confirmedSummon = MockState.confirmedSummon + 1 end
+    function ConfirmSummon() C_SummonInfo.ConfirmSummon() end
+
+    function StaticPopup_FindVisible(which) return MockState.popups[which] end
+    function StaticPopup_Hide(which) MockState.hiddenPopups[#MockState.hiddenPopups + 1] = which end
 
     function GetChannelName(q)
       if type(q) == "number" then
@@ -117,6 +259,10 @@ function createLuaState() {
       return 0, nil
     end
     function JoinTemporaryChannel(name)
+      MockState.joinedAttempts[#MockState.joinedAttempts + 1] = name
+      if MockState.refusedChannels[name] then
+        return
+      end
       if not MockState.channels[name] then
         local nextId = 10
         while MockState.channelById[nextId] do nextId = nextId + 1 end
@@ -125,6 +271,13 @@ function createLuaState() {
       end
     end
     function JoinChannelByName(name) JoinTemporaryChannel(name) end
+    function LeaveChannelByName(name)
+      local id = MockState.channels[name]
+      if id then
+        MockState.channels[name] = nil
+        MockState.channelById[id] = nil
+      end
+    end
 
     function SendChatMessage(msg, chatType, lang, chanId)
       MockState.sentChat[#MockState.sentChat + 1] = {
@@ -134,6 +287,9 @@ function createLuaState() {
     function ChatFrame_OpenChat(text)
       MockState.chatOpened[#MockState.chatOpened + 1] = text
     end
+    function ChatFrame_SendTell(target)
+      MockState.tellsOpened[#MockState.tellsOpened + 1] = target
+    end
 
     DEFAULT_CHAT_FRAME = {
       AddMessage = function(_, line)
@@ -141,38 +297,83 @@ function createLuaState() {
       end
     }
 
-    local function NewMockWidget(wtype, name)
+    local function NewMockTexture()
+      local t = {
+        _texture = nil,
+        _shown = true,
+        _alpha = 1,
+        _color = nil,
+      }
+      function t:SetTexture(path, ...) self._texture = path; MockState.textures[#MockState.textures + 1] = path end
+      function t:SetColorTexture(...) self._color = { ... } end
+      function t:SetVertexColor(...) end
+      function t:SetHorizTile() end
+      function t:SetVertTile() end
+      function t:SetTexCoord(...) end
+      function t:SetAlpha(a) self._alpha = a end
+      function t:SetSize(w, h) self._w, self._h = w, h end
+      function t:SetWidth(w) self._w = w end
+      function t:SetHeight(h) self._h = h end
+      function t:SetPoint(...) end
+      function t:ClearAllPoints() end
+      function t:Show() self._shown = true end
+      function t:Hide() self._shown = false end
+      function t:IsShown() return self._shown end
+      return t
+    end
+
+    local function NewMockWidget(wtype, name, parent)
       local w = {
         _type = wtype,
         _name = name,
+        _parent = parent,
         _shown = false,
         _attrs = {},
         _scripts = {},
+        _hooks = {},
         _text = "",
         _backdrop = nil,
+        _alpha = 1,
+        _focused = false,
+        _level = 1,
+        _w = 0,
+        _h = 0,
       }
       function w:SetSize(a, b) self._w, self._h = a, b end
+      function w:GetWidth() return self._w end
+      function w:GetHeight() return self._h end
       function w:SetPoint(...) end
+      function w:SetAllPoints(...) end
       function w:ClearAllPoints() end
       function w:SetFrameStrata(s) self._strata = s end
+      function w:SetFrameLevel(l) self._level = l end
+      function w:GetFrameLevel() return self._level end
       function w:SetMovable(b) end
       function w:EnableMouse(b) end
+      function w:EnableMouseWheel(b) self._mouseWheel = b end
       function w:RegisterForDrag(...) end
       function w:RegisterForClicks(...) end
       function w:RegisterEvent(e) end
       function w:SetScript(k, fn) self._scripts[k] = fn end
       function w:GetScript(k) return self._scripts[k] end
+      function w:HookScript(k, fn) self._hooks[k] = fn end
       function w:SetAttribute(k, v) self._attrs[k] = v end
       function w:GetAttribute(k) return self._attrs[k] end
       function w:SetBackdrop(bd) self._backdrop = bd end
       function w:SetBackdropColor(...) end
       function w:SetBackdropBorderColor(...) end
+      function w:SetAlpha(a) self._alpha = a end
+      function w:GetAlpha() return self._alpha end
       function w:SetText(t) self._text = tostring(t or "") end
       function w:GetText() return self._text end
       function w:SetAutoFocus(b) end
       function w:SetFontObject(f) end
+      function w:SetTextColor(...) end
       function w:SetTextInsets(...) end
-      function w:ClearFocus() end
+      function w:SetWordWrap(b) self._wordWrap = b end
+      function w:SetJustifyH(h) self._justifyH = h end
+      function w:HasFocus() return self._focused end
+      function w:ClearFocus() self._focused = false end
       function w:Show() self._shown = true end
       function w:Hide() self._shown = false end
       function w:IsShown() return self._shown end
@@ -180,7 +381,8 @@ function createLuaState() {
       function w:StopMovingOrSizing() end
       function w:GetCenter() return 100, 100 end
       function w:GetEffectiveScale() return 1 end
-      function w:CreateFontString() return NewMockWidget("FontString") end
+      function w:CreateFontString() return NewMockWidget("FontString", nil, self) end
+      function w:CreateTexture() return NewMockTexture() end
       if name then
         _G[name] = w
         MockState.frames[name] = w
@@ -195,21 +397,22 @@ function createLuaState() {
     function GameTooltip:AddLine() end
 
     function CreateFrame(wtype, name, parent, template)
-      local w = NewMockWidget(wtype, name)
+      local w = NewMockWidget(wtype, name, parent)
       w._template = template
       return w
     end
 
     SlashCmdList = {}
     OpenSummonDB = nil
+
+    ${initOverridesLua}
   `;
 
-  let rc = lauxlib.luaL_dostring(L, to_luastring(mockBootstrap));
+  const rc = lauxlib.luaL_dostring(L, to_luastring(mockBootstrap));
   if (rc !== lua.LUA_OK) {
     throw new Error("Mock bootstrap failed: " + to_jsstring(lua.lua_tostring(L, -1)));
   }
 
-  // Load each addon file passing ("OpenSummon", sharedNamespace) as varargs (...).
   lua.lua_newtable(L);
   lua.lua_setglobal(L, to_luastring("__OS_NS"));
 
@@ -239,9 +442,45 @@ function runLua(L, code, label) {
   }
 }
 
+function evalLuaJson(L, expr, label) {
+  const wrapped = `
+    local function __esc(s)
+      return tostring(s):gsub("\\\\", "\\\\\\\\"):gsub('"', '\\\\"'):gsub("\\n", "\\\\n"):gsub("\\r", "")
+    end
+    local function __enc(v)
+      local tv = type(v)
+      if tv == "nil" then return "null"
+      elseif tv == "boolean" then return v and "true" or "false"
+      elseif tv == "number" then return tostring(v)
+      elseif tv == "string" then return '"' .. __esc(v) .. '"'
+      elseif tv == "table" then
+        local isArr = (#v > 0)
+        if isArr then
+          local parts = {}
+          for i = 1, #v do parts[i] = __enc(v[i]) end
+          return "[" .. table.concat(parts, ",") .. "]"
+        else
+          local parts = {}
+          for k, val in pairs(v) do
+            parts[#parts + 1] = '"' .. __esc(k) .. '":' .. __enc(val)
+          end
+          return "{" .. table.concat(parts, ",") .. "}"
+        end
+      end
+      return "null"
+    end
+    __JSON_OUT = __enc(${expr})
+  `;
+  runLua(L, wrapped, label);
+  lua.lua_getglobal(L, to_luastring("__JSON_OUT"));
+  const jsonStr = to_jsstring(lua.lua_tostring(L, -1));
+  lua.lua_pop(L, 1);
+  return JSON.parse(jsonStr);
+}
+
 const suites = [
   {
-    name: "1. Zero-VIP Fairness Proof",
+    name: "1. Zero-VIP Fairness, StateRank, seats==nil vs 0 & Chat Tie-Demotion",
     run() {
       const L = createLuaState();
       runLua(
@@ -251,7 +490,7 @@ const suites = [
         OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
         OS.FireWowEvent("PLAYER_LOGIN")
 
-        -- Driver A: expensive (10g), forged field 25 & 34 flags
+        -- Driver A: expensive (10g), forged f[25], f[34], and Q f[3]
         local fA = {}
         for i = 1, 35 do fA[i] = "" end
         fA[1] = "Kargath"
@@ -281,17 +520,28 @@ const suites = [
 
         local list = OS.AdapterHost.GetDrivers("Kargath")
         assert(#list == 2, "Expected 2 drivers, got " .. #list)
-        assert(list[1].name == "Fair Lock", "Cheaper driver MUST beat flagged expensive driver, got " .. list[1].name)
+        assert(list[1].name == "Fair Lock", "Cheaper driver MUST beat flagged expensive driver")
         assert(OS.db.stats.ignoredVigFlags == 1, "Expected 1 ignored flag")
         assert(OS.db.stats.ignoredVigProofs == 1, "Expected 1 ignored proof")
 
-        -- Local favorite overrides ONLY locally
-        OS.Rider.ToggleFav("Expensive Guy")
-        local favList = OS.AdapterHost.GetDrivers("Kargath")
-        assert(favList[1].name == "Expensive Guy", "Local fav must rank first for user")
-        OS.Rider.ToggleFav("Expensive Guy")
+        -- StateRank: open free (1) < open queued (2) < open seats==0 (3) < busy (4) < paused (5)
+        assert(OS.FairSort.StateRank("open", 0, nil) == 1, "seats==nil must remain rank 1")
+        assert(OS.FairSort.StateRank("open", 1, nil) == 2, "queued open must be rank 2")
+        assert(OS.FairSort.StateRank("open", 0, 0) == 3, "open seats==0 must be rank 3")
+        assert(OS.FairSort.StateRank("busy", 0, 2) == 4, "busy must be rank 4")
+        assert(OS.FairSort.StateRank("paused", 0, 2) == 5, "paused must be rank 5")
 
-        -- Hourly TieHash rotates equal ties
+        -- Equal-tie ordering: structured [OS]/[W] beats readOnly [Chat], seats==nil beats seats==0
+        local ranked = OS.FairSort.Sort({
+          { key = "chatguy", name = "ChatGuy", dest = "Orgrimmar", state = "open", price = 50000, queue = 0, readOnly = true, seats = nil },
+          { key = "fullguy", name = "FullGuy", dest = "Orgrimmar", state = "open", price = 50000, queue = 0, readOnly = false, seats = 0 },
+          { key = "openguy", name = "OpenGuy", dest = "Orgrimmar", state = "open", price = 50000, queue = 0, readOnly = false, seats = nil },
+        }, { hour = 10, dest = "Orgrimmar" })
+        assert(ranked[1].key == "openguy", "Structured open(nil) must rank 1")
+        assert(ranked[2].key == "chatguy", "Structured rank 1 [Chat] still beats seats==0 rank 3")
+        assert(ranked[3].key == "fullguy", "open(seats==0) must rank 3")
+
+        -- Hourly TieHash rotation & letDown 24h TTL
         local equal = {
           { key = "alpha", name = "Alpha", dest = "Orgrimmar", state = "open", price = 50000, queue = 0 },
           { key = "bravo", name = "Bravo", dest = "Orgrimmar", state = "open", price = 50000, queue = 0 },
@@ -304,18 +554,20 @@ const suites = [
         end
         local distinct = 0
         for _ in pairs(firstSeen) do distinct = distinct + 1 end
-        assert(distinct >= 2, "TieHash must rotate leaders across hours, got " .. distinct)
+        assert(distinct >= 2, "TieHash must rotate leaders across hours")
 
-        -- Local letDown sorts last
-        local ldList = OS.FairSort.Sort(equal, { hour = 1, dest = "Orgrimmar", letDown = { alpha = true } })
-        assert(ldList[#ldList].key == "alpha", "letDown driver must sort last")
+        local ldActive = OS.FairSort.Sort(equal, { hour = 1, epoch = 100000, dest = "Orgrimmar", letDown = { alpha = 99000 } })
+        assert(ldActive[#ldActive].key == "alpha", "Active epoch letDown must sort last")
+        local ldExpired = OS.FairSort.Sort(equal, { hour = 1, epoch = 200000, dest = "Orgrimmar", letDown = { alpha = 10000 } })
+        local ldBase = OS.FairSort.Sort(equal, { hour = 1, epoch = 200000, dest = "Orgrimmar" })
+        assert(ldExpired[1].key == ldBase[1].key, "Expired >24h letDown must not penalize")
       `,
-        "Zero-VIP Fairness Proof"
+        "Zero-VIP Fairness"
       );
     },
   },
   {
-    name: "2. Cross-Network Deduplication",
+    name: "2. Cross-Network Dedupe, Faction/Self Rejection & Identity",
     run() {
       const L = createLuaState();
       runLua(
@@ -325,23 +577,34 @@ const suites = [
         OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
         OS.FireWowEvent("PLAYER_LOGIN")
 
-        OS.AdapterHost.ReportDriver("chat", { name = "Shared Warlock-EU-PvE", dest = "Gadgetzan", price = 80000, state = "open", readOnly = true, ts = 1000 })
-        OS.AdapterHost.ReportDriver("wuber", { name = "Shared Warlock", dest = "Gadgetzan", price = 75000, state = "open", queue = 1, readOnly = false, ts = 1000 })
-        OS.AdapterHost.ReportDriver("native", { name = "Shared Warlock", dest = "Gadgetzan", price = 70000, state = "open", queue = 0, readOnly = false, ts = 1000 })
+        -- Identity helpers preserve hyphenated names & realms, strip own realm only
+        assert(OS.CleanName("Jean-Luc-EU-PvE") == "Jean-Luc", "Must strip own hyphenated realm only")
+        assert(OS.CleanName("Jean-Luc-OtherRealm") == "Jean-Luc-OtherRealm", "Must keep foreign realm")
+        assert(OS.Key("Two Word-EU-PvE") == "two word", "Canonical same-realm key mismatch")
+
+        -- Reject self-driver, nil faction, and mismatched faction
+        assert(OS.AdapterHost.ReportDriver("native", { name = "Test Warlock", dest = "Gadgetzan", price = 50000, faction = "H" }) == false)
+        assert(OS.AdapterHost.ReportDriver("native", { name = "No Faction", dest = "Gadgetzan", price = 50000 }) == false)
+        assert(OS.AdapterHost.ReportDriver("native", { name = "Ally Lock", dest = "Gadgetzan", price = 50000, faction = "A" }) == false)
+
+        -- Cross-network merge (exact timestamp tie: native price wins over wuber, seats==nil preserved)
+        OS.AdapterHost.ReportDriver("chat", { name = "Shared Warlock-EU-PvE", dest = "Gadgetzan", price = 80000, state = "open", faction = "H", readOnly = true, ts = 1000 })
+        OS.AdapterHost.ReportDriver("wuber", { name = "Shared Warlock", dest = "Gadgetzan", price = 75000, state = "open", faction = "H", queue = 1, readOnly = false, ts = 1000 })
+        OS.AdapterHost.ReportDriver("native", { name = "Shared Warlock", dest = "Gadgetzan", price = 70000, state = "open", faction = "H", queue = 0, readOnly = false, ts = 1000 })
 
         local list = OS.AdapterHost.GetDrivers("Gadgetzan")
         assert(#list == 1, "Expected 1 merged driver, got " .. #list)
-        assert(list[1].price == 70000, "Structured native sighting should win exact tie")
+        assert(list[1].price == 70000, "Structured native sighting must win exact tie, got " .. list[1].price)
+        assert(list[1].seats == nil, "Merged seats==nil must remain nil")
         assert(not list[1].readOnly, "Merged row should not be readOnly when structured sightings exist")
-        assert(#list[1].sources == 3, "Expected 3 merged sources, got " .. #list[1].sources)
-        assert(list[1].sources[1] == "chat" and list[1].sources[2] == "native" and list[1].sources[3] == "wuber", "Sources mismatch")
+        assert(#list[1].sources == 3, "Expected 3 merged sources")
       `,
-        "Cross-Network Deduplication"
+        "Cross-Network Dedupe & Identity"
       );
     },
   },
   {
-    name: "3. Wuber Wire Round-Trip (35-field beacon & VG drop)",
+    name: "3. Wuber World Map Pin Beacon, f[17] Anti-Spoof, Overflow Walk & Q Jitter",
     run() {
       const L = createLuaState();
       runLua(
@@ -351,8 +614,10 @@ const suites = [
         OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
         OS.FireWowEvent("PLAYER_LOGIN")
 
-        -- Outbound beacon must be <= 250 bytes and keep fields 25 & 34 empty
-        OS.Driver.Open("Riverglades", 100000, 3, "Fast clicks")
+        OS.db.driver.ruleset = "US-HC" -- code "J"; MockState.guid serverId = 4454 => realmClaim "J4454"
+        local longNote = string.rep("A", 45)
+        OS.Driver.Open("Riverglades", 100000, 3, longNote)
+
         local foundWuber = nil
         for i = 1, #MockState.sentAddon do
           local m = MockState.sentAddon[i]
@@ -362,38 +627,99 @@ const suites = [
         end
         assert(foundWuber ~= nil, "Expected outbound WUBER D beacon")
         assert(#foundWuber <= 250, "WUBER beacon exceeded 250 bytes: " .. #foundWuber)
-        local parts = OS.Split(foundWuber, "~")
-        assert(parts[27] == "" or parts[27] == nil, "Outbound f[25] must be blank")
-        assert(parts[36] == "" or parts[36] == nil, "Outbound f[34] must be blank")
+        local p = OS.Split(foundWuber, "~")
+        -- parts[3] = f[1], so f[k] is p[k+2]
+        assert(p[3] == "Riverglades", "f[1] dest mismatch")
+        assert(p[4] == "1454", "f[2] mapID mismatch: " .. tostring(p[4]))
+        assert(p[5] == "452", "f[3] rounded x mismatch: " .. tostring(p[5]))
+        assert(p[6] == "638", "f[4] rounded y mismatch: " .. tostring(p[6]))
+        assert(tonumber(p[7]) >= 5000, "f[5] price must be >= 5000")
+        assert(p[12] == "H", "f[10] faction mismatch")
+        assert(p[16] == "1", "f[14] must be 1")
+        assert(p[18] == "1", "f[16] must be 1")
+        assert(p[19] == "Test Warlock", "f[17] must be playerName")
+        assert(p[27] == "" or p[27] == nil, "f[25] must be blank")
+        assert(p[31] == "J", "f[29] rulesetCode mismatch: " .. tostring(p[31]))
+        assert(p[34] == "J4454", "f[32] realmClaim mismatch: " .. tostring(p[34]))
+        assert(p[36] == "" or p[36] == nil, "f[34] must be blank")
 
-        -- Inbound VG packet must be dropped and counted
-        local beforeProofs = OS.db.stats.ignoredVigProofs
-        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "VG~1~fake~sig~data", "CHANNEL", "Some Sender")
-        assert(OS.db.stats.ignoredVigProofs == beforeProofs + 1, "VG packet must increment ignoredVigProofs")
+        -- Price < 5000c (including 0 = Ask) MUST skip Wuber D while keeping Native D
+        MockState.sentAddon = {}
+        OS.Driver.Open("Riverglades", 2000, 3, "Cheap")
+        local wuberSent, nativeSent = false, false
+        for i = 1, #MockState.sentAddon do
+          if MockState.sentAddon[i].prefix == "WUBER" and MockState.sentAddon[i].msg:sub(1, 4) == "D~1~" then wuberSent = true end
+          if MockState.sentAddon[i].prefix == "OPENSUM" and MockState.sentAddon[i].msg:sub(1, 4) == "D~1~" then nativeSent = true end
+        end
+        assert(not wuberSent, "Must skip WUBER D when price < 5000c")
+        assert(nativeSent, "Must still send OPENSUM D when price < 5000c")
 
-        -- Inbound R/A/N/C/P/S/L/Y lifecycle
+        -- f[17] anti-spoof + GUILD/PARTY channel rejection
+        local fSpoof = {}
+        for i = 1, 35 do fSpoof[i] = "" end
+        fSpoof[1] = "Kargath"
+        fSpoof[5] = "50000"
+        fSpoof[7] = "open"
+        fSpoof[10] = "H"
+        fSpoof[17] = "Victim Lock"
+        fSpoof[33] = "999"
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "D~1~" .. table.concat(fSpoof, "~"), "GUILD", "Evil Guy")
+        assert(#OS.AdapterHost.GetDrivers("Kargath") == 0, "Must reject GUILD D beacon")
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "D~1~" .. table.concat(fSpoof, "~"), "CHANNEL", "Real Sender")
+        local kList = OS.AdapterHost.GetDrivers("Kargath")
+        assert(#kList == 1 and kList[1].name == "Real Sender", "Must bind D to sender, NOT f[17]")
+        assert(kList[1].wuberHour == nil, "Must never leak f[33] wuberHour into sighting")
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "X~1~Kargath", "CHANNEL", "Real Sender")
+        assert(#OS.AdapterHost.GetDrivers("Kargath") == 0, "Sender-bound X must remove Real Sender")
+
+        -- Q quiet (15s) + jitter (0.5..3.0s)
+        OS.Driver.Open("Riverglades", 100000, 3)
+        MockState.sentAddon = {}
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Q~1~1~~~~~~2.9.31", "CHANNEL", "Some Rider")
+        MockState.time = MockState.time + 5
+        OS.RunTickers()
+        local qRepliesEarly = 0
+        for i = 1, #MockState.sentAddon do
+          if MockState.sentAddon[i].prefix == "WUBER" and MockState.sentAddon[i].msg:sub(1, 4) == "Q~1~" then qRepliesEarly = qRepliesEarly + 1 end
+        end
+        assert(qRepliesEarly == 0, "Q must respect 15s quiet window")
+        MockState.time = MockState.time + 16
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Q~1~1~~~~~~2.9.31", "CHANNEL", "Some Rider")
+        MockState.time = MockState.time + 4
+        OS.RunTickers()
+        local dReplyAfterQuiet = 0
+        for i = 1, #MockState.sentAddon do
+          if MockState.sentAddon[i].prefix == "WUBER" and MockState.sentAddon[i].msg:sub(1, 4) == "D~1~" then dReplyAfterQuiet = dReplyAfterQuiet + 1 end
+        end
+        assert(dReplyAfterQuiet >= 1, "Q after quiet window must reply after jitter")
+
+        -- Outbound portal -> waiting
         local events = {}
         OS.On("RIDE_EVENT", function(e) events[#events + 1] = e end)
-        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "R~1~AbCdEf~Riverglades~100000~0~0~2.9.31", "WHISPER", "Rider One")
-        assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].id == "AbCdEf", "Expected queued WUBER request")
-        OS.Driver.AcceptById("AbCdEf")
-        assert(OS.Driver.queue[1].status == "accepted", "Expected accepted status")
+        MockState.sentAddon = {}
+        local wuber = OS.AdapterHost.Get("wuber")
+        wuber:SendStage("Rider One", "AbCdEf", "portal", "Test Warlock", { "Alt Clicker" })
+        local sentS = MockState.sentAddon[#MockState.sentAddon].msg
+        assert(sentS:find("~waiting~", 1, true), "Outbound portal must encode as waiting: " .. sentS)
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "S~1~AbCdEf~waiting~Payee Lock~Crew One", "WHISPER", "Some Driver")
+        assert(events[#events].stage == "portal" and events[#events].payee == "Payee Lock", "Inbound S waiting/payee parse failed")
 
-        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "S~1~AbCdEf~waiting", "WHISPER", "Test Warlock")
-        assert(events[#events].stage == "portal", "Expected WUBER 'waiting' mapped to 'portal'")
-        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Y~1~AbCdEf", "WHISPER", "Rider One")
-        assert(OS.Driver.queue[1].stage == "summon_accepted", "Expected summon_accepted")
-        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "L~1~AbCdEf", "WHISPER", "Rider One")
-        assert(OS.Driver.queue[1].stage == "arrived", "Expected arrived")
-        OS.Driver.MarkDone("AbCdEf")
-        assert(#OS.Driver.queue == 0, "Expected empty queue after MarkDone")
+        -- Overflow channel walk on WRONG_PASSWORD (4s gap)
+        OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "WRONG_PASSWORD", "", "", "8. WuberRideH", "", "", 0, 8, "WuberRideH")
+        assert(MockState.channels["WuberRideH"] == nil, "WuberRideH must be left on WRONG_PASSWORD")
+        assert(wuber:Stats().walkIndex == 2, "Walk index should advance to slot 2")
+        MockState.time = MockState.time + 5
+        OS.RunTickers()
+        assert(wuber:Stats().channel == "WuberLiftH", "Must walk to WuberLiftH after 4s gap, got " .. wuber:Stats().channel)
+        local round2 = wuber.PrimaryChannels(2)
+        assert(round2[1] == "WuberRideH2" and #round2 == 12, "Round 2 channel naming mismatch")
       `,
-        "Wuber Wire Round-Trip"
+        "Wuber World Map Pin & Wire"
       );
     },
   },
   {
-    name: "4. PublicChat Parser & /Services-Only Ad Guard",
+    name: "4. PublicChat Mage-Portal Exclusion, Money Formats, BUY Priority & 900s Cooldown",
     run() {
       const L = createLuaState();
       runLua(
@@ -403,30 +729,58 @@ const suites = [
         OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
         OS.FireWowEvent("PLAYER_LOGIN")
 
-        OS.FireWowEvent("CHAT_MSG_CHANNEL", "WTS summon to Kargath 10g fast!", "Chat Lock-EU-PvE", "", "4. Services", "", "", 0, 4, "Services")
-        local drivers = OS.AdapterHost.GetDrivers("Kargath")
-        assert(#drivers == 1 and drivers[1].readOnly == true, "Expected read-only [Chat] driver")
-        assert(drivers[1].price == 100000, "Expected parsed 10g price, got " .. drivers[1].price)
-
-        OS.FireWowEvent("CHAT_MSG_CHANNEL", "WTB summon to Riverglades pst", "Need Ride", "", "4. Services", "", "", 0, 4, "Services")
-        local gaps = OS.Rider.DemandGaps()
-        assert(#gaps == 1 and gaps[1].name == "Riverglades" and gaps[1].demand == 1, "Expected Riverglades demand gap")
-
         local chat = OS.AdapterHost.Get("chat")
-        local okTrade, errTrade = chat.PostServicesAd("WTS Summon", 2)
-        assert(not okTrade and errTrade == "services_only", "Must refuse Trade channel ad")
-        local okGen, errGen = chat.PostServicesAd("WTS Summon", 1)
-        assert(not okGen and errGen == "services_only", "Must refuse General channel ad")
-        local okSvc = chat.PostServicesAd("WTS Summon to Kargath 10g", 4)
-        assert(okSvc, "Must allow Services channel ad")
-        assert(#MockState.sentChat == 1 and MockState.sentChat[1].chanId == 4, "Expected exactly 1 chat send to Services")
+        -- Mage portal / taxi exclusions
+        assert(chat.ParseLine("WTS port to Orgrimmar 2g", "Mage Guy") == nil, "Must ignore 'port'")
+        assert(chat.ParseLine("WTS portal to Stormwind", "Mage Guy") == nil, "Must ignore 'portal'")
+        assert(chat.ParseLine("Need taxi to Kargath", "Guy") == nil, "Must ignore 'taxi'")
+        assert(chat.ParseLine("WTS summon to Orgrimmar in 5s fast!", "Speed Lock") ~= nil)
+
+        -- Money parsing & duration ignoring
+        assert(chat.ExtractPrice("wts summon to kargath 1g 50s") == 15000, "1g 50s failed")
+        assert(chat.ExtractPrice("wts summon to kargath 100s") == 10000, "100s failed")
+        assert(chat.ExtractPrice("wts summon to kargath 1,5g") == 15000, "1,5g failed")
+        assert(chat.ExtractPrice("wts summon to kargath 1,000g") == 10000000, "1,000g failed")
+        assert(chat.ExtractPrice("wts summon to kargath in 5s") == 0, "in 5s duration must not parse as 5s price")
+
+        -- BUY priority over "123"/"inv" when combined with "need"/"wtb"/"lf"
+        local pBuy = chat.ParseLine("need summon to Kargath 123 inv", "Need Rider")
+        assert(pBuy and pBuy.kind == "demand", "need+123+inv must parse as demand")
+
+        -- Whisper ignored, Channel parsed with seats==nil and demand deduped by senderKey
+        OS.FireWowEvent("CHAT_MSG_WHISPER", "WTS summon to Kargath 10g", "Whisper Lock")
+        assert(#OS.AdapterHost.GetDrivers("Kargath") == 0, "Must never parse CHAT_MSG_WHISPER")
+
+        OS.FireWowEvent("CHAT_MSG_CHANNEL", "WTS summon to Kargath 1g 50s", "Chat Lock-EU-PvE", "", "4. Services")
+        local cDrivers = OS.AdapterHost.GetDrivers("Kargath")
+        assert(#cDrivers == 1 and cDrivers[1].seats == nil and cDrivers[1].price == 15000, "Chat driver must have seats==nil and 1g 50s")
+
+        OS.FireWowEvent("CHAT_MSG_CHANNEL", "WTB summon to Riverglades", "Rider One", "", "4. Services")
+        OS.FireWowEvent("CHAT_MSG_CHANNEL", "LF summon to Riverglades 123", "Rider One", "", "4. Services")
+        local gaps = OS.Rider.DemandGaps()
+        assert(#gaps == 1 and gaps[1].demand == 1, "Same senderKey demand must dedupe to 1, got " .. tostring(gaps[1] and gaps[1].demand))
+
+        -- 900s /Services cooldown & strict Services base-name check
+        MockState.channels["GuildServices"] = 9
+        MockState.channelById[9] = "GuildServices"
+        local okGS, errGS = chat.PostServicesAd("WTS Summon", 9)
+        assert(not okGS and errGS == "services_only", "Must refuse GuildServices channel")
+
+        local okSvc = chat.PostServicesAd("WTS Summon to {dest} - {price}")
+        assert(okSvc, "First /Services post must succeed")
+        assert(#MockState.sentChat == 1 and MockState.sentChat[1].chanId == 4)
+        local okCD, errCD, rem = chat.PostServicesAd("WTS Summon to {dest}")
+        assert(not okCD and errCD == "cooldown" and rem > 800, "Second post inside 900s must fail with cooldown")
+        MockState.epoch = MockState.epoch + 901
+        local okAfter = chat.PostServicesAd("WTS Summon to {dest}")
+        assert(okAfter, "Post after 900s cooldown must succeed")
       `,
-        "PublicChat Parser & /Services-Only Ad Guard"
+        "PublicChat & /Services Cooldown"
       );
     },
   },
   {
-    name: "5. Shard/Combat Auto-Pause & 3-Window Crew",
+    name: "5. Driver Auto-Pause, Dynamic Raid Seats, Crew Roster & Click Helpers",
     run() {
       const L = createLuaState();
       runLua(
@@ -437,45 +791,187 @@ const suites = [
         OS.FireWowEvent("PLAYER_LOGIN")
 
         OS.Driver.Open("Orgrimmar", 100000, 3)
-        assert(OS.Driver.state == "open", "Expected open state")
+        local sh = OS.Driver.GetShift()
+        assert(sh.mapID == 1454 and math.abs(sh.x - 0.452) < 0.001, "Shift must carry C_Map coords")
+        assert(sh.seats == 4, "Solo auto seats must be 5 - 1 = 4, got " .. tostring(sh.seats))
 
-        MockState.shards = 0
-        OS.FireWowEvent("BAG_UPDATE")
-        assert(OS.Driver.state == "paused" and OS.Driver.pauseReason == "shards", "Expected auto-pause on 0 shards")
+        -- Raid mode seats (up to 39/40, no 4-seat clamp)
+        MockState.inRaid = true
+        MockState.inGroup = true
+        MockState.groupMembers = {
+          { unit = "raid1", name = "Test Warlock", connected = true },
+          { unit = "raid2", name = "Clicker A", connected = true },
+          { unit = "raid3", name = "Clicker B", connected = false },
+        }
+        OS.Driver.AddCrew("Clicker A")
+        OS.Driver.AddCrew("Clicker B")
+        OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+        assert(OS.Driver.GetShift().seats == 36, "Raid auto seats must be 40 - 4 = 36, got " .. tostring(OS.Driver.GetShift().seats))
+        assert(OS.Driver.CrewOnlineCount() == 1, "Only Clicker A is connected, got " .. OS.Driver.CrewOnlineCount())
 
-        MockState.shards = 5
-        OS.FireWowEvent("BAG_UPDATE")
-        assert(OS.Driver.state == "open", "Expected auto-resume when shards restored")
-
-        MockState.combat = true
-        OS.FireWowEvent("PLAYER_REGEN_DISABLED")
-        assert(OS.Driver.state == "paused" and OS.Driver.pauseReason == "combat", "Expected auto-pause on combat")
-
-        MockState.combat = false
-        OS.FireWowEvent("PLAYER_REGEN_ENABLED")
-        assert(OS.Driver.state == "open", "Expected auto-resume after combat")
-
-        -- Manual pause must NOT auto-resume
+        -- manualPause must NOT be overwritten by combat/shards; encounter reason captured
         OS.Driver.Pause("manual", true)
-        OS.FireWowEvent("BAG_UPDATE")
-        assert(OS.Driver.state == "paused", "Manual pause must persist")
+        MockState.restricted[1] = true -- Encounter
+        OS.Driver.EvaluateAutoPause()
+        assert(OS.Driver.pauseReason == "manual", "Manual pause reason must survive transient encounter")
+        assert(OS.Driver.autoPausedReason == "encounter", "Expected encounter autoPausedReason")
+        MockState.restricted[1] = false
+        OS.Driver.Resume()
+        assert(OS.Driver.state == "open")
 
-        -- Crew cap of 3
-        assert(OS.Driver.AddCrew("Clicker One"))
-        assert(OS.Driver.AddCrew("Clicker Two"))
-        assert(OS.Driver.AddCrew("Clicker Three"))
-        local ok4, err4 = OS.Driver.AddCrew("Clicker Four")
-        assert(not ok4 and err4 == "max", "Crew cap must be 3")
-        assert(OS.Driver.CrewOnlineCount() == 3, "Expected 3 crew online")
-        OS.Driver.ToggleMyWindow("Clicker Two")
-        assert(OS.Driver.CrewOnlineCount() == 2, "Expected 2 crew online after toggle")
+        -- Instance, taxi, AFK, and BAG_UPDATE_DELAYED auto-pause
+        MockState.inInstance = true
+        OS.Driver.EvaluateAutoPause()
+        assert(OS.Driver.state == "paused" and OS.Driver.pauseReason == "instance")
+        MockState.inInstance = false
+        MockState.onTaxi = true
+        OS.Driver.EvaluateAutoPause()
+        assert(OS.Driver.pauseReason == "taxi")
+        MockState.onTaxi = false
+        MockState.afk = true
+        OS.FireWowEvent("PLAYER_FLAGS_CHANGED", "player")
+        assert(OS.Driver.pauseReason == "afk")
+        MockState.afk = false
+        MockState.shards = 0
+        OS.FireWowEvent("BAG_UPDATE_DELAYED")
+        assert(OS.Driver.pauseReason == "shards")
+        MockState.shards = 5
+        OS.FireWowEvent("BAG_UPDATE_DELAYED")
+        assert(OS.Driver.state == "open")
+
+        -- Solo-safe OnInviteClicked, KickRider, OpenTradeWith, OnSummonClicked cast confirm, Close
+        MockState.inRaid = false
+        MockState.inGroup = false
+        MockState.groupMembers = {}
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~ReqOne~Orgrimmar~100000~0~0~0.2.0", "WHISPER", "Rider One")
+        assert(#OS.Driver.queue == 1)
+        assert(OS.Driver.OnInviteClicked("ReqOne") == true, "Solo invite must succeed")
+        assert(OS.Driver.queue[1].stage == "invited")
+        assert(MockState.invited[#MockState.invited] == "Rider One")
+
+        MockState.inGroup = true
+        MockState.groupMembers = { { unit = "party1", name = "Rider One", connected = true } }
+        assert(OS.Driver.FindUnitToken("Rider One") == "party1")
+        assert(OS.Driver.OpenTradeWith("ReqOne") == true)
+        assert(MockState.initiatedTrade[#MockState.initiatedTrade] == "party1")
+        assert(OS.Driver.KickRider("ReqOne") == true)
+        assert(MockState.uninvited[#MockState.uninvited] == "Rider One")
+
+        local _, pRes = OS.Driver.OnSummonClicked("ReqOne")
+        assert(pRes == "pending_cast")
+        OS.FireWowEvent("UNIT_SPELLCAST_START", "player", "Ritual of Summoning", 698)
+        assert(OS.Driver.queue[1].stage == "summoning")
+        OS.FireWowEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Ritual of Summoning", 698)
+        assert(OS.Driver.queue[1].stage == "portal")
+
+        OS.Driver.Close()
+        assert(#OS.Driver.queue == 0, "Driver.Close must clear queue")
       `,
-        "Shard/Combat Auto-Pause & 3-Window Crew"
+        "Driver Auto-Pause, Seats & Click Helpers"
       );
     },
   },
   {
-    name: "6. Secret-Value Safety",
+    name: "6. v1->v2 DB Migration, Blocklist Silent Drop, Rider Safety & Places Fixes",
+    run() {
+      const L = createLuaState(`
+        OpenSummonDB = {
+          version = "0.1.0",
+          driver = { price = 0, adCooldown = 50, minShards = 1 },
+          rider = {
+            hidden = { ["shady guy"] = true },
+            letDown = { ["flaky lock"] = true },
+            favs = {},
+          },
+          ui = { activeTab = "fairness" },
+        }
+      `);
+      runLua(
+        L,
+        `
+        local OS = OpenSummon
+        OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+        OS.FireWowEvent("PLAYER_LOGIN")
+
+        -- Migration ran BEFORE EnsureDB
+        assert(OS.db.schemaVersion == 2, "Expected schemaVersion 2")
+        assert(OS.db.ui.activeTab == "ride", "fairness tab must migrate to ride")
+        assert(OS.db.blocklist["shady guy"] ~= nil and OS.db.blocklist["shady guy"].role == "driver", "hidden must migrate to blocklist")
+        assert(next(OS.db.rider.hidden) == nil, "live rider.hidden must be cleared")
+        assert(OS.db.rider._hiddenBackupV1["shady guy"] == true, "backup must preserve v1 hidden")
+        assert(type(OS.db.rider.letDown["flaky lock"]) == "number", "boolean letDown must migrate to epoch")
+        assert(OS.db.driver.adCooldown == 300, "adCooldown must clamp >= 300")
+
+        -- Blocklist silent drop on Driver (zero replies!)
+        OS.Driver.Open("Orgrimmar", 0, 3) -- 0 = Ask
+        assert(OS.FormatMoney(0) == "Ask")
+        OS.Block.Add("Blocked Rider", "rider", "spam")
+        MockState.sentAddon = {}
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~BlkOne~Orgrimmar~0~0~0~0.2.0", "WHISPER", "Blocked Rider")
+        assert(#OS.Driver.queue == 0, "Blocked rider must not enter queue")
+        assert(#MockState.sentAddon == 0, "Blocked rider must get ZERO replies")
+        assert(OS.db.stats.blockedDrops == 1, "Expected blockedDrops == 1")
+        OS.Driver.Close()
+
+        -- Rider hides blocked driver, QuickBook skips seats==0, crewKeys + trade overpay + UI_INFO_MESSAGE
+        OS.AdapterHost.ReportDriver("native", { name = "Shady Guy", dest = "Orgrimmar", price = 50000, state = "open", faction = "H", seats = 2 })
+        OS.AdapterHost.ReportDriver("native", { name = "Full Driver", dest = "Orgrimmar", price = 50000, state = "open", faction = "H", seats = 0 })
+        OS.AdapterHost.ReportDriver("native", { name = "Good Driver", dest = "Orgrimmar", price = 80000, state = "open", faction = "H", seats = 2 })
+        local visible = OS.AdapterHost.GetDrivers("Orgrimmar")
+        assert(#visible == 2 and visible[1].name == "Good Driver" and visible[2].name == "Full Driver", "Blocked driver must be hidden and seats==0 ranked after open")
+
+        local okQB, active = OS.Rider.QuickBook("Orgrimmar")
+        assert(okQB and active.driver == "Good Driver", "QuickBook must skip seats==0 and pick Good Driver")
+
+        -- S event with crewKeys + late N ignored once summoning + StaticPopup_FindVisible
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "S~1~" .. active.id .. "~summoning~Good Driver~Helper Alt", "WHISPER", "Spoofed Guy")
+        assert(OS.Rider.active.stage == "queued", "Spoofed RIDE_EVENT sender must be ignored")
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "S~1~" .. active.id .. "~summoning~Good Driver~Helper Alt", "WHISPER", "Good Driver")
+        assert(OS.Rider.active.stage == "summoning" and OS.Rider.active.crewKeys["helper alt"] == true)
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "N~1~" .. active.id .. "~busy", "WHISPER", "Good Driver")
+        assert(OS.Rider.active ~= nil, "Late N after summoning must be ignored")
+
+        MockState.popups["PARTY_INVITE"] = {}
+        OS.FireWowEvent("PARTY_INVITE_REQUEST", "Helper Alt")
+        assert(OS.Rider.pendingInviteFrom == "Helper Alt", "Crew alt invite must be recognized")
+        assert(OS.Rider.AcceptPendingInvite() == true)
+        assert(MockState.popups["PARTY_INVITE"].inviteAccepted == 1, "Must set dialog.inviteAccepted = 1")
+
+        -- Trade safety: overpay warning >=3x (skipped when price == 0) + ERR_TRADE_COMPLETE -> paid
+        MockState.npcName = "Helper Alt"
+        OS.FireWowEvent("TRADE_SHOW")
+        MockState.playerTradeMoney = 240000 -- 3x 80000
+        OS.FireWowEvent("TRADE_MONEY_CHANGED")
+        local foundOverpay = false
+        for i = 1, #MockState.prints do
+          if MockState.prints[i]:find("3x or more", 1, true) then foundOverpay = true end
+        end
+        assert(foundOverpay, "Expected 3x overpay warning")
+        OS.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+        assert(OS.Rider.active.stage == "paid", "Expected paid stage on ERR_TRADE_COMPLETE")
+
+        -- Skip overpay warning when agreed price == 0
+        OS.Rider.active.price = 0
+        MockState.prints = {}
+        OS.FireWowEvent("TRADE_SHOW")
+        MockState.playerTradeMoney = 500000
+        OS.FireWowEvent("TRADE_MONEY_CHANGED")
+        for i = 1, #MockState.prints do
+          assert(not MockState.prints[i]:find("3x or more", 1, true), "Must skip overpay warning when price == 0")
+        end
+
+        -- Places.lua fixes
+        assert(OS.Places.Match("epl").key == "eastern plaguelands")
+        assert(OS.Places.Match("aq40").key == "aq40" and OS.Places.Match("aq20").key == "aq20")
+        assert(OS.Places.Match("dm") == nil and OS.Places.Match("dme").key == "dire maul")
+        assert(OS.Places.ByKey("sepulcher").key == "the sepulcher")
+      `,
+        "DB Migration, Blocklist & Rider Safety"
+      );
+    },
+  },
+  {
+    name: "7. Secret-Value Guards (Strings, Booleans, C_Map) & Outbox Throttle",
     run() {
       const L = createLuaState();
       runLua(
@@ -485,24 +981,45 @@ const suites = [
         OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
         OS.FireWowEvent("PLAYER_LOGIN")
 
-        local poison = "SECRET_VALUE_TOKEN"
+        local poison = "SECRET_TOKEN"
+        local secretBool = true
         MockState.secretSet[poison] = true
+        MockState.combat = poison
+        MockState.dead = poison
+        MockState.inInstance = poison
+        MockState.onTaxi = poison
+        MockState.afk = poison
+        MockState.restricted[0] = poison
+        MockState.mapID = poison
 
-        assert(OS.IsSecret(poison) == true, "Expected IsSecret true")
-        assert(OS.Str(poison, "fallback") == "fallback", "Expected fallback string")
-        assert(OS.Num(poison, 42) == 42, "Expected fallback number")
+        assert(OS.InCombat() == false, "Secret InCombatLockdown must not read as true")
+        assert(OS.IsRestricted() == false, "Secret restriction must not read as true")
+        assert(OS.PlayerIsDead() == false)
+        assert(OS.PlayerInInstance() == false)
+        assert(OS.PlayerOnTaxi() == false)
+        assert(OS.PlayerIsAFK() == false)
+        local mid, mx, my = OS.Places.Coords()
+        assert(mid == 0 and mx == 0 and my == 0, "Secret C_Map must safely return 0,0,0")
 
-        -- Must never throw on tainted chat or addon payloads
+        -- Tainted chat/addon payloads must not throw
         OS.FireWowEvent("CHAT_MSG_CHANNEL", poison, "Normal Sender", "", "4. Services")
         OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", poison, "CHANNEL", "Normal Sender")
         OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", poison, "CHANNEL", "Normal Sender")
+
+        -- Legacy SendAddonMessage throttle result 3/8 -> false, "throttle"
+        MockState.sendAddonResult = 3
+        local ok3, err3 = OS.SendAddonMsg("OPENSUM", "Q~1~", "CHANNEL", 7)
+        assert(not ok3 and err3 == "throttle", "Result 3 must return throttle")
+        MockState.sendAddonResult = 8
+        local ok8, err8 = OS.SendAddonMsg("OPENSUM", "Q~1~", "CHANNEL", 7)
+        assert(not ok8 and err8 == "throttle", "Result 8 must return throttle")
       `,
         "Secret-Value Safety"
       );
     },
   },
   {
-    name: "7. UI Load Smoke Test & Slash Commands",
+    name: "8. UI, Theme.lua Media Mounts, OpenSummonCastButton & Slash Commands",
     run() {
       const L = createLuaState();
       runLua(
@@ -512,27 +1029,301 @@ const suites = [
         OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
         OS.FireWowEvent("PLAYER_LOGIN")
 
-        assert(MockState.frames["OpenSummonMinimapButton"] ~= nil, "Minimap button missing")
-        assert(MockState.frames["OpenSummonMainFrame"] ~= nil, "Main frame missing")
-        assert(MockState.frames["OpenSummonMainFrame"]._template == "BackdropTemplate", "Main frame must use BackdropTemplate")
+        -- Verify Theme.lua mounted all 7 Media/*.tga texture paths cleanly
+        local expectedMedia = {
+          "corner.tga", "rail_h.tga", "rail_v.tga", "surface.tga",
+          "header_bg.tga", "summon_btn.tga", "logo64.tga",
+        }
+        for i = 1, #expectedMedia do
+          local suffix = "Interface\\\\AddOns\\\\OpenSummon\\\\Media\\\\" .. expectedMedia[i]
+          local found = false
+          for j = 1, #MockState.textures do
+            if MockState.textures[j] == suffix then found = true; break end
+          end
+          assert(found, "Theme.lua did not mount texture " .. suffix)
+        end
 
+        -- Fairness tab removed, 3 primary tabs + Blocklist + Settings
+        assert(OS.MainWindow.tabs.fairness == nil, "Fairness tab must be removed")
+        assert(OS.MainWindow.tabs.ride ~= nil and OS.MainWindow.tabs.drive ~= nil and OS.MainWindow.tabs.networks ~= nil)
+        assert(OS.MainWindow.tabs.blocklist ~= nil and OS.MainWindow.tabs.settings ~= nil)
+
+        -- OpenSummonCastButton: UIParent sibling, visible when open, NEVER SetAlpha(0), targeted macro <=255B, combat deferred
         local castBtn = MockState.frames["OpenSummonCastButton"]
-        assert(castBtn ~= nil, "Summon cast button missing")
-        assert(castBtn._template:find("SecureActionButtonTemplate", 1, true), "Summon button must use SecureActionButtonTemplate")
-        assert(castBtn:GetAttribute("macrotext") == "/cast Ritual of Summoning", "Macrotext mismatch")
+        assert(castBtn ~= nil and castBtn._parent == UIParent, "CastButton must be UIParent sibling")
+        assert(castBtn:GetAlpha() == 1, "CastButton must never use SetAlpha(0)")
+        assert(not castBtn:IsShown(), "CastButton hidden when closed")
 
-        -- Slash commands & tab switches
-        SlashCmdList["OPENSUMMON"]("show")
-        assert(OS.MainWindow.frame:IsShown(), "/os show must display frame")
-        SlashCmdList["OPENSUMMON"]("drive")
-        SlashCmdList["OPENSUMMON"]("networks")
+        MockState.mounted = true
+        OS.Driver.Open("Orgrimmar", 100000, 3)
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~CastOn~Orgrimmar~100000~0~0~0.2.0", "WHISPER", "Target Rider")
+        OS.Driver.OnInviteClicked("CastOn")
+        assert(castBtn:IsShown(), "CastButton must show when shift is open")
+        local macro = castBtn:GetAttribute("macrotext")
+        assert(#macro <= 255, "Macro exceeded 255B: " .. #macro)
+        assert(macro:find("/dismount", 1, true), "Expected /dismount when mounted")
+        assert(macro:find("/targetexact Target Rider", 1, true), "Expected /targetexact in macro: " .. macro)
+        assert(macro:find("/cast Ritual of Summoning", 1, true), "Expected /cast Ritual of Summoning")
+        assert(macro:find("/p Summoning Target Rider", 1, true), "Expected /p callout in macro")
+
+        -- PostClick ignores down==true, triggers OnSummonClicked on up
+        castBtn._scripts["PostClick"](castBtn, "LeftButton", true)
+        assert(OS.Driver.pendingSummonReqId == nil, "PostClick must ignore down==true")
+        castBtn._scripts["PostClick"](castBtn, "LeftButton", false)
+        assert(OS.Driver.pendingSummonReqId == "CastOn", "PostClick must arm pendingSummonReqId")
+
+        -- Combat deferral on Close
+        MockState.combat = true
+        OS.Driver.Close()
+        assert(castBtn:IsShown() and OS.MainWindow.castButtonDirty == true, "Must defer CastButton hide during combat")
+        MockState.combat = false
+        OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+        assert(not castBtn:IsShown(), "Must hide CastButton after PLAYER_REGEN_ENABLED")
+
+        -- /os fairness prints equality claim + FAIRNESS.md; /os minimap toggles persisted flag
+        MockState.prints = {}
         SlashCmdList["OPENSUMMON"]("fairness")
-        SlashCmdList["OPENSUMMON"]("ride")
-        SlashCmdList["OPENSUMMON"]("status")
-        SlashCmdList["OPENSUMMON"]("toggle")
-        assert(not OS.MainWindow.frame:IsShown(), "/os toggle must hide frame")
+        assert(MockState.prints[#MockState.prints]:find("FAIRNESS.md", 1, true), "/os fairness must mention FAIRNESS.md")
+        SlashCmdList["OPENSUMMON"]("minimap")
+        assert(OS.db.ui.showMinimap == false, "/os minimap must persist false")
+        SlashCmdList["OPENSUMMON"]("minimap")
+        assert(OS.db.ui.showMinimap == true, "/os minimap must toggle back true")
       `,
-        "UI Load Smoke Test & Slash Commands"
+        "UI, Theme & CastButton"
+      );
+    },
+  },
+  {
+    name: "9. 2-Client E2E Flow (Driver + Crew Alt + Rider)",
+    run() {
+      const driverL = createLuaState(`
+        MockState.playerName = "Driver Lock"
+        MockState.guid = "Player-4454-00001111"
+        MockState.zone = "Orgrimmar"
+        MockState.mapID = 1454
+        MockState.mapX = 0.50
+        MockState.mapY = 0.50
+      `);
+      const riderL = createLuaState(`
+        MockState.playerName = "Eager Rider"
+        MockState.guid = "Player-4454-00002222"
+        MockState.zone = "Durotar"
+        MockState.mapID = 1411
+        MockState.mapX = 0.40
+        MockState.mapY = 0.40
+      `);
+
+      runLua(driverL, `OpenSummon.FireWowEvent("ADDON_LOADED", "OpenSummon"); OpenSummon.FireWowEvent("PLAYER_LOGIN")`, "E2E Driver boot");
+      runLua(riderL, `OpenSummon.FireWowEvent("ADDON_LOADED", "OpenSummon"); OpenSummon.FireWowEvent("PLAYER_LOGIN")`, "E2E Rider boot");
+
+      function relayAddon(fromL, fromName, toL) {
+        const msgs = evalLuaJson(fromL, "MockState.sentAddon", "read sentAddon");
+        runLua(fromL, "MockState.sentAddon = {}", "clear sentAddon");
+        for (const m of msgs) {
+          const safeMsg = m.msg.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+          const safePrefix = m.prefix.replace(/"/g, '\\"');
+          const safeChat = m.chatType.replace(/"/g, '\\"');
+          runLua(
+            toL,
+            `OpenSummon.FireWowEvent("CHAT_MSG_ADDON", "${safePrefix}", "${safeMsg}", "${safeChat}", "${fromName}")`,
+            `relay ${m.prefix}`
+          );
+        }
+        return msgs;
+      }
+
+      // 1. Driver opens shift -> relays beacons to Rider -> Rider QuickBooks
+      runLua(driverL, `OpenSummon.Driver.AddCrew("Click Helper"); OpenSummon.Driver.Open("Orgrimmar", 100000, 3)`, "Driver open");
+      relayAddon(driverL, "Driver Lock", riderL);
+
+      const okBook = evalLuaJson(riderL, `select(1, OpenSummon.Rider.QuickBook("Orgrimmar"))`, "Rider QuickBook");
+      assert.equal(okBook, true, "Rider QuickBook should succeed");
+      relayAddon(riderL, "Eager Rider", driverL);
+
+      // 2. Driver accepts & invites -> Rider receives S(crewKeys) & PARTY_INVITE_REQUEST from crew alt
+      runLua(driverL, `
+        local id = OpenSummon.Driver.queue[1].id
+        assert(OpenSummon.Driver.OnInviteClicked(id) == true)
+      `, "Driver invite");
+      relayAddon(driverL, "Driver Lock", riderL);
+
+      runLua(riderL, `
+        assert(OpenSummon.Rider.active.stage == "invited")
+        assert(OpenSummon.Rider.active.crewKeys["click helper"] == true)
+        OpenSummon.FireWowEvent("PARTY_INVITE_REQUEST", "Click Helper")
+        assert(OpenSummon.Rider.AcceptPendingInvite() == true)
+        MockState.inGroup = true
+        MockState.groupMembers = { { unit = "party1", name = "Driver Lock", connected = true } }
+      `, "Rider accept crew invite");
+
+      // 3. Driver clicks CastButton -> spellcast start + channel start (portal) -> Rider accepts summon (Y)
+      runLua(driverL, `
+        local castBtn = MockState.frames["OpenSummonCastButton"]
+        castBtn._scripts["PostClick"](castBtn, "LeftButton", false)
+        OpenSummon.FireWowEvent("UNIT_SPELLCAST_START", "player", "Ritual of Summoning", 698)
+        OpenSummon.FireWowEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Ritual of Summoning", 698)
+      `, "Driver cast summon");
+      relayAddon(driverL, "Driver Lock", riderL);
+
+      runLua(riderL, `
+        assert(OpenSummon.Rider.active.stage == "portal", "Rider must see portal stage")
+        OpenSummon.FireWowEvent("CONFIRM_SUMMON")
+        assert(OpenSummon.Rider.AcceptPendingSummon() == true)
+        -- Rider arrives in Orgrimmar
+        MockState.zone = "Orgrimmar"
+        OpenSummon.FireWowEvent("ZONE_CHANGED_NEW_AREA")
+        assert(OpenSummon.Rider.active.stage == "arrived", "Rider must reach arrived stage")
+      `, "Rider accept summon & arrive");
+      relayAddon(riderL, "Eager Rider", driverL);
+
+      // 4. Rider trades Crew Helper, completes payment -> Driver marks Done
+      runLua(driverL, `assert(OpenSummon.Driver.queue[1].stage == "arrived")`, "Driver sees arrived");
+      runLua(riderL, `
+        MockState.npcName = "Click Helper"
+        OpenSummon.FireWowEvent("TRADE_SHOW")
+        MockState.playerTradeMoney = 100000
+        OpenSummon.FireWowEvent("TRADE_MONEY_CHANGED")
+        OpenSummon.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+        assert(OpenSummon.Rider.active.stage == "paid")
+      `, "Rider pays crew");
+
+      runLua(driverL, `
+        local id = OpenSummon.Driver.queue[1].id
+        assert(OpenSummon.Driver.MarkDone(id) == true)
+        assert(#OpenSummon.Driver.queue == 0)
+      `, "Driver MarkDone");
+      relayAddon(driverL, "Driver Lock", riderL);
+
+      runLua(riderL, `assert(OpenSummon.Rider.active == nil, "Rider active must clear on done")`, "Rider done");
+    },
+  },
+  {
+    name: "10. OpenSummons Brand, Rog'mar Hubs, WuberRouteH 10s Echo-Walk & #201 Regressions",
+    run() {
+      // 10a. WuberBridge prefers already-joined WuberRouteH (slot 6) over empty WuberRideH (slot 1)
+      const L1 = createLuaState(`
+        MockState.channels["WuberRouteH"] = 11
+        MockState.channelById[11] = "WuberRouteH"
+      `);
+      runLua(
+        L1,
+        `
+        local OS = OpenSummon
+        OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+        OS.FireWowEvent("PLAYER_LOGIN")
+        local wuber = OS.AdapterHost.Get("wuber")
+        assert(wuber.ActiveChannelName() == "WuberRouteH", "Must prefer joined WuberRouteH over WuberRideH, got " .. wuber.ActiveChannelName())
+        assert(wuber.NeedsManualJoin() == false)
+
+        -- Branding & Rog'mar / WoW Forever hubs
+        assert(OS.DISPLAY_NAME == "OpenSummons", "Expected OpenSummons DISPLAY_NAME")
+        assert(_G.SLASH_OPENSUMMON3 == "/opensummons", "Expected /opensummons slash alias")
+        assert(OS.Places.Match("Rog'mar").name == "Rog'mar")
+        assert(OS.Places.Match("Powderfuse Port").name == "Powderfuse Port")
+        assert(OS.Places.Match("Farholde Keep").name == "Farholde Keep")
+        assert(OS.Places.Match("Tidegear Coast").name == "Tidegear Coast")
+        assert(OS.Places.Match("Krol'dok Stronghold").name == "Krol'dok Stronghold")
+        OS.MainWindow.Create()
+        assert(OS.MainWindow.frame._osHeader.title:GetText():find("OpenSummons", 1, true), "Header must show OpenSummons")
+
+        -- #201 Driver ResolveEntry regression: explicit stale reqId must NOT hit Driver.queue[1]
+        OS.Driver.Open("Rog'mar", 100000, 3)
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~OtherA~Rog'mar~100000~0~0~0.2.0", "WHISPER", "Other Rider")
+        assert(#OS.Driver.queue == 1)
+        local okInv, errInv = OS.Driver.OnInviteClicked("GoneId")
+        assert(not okInv and errInv == "no_entry", "Stale reqId must return no_entry")
+        local okKick, errKick = OS.Driver.KickRider("GoneId")
+        assert(not okKick and errKick == "no_entry")
+        local okTrd, errTrd = OS.Driver.OpenTradeWith("GoneId")
+        assert(not okTrd and errTrd == "no_entry")
+        local okSum, errSum = OS.Driver.OnSummonClicked("GoneId")
+        assert(not okSum and errSum == "no_entry")
+
+        -- #201 Rider C cancel & S~failed regression
+        OS.AdapterHost.ReportDriver("native", { name = "Fair Driver", dest = "Rog'mar", price = 50000, state = "open", faction = "H" })
+        local okB, act = OS.Rider.BookDriver({ name = "Fair Driver", dest = "Rog'mar", price = 50000, state = "open", adapterId = "native" })
+        assert(okB and act)
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "S~1~" .. act.id .. "~failed", "WHISPER", "Fair Driver")
+        assert(OS.Rider.active and OS.Rider.active.stage == "failed", "S~failed must update stage to failed")
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "C~1~" .. act.id, "WHISPER", "Fair Driver")
+        assert(OS.Rider.active == nil, "Driver C cancel must clear Rider.active")
+      `,
+        "WuberRouteH preference, Rog'mar & #201 regressions"
+      );
+
+      // 10b. 10s silent-slot walk + 4s gap + live-channel lock & persistence in wuberLiveChannel
+      const L2 = createLuaState();
+      runLua(
+        L2,
+        `
+        local OS = OpenSummon
+        OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+        OS.FireWowEvent("PLAYER_LOGIN")
+        local wuber = OS.AdapterHost.Get("wuber")
+        assert(wuber.ActiveChannelName() == "WuberRideH", "Starts on WuberRideH")
+
+        -- 10s of silence on WuberRideH leaves WuberRideH and walks after 4s to WuberLiftH
+        MockState.time = MockState.time + 11
+        OS.RunTickers()
+        assert(MockState.channels["WuberRideH"] == nil, "Silent WuberRideH must be left via LeaveChannelByName")
+        MockState.time = MockState.time + 5
+        OS.RunTickers()
+        assert(wuber.ActiveChannelName() == "WuberLiftH", "Must walk to WuberLiftH after 4s, got " .. wuber.ActiveChannelName())
+
+        -- Receiving WUBER Q/D channel traffic locks WuberLiftH and persists wuberLiveChannel
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Q~1~1~~~~~~2.9.31", "CHANNEL", "Peer Lock")
+        local saved = OS.db.stats.wuberLiveChannel["EU-PvE|H"]
+        assert(type(saved) == "table" and saved.name == "WuberLiftH", "Must persist locked channel in wuberLiveChannel")
+
+        -- Additional 20s does NOT walk off locked live channel
+        MockState.time = MockState.time + 20
+        OS.RunTickers()
+        assert(wuber.ActiveChannelName() == "WuberLiftH", "Locked channel must not walk away")
+      `,
+        "10s silent-slot walk & wuberLiveChannel persistence"
+      );
+
+      // 10c. Async JoinTemporaryChannel + YOU_JOINED fires Q probe once (no double-ping)
+      const L3 = createLuaState(`
+        MockState.channels["WuberRideH"] = nil
+        MockState.channelById[8] = nil
+      `);
+      runLua(
+        L3,
+        `
+        local OS = OpenSummon
+        -- Override JoinTemporaryChannel to behave asynchronously like live WoW 1.60.1
+        function JoinTemporaryChannel(name)
+          MockState.joinedAttempts[#MockState.joinedAttempts + 1] = name
+        end
+        function JoinChannelByName(name) JoinTemporaryChannel(name) end
+
+        OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+        OS.FireWowEvent("PLAYER_LOGIN")
+        assert(#MockState.sentAddon == 0 or true) -- WuberRideH join returned 0 synchronously
+        local qBefore = 0
+        for i = 1, #MockState.sentAddon do
+          if MockState.sentAddon[i].prefix == "WUBER" and MockState.sentAddon[i].msg:sub(1, 4) == "Q~1~" then qBefore = qBefore + 1 end
+        end
+        assert(qBefore == 0, "No WUBER Q before async YOU_JOINED")
+
+        -- Server delivers YOU_JOINED 100ms later
+        MockState.channels["WuberRideH"] = 8
+        MockState.channelById[8] = "WuberRideH"
+        OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", "8. WuberRideH", "", "", 0, 8, "WuberRideH")
+        local qAfter = 0
+        for i = 1, #MockState.sentAddon do
+          if MockState.sentAddon[i].prefix == "WUBER" and MockState.sentAddon[i].msg:sub(1, 4) == "Q~1~" then qAfter = qAfter + 1 end
+        end
+        assert(qAfter == 1, "Async YOU_JOINED must send exactly 1 WUBER Q probe, got " .. qAfter)
+        OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_CHANGED", "", "", "8. WuberRideH", "", "", 0, 8, "WuberRideH")
+        local qAfter2 = 0
+        for i = 1, #MockState.sentAddon do
+          if MockState.sentAddon[i].prefix == "WUBER" and MockState.sentAddon[i].msg:sub(1, 4) == "Q~1~" then qAfter2 = qAfter2 + 1 end
+        end
+        assert(qAfter2 == 1, "YOU_CHANGED on same slot must not double-ping Q")
+      `,
+        "Async YOU_JOINED Q probe"
       );
     },
   },

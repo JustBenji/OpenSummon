@@ -8,6 +8,8 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $SourceDir = Join-Path $RepoRoot "OpenSummon"
 $TocPath = Join-Path $SourceDir "OpenSummon.toc"
+$BindingsSrc = Join-Path $SourceDir "Bindings.xml"
+$MediaSrc = Join-Path $SourceDir "Media"
 
 if ([string]::IsNullOrWhiteSpace($TargetDir)) {
     if (-not [string]::IsNullOrWhiteSpace($env:WOW_FOREVER_ADDONS)) {
@@ -24,6 +26,9 @@ if (-not (Test-Path $SourceDir)) {
 if (-not (Test-Path $TocPath)) {
     throw "TOC file missing: $TocPath"
 }
+if (-not (Test-Path $BindingsSrc)) {
+    throw "Bindings.xml missing: $BindingsSrc"
+}
 
 $AddOnsParent = Split-Path -Parent $TargetDir
 if ([string]::IsNullOrWhiteSpace($AddOnsParent) -or -not (Test-Path $AddOnsParent)) {
@@ -33,7 +38,7 @@ if ((Split-Path -Leaf $TargetDir) -ne "OpenSummon") {
     throw "TargetDir must end with \OpenSummon to avoid deleting unrelated files: $TargetDir"
 }
 
-# Parse file list from .toc
+# Parse Lua file list from .toc
 $TocFiles = Get-Content $TocPath | Where-Object {
     $_ -and -not $_.TrimStart().StartsWith("#")
 } | ForEach-Object { $_.Trim() }
@@ -45,6 +50,11 @@ foreach ($rel in $TocFiles) {
     }
 }
 
+$MediaFiles = @()
+if (Test-Path $MediaSrc) {
+    $MediaFiles = Get-ChildItem -Path $MediaSrc -Filter "*.tga" -File | Sort-Object Name
+}
+
 # Ensure clean target mirror (strictly inside AddOns\OpenSummon)
 if (Test-Path $TargetDir) {
     Get-ChildItem -Path $TargetDir -Force | Remove-Item -Recurse -Force
@@ -54,18 +64,39 @@ if (Test-Path $TargetDir) {
 
 Copy-Item -Path (Join-Path $SourceDir "*") -Destination $TargetDir -Recurse -Force
 
-# Verify every TOC-listed file landed
-$TotalBytes = 0
-$Verified = 0
+# Verify OpenSummon.toc, all TOC-listed .lua files, Bindings.xml, and Media\*.tga
+$CodeBytes = 0
+$VerifiedLua = 0
 foreach ($rel in $TocFiles) {
     $dstFile = Join-Path $TargetDir $rel
     if (-not (Test-Path $dstFile)) {
-        throw "Deploy verification failed, missing: $dstFile"
+        throw "Deploy verification failed, missing Lua file: $dstFile"
     }
-    $TotalBytes += (Get-Item $dstFile).Length
-    $Verified++
+    $CodeBytes += (Get-Item $dstFile).Length
+    $VerifiedLua++
 }
-$TotalBytes += (Get-Item (Join-Path $TargetDir "OpenSummon.toc")).Length
+
+$DstToc = Join-Path $TargetDir "OpenSummon.toc"
+$DstBindings = Join-Path $TargetDir "Bindings.xml"
+if (-not (Test-Path $DstToc)) { throw "Deploy verification failed, missing: $DstToc" }
+if (-not (Test-Path $DstBindings)) { throw "Deploy verification failed, missing: $DstBindings" }
+$CodeBytes += (Get-Item $DstToc).Length + (Get-Item $DstBindings).Length
+
+$MediaBytes = 0
+$VerifiedMedia = 0
+foreach ($mf in $MediaFiles) {
+    $dstMedia = Join-Path (Join-Path $TargetDir "Media") $mf.Name
+    if (-not (Test-Path $dstMedia)) {
+        throw "Deploy verification failed, missing Media asset: $dstMedia"
+    }
+    $dstLen = (Get-Item $dstMedia).Length
+    if ($dstLen -ne $mf.Length -or $dstLen -le 0) {
+        throw "Deploy verification failed, size mismatch for Media\$($mf.Name): expected $($mf.Length), got $dstLen"
+    }
+    $MediaBytes += $dstLen
+    $VerifiedMedia++
+}
 
 Write-Host "Deployed OpenSummon cleanly to: $TargetDir"
-Write-Host "Verified TOC files: $Verified | Total size: $TotalBytes bytes ($([Math]::Round($TotalBytes / 1024, 1)) KB)"
+Write-Host "Verified Lua+TOC+Bindings: $VerifiedLua Lua files | $CodeBytes bytes ($([Math]::Round($CodeBytes / 1024, 1)) KB)"
+Write-Host "Verified Media\*.tga: $VerifiedMedia textures | $MediaBytes bytes ($([Math]::Round($MediaBytes / 1024, 1)) KB)"

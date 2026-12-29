@@ -1,30 +1,31 @@
-# OpenSummon
+# OpenSummons
 
 > **"They are the app. We are the phone."**
 
 A lean, clean-room, MIT-licensed universal summoning addon for *World of Warcraft: Forever* (`1.60.1`, `Interface: 16001`).
 
-OpenSummon lets riders and warlock drivers see, compare, and coordinate summons across multiple independent addon networks and public chat in one fair, transparent window — with **zero VIP overrides, zero hardcoded players, and zero hidden routing**.
+OpenSummons lets riders and warlock drivers see, compare, and coordinate summons across multiple independent addon networks and public chat in one fair, transparent window — with **zero VIP overrides, zero hardcoded players, and zero hidden routing**.
 
-## Why OpenSummon Exists
+## Why OpenSummons Exists
 
-Existing summoning addons often lock players into a single closed network or ship opaque ranking rules. OpenSummon is written from scratch under the MIT License with three design principles:
+Existing summoning addons often lock players into a single closed network or ship opaque ranking rules. OpenSummons is written from scratch under the MIT License with three design principles:
 
-1. **Universal ("Phone + Pluggable Apps"):** OpenSummon runs its own open `OPENSUM` protocol and loads pluggable network adapters (starting with a read/write Wuber wire bridge and passive public `/Services` chat parsing, plus clean stubs for future adapters).
+1. **Universal ("Phone + Pluggable Apps"):** OpenSummons runs its own open `OPENSUM` protocol and loads pluggable network adapters (including a clean-room read/write `WUBER` wire bridge with live overflow channel discovery and passive public `/Services` chat parsing, plus clean stubs for future adapters).
 2. **Provably Fair (Zero-VIP):** Every player's sort position comes strictly from transparent, client-side rules documented in [FAIRNESS.md](FAIRNESS.md) and enforced by automated tests.
-3. **Lean & ToS-Safe:** No media bloat, no automatic trades, no protected-API bypasses. Every invite, summon cast, accept, and ad post happens from a real player click.
+3. **Lean & ToS-Safe:** No media bloat, no automatic trades, no background whispers, no protected-API bypasses. Every invite, summon cast, accept, kick, trade opener, and `/Services` ad post happens from a real player click.
 
-## Features (v0.1.0)
+## Features (v0.2.0)
 
-- **Ride tab:** Searchable destination list (65+ Forever capitals, towns, dungeons, Phase 1 raids, and zones), cross-network deduplicated driver list, one-click `Book` / `Quick Book` / `Cancel`, local `Fav` / `Hide` / `Watch`, and live demand-gap hints.
-- **Drive tab:** Shift status (`Open` / `Pause` / `Close`) with automatic pause on low Soul Shards, death, or combat; 3-window clicker crew roster; unified cross-network request queue with `Accept`, `Decline`, `Invite`, hardware-click `Summon` (`SecureActionButtonTemplate`), and `Done`.
-- **Networks tab:** Per-adapter toggles and live counters (`OPENSUM` native, `WUBER` bridge with ignored-signed-flag counter, passive `PublicChat`, plus disabled-by-default stubs for Demon Dash, Odd Jobs, and MUBER Forever).
-- **Fairness tab:** Live view of the exact sort order rules and local safety counters.
-- **Slash commands:** `/os` and `/opensummon` toggle the window or run quick actions (`open`, `pause`, `close`, `status`, `fairness`, `networks`).
+- **Ride tab:** Searchable destination list (`Where to?` + Clear `X`, `Max` price filter, `Open now` filter, 20s-throttled `Ping`), scrollable cross-network deduplicated driver list (mouse wheel past 10 rows), `Quick Book` with up to 3 automatic open-driver fallbacks, `Watch` demand gaps, local `Fav` and `Block`, and a stage-contextual active ride banner (`queuePos`, `eta`, `Accept Invite`, `Accept Summon`, `Trade`, `Leave Party`, `Cancel` / `End Ride`).
+- **Drive tab:** Shift controls (`Open` / `Pause` / `Resume` / `Close`) with manual vs automatic pause separation (combat, death, low Soul Shards, AFK, taxi, instances), `Dest` / `Price` / `Seats` (`Auto` / `Raid` / `Manual`) / `Note` fields with an inline Wuber `< 50s` skip hint, real `GROUP_ROSTER_UPDATE` 3-window clicker crew roster with click-only `Invite Crew`, manual `/Services` ad poster with `Wait MM:SS` cooldown, and a selectable unified queue with max-3 contextual actions per stage (`Accept`/`Decline`/`Block`, `Invite`/`Whisper`/`Decline`, `Done`/`Trade`/`Kick`).
+- **Combat-safe Floating Summon Button & Keybinds (`Bindings.xml`):** `OpenSummonCastButton` is a visible `UIParent` `SecureActionButtonTemplate` shown only while a driver shift is open (deferred cleanly to `PLAYER_REGEN_ENABLED` if toggled in combat), dynamically targeting the selected queued rider and casting localized *Ritual of Summoning* with optional `/p` callout trimmed first to `<= 255` bytes. Bindable under *ESC -> Key Bindings -> AddOns -> OpenSummon*.
+- **Networks tab:** Per-adapter toggles and live counters (`OPENSUM` native, `WUBER` bridge with live channel status e.g. `Ch: WuberRouteH`, passive `PublicChat` with `Ads` parsed & `/Services` posts right on the row, plus disabled-by-default stubs for Demon Dash, Odd Jobs, and MUBER Forever) and a footer displaying live `Ignored VIP` flags/proofs and hourly tie-rotation counters.
+- **Blocklist & Settings sub-views:** Client-local blocklist (silent drop for blocked riders, local hide for blocked drivers, plus one-click `Clear Let-Downs`), alert sounds/flash, auto-pause, `minShards`, `autoLeaveOnCancel`, `partyCallout`, `showMinimap`, `ruleset` (`EU-PvE`..`US-HC`), `/Services` cooldown, and ad/party callout templates.
+- **Minimap Button & Slash Commands:** Live numeric badge (queued requests while driving, else open drivers), gentle border alert highlight, right-click to open `Settings`, `/os minimap` to toggle visibility, and `/os` / `/opensummon` / `/opensummons` (`toggle`, `ride`, `drive`, `networks`, `blocklist`, `settings`, `fairness`, `open`, `pause`, `resume`, `close`, `status`).
 
 ## Safety Note on Rival Addons
 
-Before installing third-party summoning addons (such as community-linked forks or *Summoners Union* packs), always inspect the `.toc` and `.lua` files for unexpected external scripts, unverified trade hooks, or auto-whisper spam. OpenSummon never calls `AcceptTrade` or `SetTradeMoney`.
+Before installing third-party summoning addons (such as community-linked forks or *Summoners Union* packs), always inspect the `.toc` and `.lua` files for unexpected external scripts, unverified trade hooks, or auto-whisper spam. OpenSummons never calls `AcceptTrade` or `SetTradeMoney`.
 
 ## Install / Deploy
 

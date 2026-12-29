@@ -1,56 +1,95 @@
 #!/usr/bin/env python3
-"""Static fairness, ToS-safety, Lua 5.1 syntax, TOC, and size audit for OpenSummon."""
+"""Policy, ToS-safety, TOC/orphan, Bindings XML, Places alias, and size audit for OpenSummon."""
 
 from pathlib import Path
 import re
+import struct
 import sys
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent.parent
 ADDON = ROOT / "OpenSummon"
 TOC = ADDON / "OpenSummon.toc"
-MAX_BYTES = 250 * 1024
+BINDINGS = ADDON / "Bindings.xml"
+INIT_LUA = ADDON / "Core" / "Init.lua"
+PLACES_LUA = ADDON / "Core" / "Places.lua"
+MEDIA_DIR = ADDON / "Media"
 
-BANNED_NAMES = [
+MAX_CODE_BYTES = 250 * 1024
+MAX_MEDIA_BYTES = 512 * 1024
+
+EXPECTED_MEDIA = (
+    "corner.tga",
+    "rail_h.tga",
+    "rail_v.tga",
+    "surface.tga",
+    "header_bg.tga",
+    "summon_btn.tga",
+    "logo64.tga",
+)
+
+BANNED_NAMES = (
     "doc porter",
     "bloodthirsty demon",
     "jmy kargath",
+)
+
+BANNED_VIP_PATTERNS = [
+    (re.compile(r"\bIsVig\b", re.IGNORECASE), "banned VIP function IsVig"),
+    (re.compile(r"\bIsCreator\b", re.IGNORECASE), "banned creator function IsCreator"),
+    (re.compile(r"\bVigStanding\b", re.IGNORECASE), "banned routing function VigStanding"),
+    (re.compile(r"\bPickBefore\b", re.IGNORECASE), "banned routing function PickBefore"),
+    (re.compile(r"\bProofCheck\b", re.IGNORECASE), "banned proof function ProofCheck"),
+    (re.compile(r"\bvigProofs\b", re.IGNORECASE), "banned identifier vigProofs"),
 ]
 
-BANNED_PATTERNS = [
-    (re.compile(r"\bIsVig\b"), "banned VIP function IsVig"),
-    (re.compile(r"\bIsCreator\b"), "banned creator function IsCreator"),
-    (re.compile(r"\bVigStanding\b"), "banned routing function VigStanding"),
-    (re.compile(r"\bPickBefore\b"), "banned routing function PickBefore"),
-    (re.compile(r"\bProofCheck\b"), "banned proof function ProofCheck"),
-    (re.compile(r"\bvigProofs\b"), "banned identifier vigProofs"),
-    (re.compile(r"\bAcceptTrade\b"), "ToS-unsafe API AcceptTrade"),
-    (re.compile(r"\bSetTradeMoney\b"), "ToS-unsafe API SetTradeMoney"),
+BANNED_TOS_APIS = [
+    "AcceptTrade",
+    "SetTradeMoney",
+    "PickupTradeMoney",
+    "AddTradeMoney",
+    "SendMail",
+    "RunMacro",
+    "RunMacroText",
+    "CastSpellByName",
+    "TargetUnit",
+    "loadstring",
+    "getfenv",
+    "setfenv",
 ]
+BANNED_TOS_PATTERNS = [
+    (re.compile(rf"\b{api}\b"), f"ToS-unsafe/banned API {api}")
+    for api in BANNED_TOS_APIS
+]
+
+SEND_CHAT_PATTERN = re.compile(r"\bSendChatMessage\b")
+SEND_CHAT_ALLOWED = {"Adapters/PublicChat.lua"}
+
+DYNAMIC_GLOBAL_PATTERN = re.compile(r"\b_G\s*\[")
+DYNAMIC_GLOBAL_ALLOWLIST: dict[str, set[str]] = {}
+
+SET_ALPHA_ZERO_PATTERN = re.compile(r":SetAlpha\s*\(\s*0(?:\.0+)?\s*\)")
 
 
 def strip_lua_comments_and_strings(src: str) -> str:
-    """Remove Lua comments and quoted strings so syntax checks don't hit prose."""
+    """Remove Lua comments and quoted strings so code/policy checks avoid prose."""
     out = []
     i = 0
     n = len(src)
     while i < n:
         ch = src[i]
-        # Long comment --[[ ... ]]
         if src.startswith("--[[", i):
             end = src.find("]]", i + 4)
             i = n if end == -1 else end + 2
             out.append(" ")
-        # Line comment --
         elif src.startswith("--", i):
             end = src.find("\n", i + 2)
             i = n if end == -1 else end
             out.append(" ")
-        # Long string [[ ... ]]
         elif src.startswith("[[", i):
             end = src.find("]]", i + 2)
             i = n if end == -1 else end + 2
             out.append('""')
-        # Single/double quoted string
         elif ch in ('"', "'"):
             quote = ch
             i += 1
@@ -69,68 +108,106 @@ def strip_lua_comments_and_strings(src: str) -> str:
     return "".join(out)
 
 
-def check_lua_51(path: Path, src: str) -> list[str]:
+def check_lua_51_keywords(path: Path, code: str) -> list[str]:
+    """Quick Lua 5.2+/5.3+ construct check; full syntax is verified by fengari."""
     errs = []
-    code = strip_lua_comments_and_strings(src)
-
-    # Disallowed Lua 5.2+/5.3+ constructs.
     if re.search(r"\bgoto\b", code):
         errs.append(f"{path.name}: Lua 5.2+ 'goto' keyword found")
     if re.search(r"::[A-Za-z_]\w*::", code):
         errs.append(f"{path.name}: Lua 5.2+ label '::name::' found")
     if "//" in code:
         errs.append(f"{path.name}: Lua 5.3+ floor division '//' found")
-
-    # Balanced delimiters.
-    pairs = {"(": ")", "{": "}", "[": "]"}
-    closing = {")": "(", "}": "{", "]": "["}
-    stack = []
-    for ch in code:
-        if ch in pairs:
-            stack.append(ch)
-        elif ch in closing:
-            if not stack or stack[-1] != closing[ch]:
-                errs.append(f"{path.name}: unbalanced delimiter '{ch}'")
-                break
-            stack.pop()
-    if stack:
-        errs.append(f"{path.name}: unclosed delimiter '{stack[-1]}'")
-
-    # Balanced Lua block keywords (note: elseif does not open a new end).
-    tokens = re.findall(r"\b(?:function|if|for|while|repeat|do|end|until|then|else|elseif)\b", code)
-    # Count openers vs closers: 'for'/'while' always pair with a 'do', so ignore 'do' inside 'for'/'while'.
-    block_depth = 0
-    repeat_depth = 0
-    expect_do = False
-    for tok in tokens:
-        if tok in ("for", "while"):
-            expect_do = True
-            block_depth += 1
-        elif tok == "do":
-            if expect_do:
-                expect_do = False
-            else:
-                block_depth += 1
-        elif tok in ("function", "if"):
-            block_depth += 1
-        elif tok == "repeat":
-            repeat_depth += 1
-        elif tok == "end":
-            block_depth -= 1
-            if block_depth < 0:
-                errs.append(f"{path.name}: extra 'end' keyword")
-                break
-        elif tok == "until":
-            repeat_depth -= 1
-            if repeat_depth < 0:
-                errs.append(f"{path.name}: extra 'until' keyword")
-                break
-    if block_depth != 0:
-        errs.append(f"{path.name}: unbalanced block depth ({block_depth})")
-    if repeat_depth != 0:
-        errs.append(f"{path.name}: unbalanced repeat/until depth ({repeat_depth})")
-
     return errs
+
+
+def norm_place_token(text: str) -> str:
+    t = text.lower()
+    t = t.replace("'", "").replace("`", "")
+    t = re.sub(r"[\x00-\x1f\x7f!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t
+
+
+def parse_lua_string_literals(expr: str) -> list[str]:
+    vals: list[str] = []
+    for m in re.finditer(r'"((?:[^"\\]|\\.)*)"|\'((?:[^\'\\]|\\.)*)\'', expr):
+        raw = m.group(1) if m.group(1) is not None else m.group(2)
+        vals.append(raw.replace('\\"', '"').replace("\\'", "'"))
+    return vals
+
+
+def check_places_collisions(places_path: Path) -> list[str]:
+    errs: list[str] = []
+    if not places_path.exists():
+        return [f"Missing {places_path.relative_to(ROOT)}"]
+    src = places_path.read_text(encoding="utf-8")
+    p_call_re = re.compile(
+        r'P\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"'
+        r'(?:\s*,\s*\{([^}]*)\})?\s*\)'
+    )
+    entries = list(p_call_re.finditer(src))
+    if not entries:
+        return ["Places.lua: no CATALOG P(...) entries parsed"]
+
+    seen_tokens: dict[str, str] = {}
+    for m in entries:
+        key_raw, name_raw = m.group(1), m.group(2)
+        aliases_raw = parse_lua_string_literals(m.group(6) or "")
+        tokens = set()
+        for candidate in (key_raw, name_raw, *aliases_raw):
+            tok = norm_place_token(candidate)
+            if tok:
+                tokens.add(tok)
+        stripped_key = re.sub(r"^the\s+", "", norm_place_token(key_raw))
+        if stripped_key:
+            tokens.add(stripped_key)
+        for tok in sorted(tokens):
+            owner = seen_tokens.get(tok)
+            if owner is not None and owner != key_raw:
+                errs.append(f"Places.lua alias collision on '{tok}': '{owner}' vs '{key_raw}'")
+            else:
+                seen_tokens[tok] = key_raw
+    return errs
+
+
+def check_bindings_xml(bindings_path: Path, toc_rel_set: set[str]) -> tuple[list[str], int]:
+    errs: list[str] = []
+    if not bindings_path.exists():
+        return [f"Missing {bindings_path.relative_to(ROOT)}"], 0
+    if "Bindings.xml" in toc_rel_set:
+        errs.append("OpenSummon.toc must NOT list Bindings.xml (WoW auto-loads it)")
+    raw = bindings_path.read_text(encoding="utf-8")
+    try:
+        root = ET.fromstring(raw)
+        if root.tag != "Bindings":
+            errs.append(f"Bindings.xml root tag must be <Bindings>, got <{root.tag}>")
+    except ET.ParseError as exc:
+        errs.append(f"Bindings.xml invalid XML: {exc}")
+    return errs, bindings_path.stat().st_size
+
+
+def check_media(media_dir: Path) -> tuple[list[str], int, int]:
+    errs: list[str] = []
+    if not media_dir.exists():
+        return [f"Missing media directory {media_dir.relative_to(ROOT)}"], 0, 0
+    tga_files = sorted(media_dir.glob("*.tga"))
+    tga_names = {p.name for p in tga_files}
+    for req in EXPECTED_MEDIA:
+        if req not in tga_names:
+            errs.append(f"Missing expected texture Media/{req}")
+    total_media_bytes = 0
+    for p in tga_files:
+        data = p.read_bytes()
+        total_media_bytes += len(data)
+        if len(data) < 18:
+            errs.append(f"Media/{p.name}: invalid TGA (<18 bytes)")
+            continue
+        w, h = struct.unpack("<HH", data[12:16])
+        if w <= 0 or h <= 0 or (w & (w - 1)) != 0 or (h & (h - 1)) != 0:
+            errs.append(f"Media/{p.name}: non-power-of-two dimensions {w}x{h}")
+    if total_media_bytes >= MAX_MEDIA_BYTES:
+        errs.append(f"Media total {total_media_bytes} bytes exceeds {MAX_MEDIA_BYTES} bytes")
+    return errs, len(tga_files), total_media_bytes
 
 
 def main() -> int:
@@ -140,35 +217,85 @@ def main() -> int:
         print(f"FAIL: missing TOC {TOC}")
         return 1
 
+    toc_text = TOC.read_text(encoding="utf-8")
+    toc_ver_m = re.search(r"^##\s*Version:\s*(\S+)", toc_text, re.MULTILINE)
+    toc_version = toc_ver_m.group(1).strip() if toc_ver_m else ""
+    if not toc_version:
+        errors.append("OpenSummon.toc missing ## Version:")
+
+    init_ver = ""
+    if INIT_LUA.exists():
+        init_text = INIT_LUA.read_text(encoding="utf-8")
+        init_ver_m = re.search(r'\bOS\.VERSION\s*=\s*"([^"]+)"', init_text)
+        init_ver = init_ver_m.group(1).strip() if init_ver_m else ""
+    else:
+        errors.append("Missing Core/Init.lua")
+
+    if toc_version and init_ver and toc_version != init_ver:
+        errors.append(f"Version mismatch: OpenSummon.toc={toc_version} vs OS.VERSION={init_ver}")
+
     toc_lines = [
         line.strip()
-        for line in TOC.read_text(encoding="utf-8").splitlines()
+        for line in toc_text.splitlines()
         if line.strip() and not line.strip().startswith("#")
     ]
     if not toc_lines:
         errors.append("OpenSummon.toc lists no Lua files")
 
-    for rel in toc_lines:
-        target = ADDON / rel.replace("\\", "/")
-        if not target.exists():
+    toc_rel_posix = [rel.replace("\\", "/") for rel in toc_lines]
+    toc_rel_set = set(toc_rel_posix)
+    for rel in toc_rel_posix:
+        if not (ADDON / rel).exists():
             errors.append(f"TOC file missing on disk: {rel}")
 
     lua_files = sorted(ADDON.rglob("*.lua"))
-    total_bytes = TOC.stat().st_size
+    disk_lua_rel = {lf.relative_to(ADDON).as_posix() for lf in lua_files}
+    for orphan in sorted(disk_lua_rel - toc_rel_set):
+        errors.append(f"Orphan Lua file not listed in OpenSummon.toc: {orphan}")
+
+    bindings_errs, bindings_bytes = check_bindings_xml(BINDINGS, toc_rel_set)
+    errors.extend(bindings_errs)
+
+    total_code_bytes = TOC.stat().st_size + bindings_bytes
     for lf in lua_files:
+        rel_posix = lf.relative_to(ADDON).as_posix()
         raw = lf.read_text(encoding="utf-8")
-        total_bytes += lf.stat().st_size
+        code = strip_lua_comments_and_strings(raw)
+        total_code_bytes += lf.stat().st_size
+
         lower = raw.lower()
         for banned in BANNED_NAMES:
             if banned in lower:
-                errors.append(f"{lf.relative_to(ROOT)}: contains banned hardcoded name '{banned}'")
-        for pat, desc in BANNED_PATTERNS:
+                errors.append(f"{rel_posix}: contains banned hardcoded name '{banned}'")
+        for pat, desc in BANNED_VIP_PATTERNS:
             if pat.search(raw):
-                errors.append(f"{lf.relative_to(ROOT)}: contains {desc}")
-        errors.extend(check_lua_51(lf, raw))
+                errors.append(f"{rel_posix}: contains {desc}")
+        for pat, desc in BANNED_TOS_PATTERNS:
+            if pat.search(raw):
+                errors.append(f"{rel_posix}: contains {desc}")
 
-    if total_bytes >= MAX_BYTES:
-        errors.append(f"Total addon size {total_bytes} bytes exceeds limit {MAX_BYTES} bytes")
+        if SEND_CHAT_PATTERN.search(code) and rel_posix not in SEND_CHAT_ALLOWED:
+            errors.append(f"{rel_posix}: SendChatMessage only allowed in {sorted(SEND_CHAT_ALLOWED)}")
+
+        if DYNAMIC_GLOBAL_PATTERN.search(code):
+            allowed = DYNAMIC_GLOBAL_ALLOWLIST.get(rel_posix, set())
+            if not allowed:
+                errors.append(f"{rel_posix}: disallowed dynamic _G[...] lookup")
+
+        if SET_ALPHA_ZERO_PATTERN.search(code):
+            errors.append(f"{rel_posix}: disallowed :SetAlpha(0) call")
+
+        errors.extend(check_lua_51_keywords(lf, code))
+
+    errors.extend(check_places_collisions(PLACES_LUA))
+    media_errs, media_count, media_bytes = check_media(MEDIA_DIR)
+    errors.extend(media_errs)
+
+    if total_code_bytes >= MAX_CODE_BYTES:
+        errors.append(
+            f"Total code size {total_code_bytes} bytes ({total_code_bytes / 1024:.1f} KiB) "
+            f"exceeds limit {MAX_CODE_BYTES} bytes (250 KiB)"
+        )
 
     if errors:
         print("FAIRNESS AUDIT FAILED:")
@@ -177,9 +304,11 @@ def main() -> int:
         return 1
 
     print(
-        f"FAIRNESS AUDIT PASSED: {len(lua_files)} Lua files, "
-        f"{len(toc_lines)} TOC entries, {total_bytes} bytes ({total_bytes / 1024:.1f} KB), "
-        f"0 banned names, 0 VIP functions, 0 unsafe trade APIs."
+        f"FAIRNESS AUDIT PASSED: v{toc_version}, {len(lua_files)} Lua files ({len(toc_lines)} TOC, 0 orphans), "
+        f"Bindings.xml valid, 0 Places collisions, "
+        f"code={total_code_bytes} B ({total_code_bytes / 1024:.1f} KiB < 250 KiB), "
+        f"media={media_count} TGAs ({media_bytes} B / {media_bytes / 1024:.1f} KiB < 512 KiB), "
+        f"0 banned names/VIP/ToS APIs."
     )
     return 0
 

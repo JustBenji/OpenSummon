@@ -1,12 +1,13 @@
 ## Interface: 16001
-## Title: OpenSummon
+## Title: OpenSummons
 ## Notes: Clean-room, zero-VIP universal summoning addon (OPENSUM, Wuber bridge, Public Chat).
 ## Author: OpenSummon Contributors
-## Version: 0.1.0
+## Version: 0.2.0
 ## X-License: MIT
 ## SavedVariables: OpenSummonDB
 
 Core\Init.lua
+Core\Blocklist.lua
 Core\Places.lua
 Core\FairSort.lua
 Engine\AdapterHost.lua
@@ -16,5 +17,6 @@ Adapters\Native.lua
 Adapters\WuberBridge.lua
 Adapters\PublicChat.lua
 Adapters\ExternalStubs.lua
+UI\Theme.lua
 UI\MinimapButton.lua
 UI\MainWindow.lua

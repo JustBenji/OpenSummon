@@ -1,6 +1,5 @@
 -- OpenSummon: Adapters/Native.lua
--- Clean-room open OPENSUM v1 protocol adapter.
--- Zero VIP flags, zero priority tiers, identical wire weight for all peers.
+-- Clean-room open OPENSUM v1 protocol adapter (equal wire weight for all peers).
 
 local _, OS = ...
 local Native = {
@@ -14,61 +13,62 @@ local Native = {
 
 local hostRef = nil
 local channelName = "OpenSummonH"
+local Q_QUIET = 15
+local lastBroadcastAt = -Q_QUIET
+local pendingQReply = nil
+local lastQueuePos = {}
+local VALID_STATES = { open = true, busy = true, paused = true, offline = true }
+
+local function IsValidReqId(id)
+  return type(id) == "string" and #id == 6
+    and id:match("^[A-Za-z][A-Za-z][A-Za-z][A-Za-z][A-Za-z][A-Za-z]$") ~= nil
+end
 
 local function ChannelForFaction()
   return OS.PlayerFaction() == "A" and "OpenSummonA" or "OpenSummonH"
 end
 
+local function CancelPendingQReply()
+  if pendingQReply then pendingQReply.Cancel(); pendingQReply = nil end
+end
+
 local function Encode(kind, fields)
   local parts = { kind, tostring(OS.PROTO) }
-  for i = 1, #fields do
-    parts[#parts + 1] = OS.Sanitize(fields[i], 64)
-  end
+  for i = 1, #fields do parts[i + 2] = OS.Sanitize(fields[i], 64) end
   local msg = table.concat(parts, "~")
-  if #msg > 250 then
-    msg = msg:sub(1, 250)
+  if #msg > 250 and kind == "D" and parts[13] and parts[13] ~= "" then
+    local excess, noteLen = #msg - 250, #parts[13]
+    parts[13] = (excess >= noteLen) and "" or OS.TruncUtf8(parts[13], noteLen - excess)
+    msg = table.concat(parts, "~")
   end
+  if #msg > 250 then msg = OS.TruncUtf8(msg, 250) end
   return msg
 end
 
 local function SendChannel(kind, fields)
-  if not hostRef or not hostRef.IsEnabled(Native.id) then
-    return false
-  end
+  if not hostRef or not hostRef.IsEnabled(Native.id) then return false end
   channelName = ChannelForFaction()
-  local cid = OS.JoinChan(channelName)
-  if cid <= 0 then
-    return false
-  end
-  local ok = OS.SendAddonMsg(Native.prefix, Encode(kind, fields), "CHANNEL", cid)
-  if ok then
-    Native.stats.tx = Native.stats.tx + 1
-  end
-  return ok
+  local cid = OS.GetChannelIdByName(channelName)
+  if cid <= 0 then cid = OS.JoinChan(channelName) end
+  if cid <= 0 then return false end
+  local ok, err = OS.ChannelOutbox.Enqueue(Native.prefix, kind, Encode(kind, fields), "CHANNEL", cid)
+  if ok then Native.stats.tx = Native.stats.tx + 1 end
+  return ok, err
 end
 
 local function SendWhisper(target, kind, fields)
-  if not hostRef or not hostRef.IsEnabled(Native.id) then
-    return false
-  end
+  if not hostRef or not hostRef.IsEnabled(Native.id) then return false, "disabled" end
   local clean = OS.CleanName(target)
-  if clean == "" then
-    return false
-  end
-  local ok = OS.SendAddonMsg(Native.prefix, Encode(kind, fields), "WHISPER", clean)
-  if ok then
-    Native.stats.tx = Native.stats.tx + 1
-  end
-  return ok
+  if clean == "" then return false, "target" end
+  local ok, err = OS.SendAddonMsg(Native.prefix, Encode(kind, fields), "WHISPER", clean)
+  if ok then Native.stats.tx = Native.stats.tx + 1 end
+  return ok, err
 end
 
 function Native:Init(host)
   hostRef = host
   OS.RegisterPrefix(Native.prefix)
   channelName = ChannelForFaction()
-  if host.IsEnabled(Native.id) then
-    OS.JoinChan(channelName)
-  end
 end
 
 function Native:SetEnabled(on)
@@ -77,157 +77,195 @@ function Native:SetEnabled(on)
     channelName = ChannelForFaction()
     OS.JoinChan(channelName)
     self:Ping()
+  else
+    CancelPendingQReply()
   end
 end
 
 function Native:BroadcastShift(shift)
-  return SendChannel("D", {
-    shift.dest or "",
-    shift.mapID or 0,
-    math.floor((shift.x or 0) * 1000),
-    math.floor((shift.y or 0) * 1000),
-    shift.price or 0,
-    shift.state or "open",
-    shift.seats or 3,
-    shift.queue or 0,
-    shift.faction or OS.PlayerFaction(),
-    OS.VERSION,
-    shift.note or "",
-    shift.avgSummon or 0,
-    shift.realm or OS.PlayerRealm(),
+  shift = type(shift) == "table" and shift or {}
+  local mapID = math.floor(OS.Num(shift.mapID, 0))
+  local sx, sy = OS.Num(shift.x, 0), OS.Num(shift.y, 0)
+  if mapID <= 0 and shift.mapID == nil and OS.Places and type(OS.Places.Coords) == "function" then
+    mapID, sx, sy = OS.Places.Coords()
+  end
+  local fMap, fX, fY = "", "", ""
+  if mapID > 0 then
+    fMap = tostring(mapID)
+    fX = tostring(math.floor(sx * 1000 + 0.5))
+    fY = tostring(math.floor(sy * 1000 + 0.5))
+  end
+  local rawState = OS.Str(shift.state, "open"):lower()
+  local state = VALID_STATES[rawState] and rawState or "paused"
+  local seatsField = ""
+  if shift.seats ~= nil and not OS.IsSecret(shift.seats) then
+    local sn = tonumber(shift.seats)
+    if sn ~= nil and sn == sn then seatsField = tostring(math.max(0, math.floor(sn))) end
+  end
+  local avg = math.floor(OS.Num(shift.avgSummon, 0))
+  local avgField = (avg >= 20 and avg <= 900) and tostring(avg) or ""
+  local ok, err = SendChannel("D", {
+    shift.dest or "", fMap, fX, fY,
+    math.max(0, math.floor(OS.Num(shift.price, 0))),
+    state, seatsField, math.max(0, math.floor(OS.Num(shift.queue, 0))),
+    shift.faction or OS.PlayerFaction(), OS.VERSION, shift.note or "", avgField,
+    OS.Sanitize(shift.realm or OS.PlayerRealm(), 32),
   })
+  if ok then lastBroadcastAt = OS.Now() end
+  return ok, err
 end
 
 function Native:CloseShift(shift)
+  CancelPendingQReply()
+  lastQueuePos = {}
   return SendChannel("X", { shift and shift.dest or "" })
 end
 
-function Native:Ping()
-  return SendChannel("Q", { OS.PlayerFaction(), OS.VERSION })
-end
-
-function Native:SendRequest(target, req)
-  return SendWhisper(target, "R", { req.id, req.dest or "", req.price or 0, req.note or "", OS.VERSION })
-end
-
-function Native:SendAccept(target, reqId, price, eta)
-  return SendWhisper(target, "A", { reqId, price or 0, eta or 0 })
-end
-
+function Native:Ping() return SendChannel("Q", { OS.PlayerFaction(), OS.VERSION }) end
+function Native:SendRequest(target, req) return SendWhisper(target, "R", { req.id, req.dest or "", req.price or 0, req.note or "", OS.VERSION }) end
+function Native:SendAccept(target, reqId, price, eta) return SendWhisper(target, "A", { reqId, price or 0, eta or 0 }) end
 function Native:SendDecline(target, reqId, reason)
+  if reqId then lastQueuePos[OS.Str(reqId, "")] = nil end
   return SendWhisper(target, "N", { reqId, reason or "busy" })
 end
-
 function Native:SendCancel(target, reqId)
+  if reqId then lastQueuePos[OS.Str(reqId, "")] = nil end
   return SendWhisper(target, "C", { reqId })
 end
-
 function Native:SendQueuePos(target, reqId, pos, eta)
-  return SendWhisper(target, "P", { reqId, pos or 0, eta or 0 })
+  local id, p = OS.Str(reqId, ""), math.floor(OS.Num(pos, 0))
+  if id ~= "" and lastQueuePos[id] == p then return true end
+  local ok, err = SendWhisper(target, "P", { reqId, p, math.floor(OS.Num(eta, 0)) })
+  if ok and id ~= "" then lastQueuePos[id] = p end
+  return ok, err
 end
-
-function Native:SendStage(target, reqId, stage)
-  return SendWhisper(target, "S", { reqId, stage or "invited" })
+function Native:SendStage(target, reqId, stage, payee, crew)
+  local st = OS.Str(stage, "invited"):lower()
+  if st == "done" and reqId then lastQueuePos[OS.Str(reqId, "")] = nil end
+  local fields = { reqId, st }
+  if payee or (type(crew) == "table" and #crew > 0) then
+    fields[3] = OS.Sanitize(payee or "", 32)
+    if type(crew) == "table" then
+      for i = 1, math.min(6, #crew) do fields[3 + i] = OS.Sanitize(crew[i], 32) end
+    end
+  end
+  return SendWhisper(target, "S", fields)
 end
-
-function Native:SendLanded(target, reqId)
-  return SendWhisper(target, "L", { reqId })
-end
-
-function Native:SendSummonAccepted(target, reqId)
-  return SendWhisper(target, "Y", { reqId })
-end
+function Native:SendLanded(target, reqId) return SendWhisper(target, "L", { reqId }) end
+function Native:SendSummonAccepted(target, reqId) return SendWhisper(target, "Y", { reqId }) end
 
 function Native:Stats()
   return {
-    rx = Native.stats.rx,
-    tx = Native.stats.tx,
-    dropped = Native.stats.dropped,
+    rx = Native.stats.rx, tx = Native.stats.tx, dropped = Native.stats.dropped,
     seen = hostRef and hostRef.GetSightingCount(Native.id) or 0,
   }
 end
 
 function Native.HandleMessage(message, dist, sender)
-  if not hostRef or not hostRef.IsEnabled(Native.id) then
-    return
-  end
+  if not hostRef or not hostRef.IsEnabled(Native.id) then return end
   local msg = OS.Str(message, "")
-  if msg == "" then
-    return
-  end
+  if msg == "" then return end
   local parts = OS.Split(msg, "~")
-  local kind = parts[1]
-  local proto = OS.Num(parts[2], 0)
-  if not kind or proto ~= OS.PROTO then
+  local kind, proto = parts[1], OS.Num(parts[2], 0)
+  if not kind or proto ~= OS.PROTO then Native.stats.dropped = Native.stats.dropped + 1; return end
+
+  local rawSender = OS.FullName(sender)
+  local who, ch = OS.CleanName(rawSender), OS.Str(dist, ""):upper()
+  if who == "" then Native.stats.dropped = Native.stats.dropped + 1; return end
+
+  local isBroadcast = (kind == "D" or kind == "X" or kind == "Q")
+  if (isBroadcast and ch ~= "CHANNEL" and ch ~= "WHISPER") or (not isBroadcast and ch ~= "WHISPER") then
     Native.stats.dropped = Native.stats.dropped + 1
     return
   end
-  Native.stats.rx = Native.stats.rx + 1
-  local who = OS.CleanName(sender)
-  local ch = OS.Str(dist, ""):upper()
 
   if kind == "D" then
+    Native.stats.rx = Native.stats.rx + 1
+    local mapID = (parts[4] and parts[4] ~= "") and math.floor(OS.Num(parts[4], 0)) or 0
+    local x = (mapID > 0 and parts[5] and parts[5] ~= "") and (OS.Num(parts[5], 0) / 1000) or 0
+    local y = (mapID > 0 and parts[6] and parts[6] ~= "") and (OS.Num(parts[6], 0) / 1000) or 0
+    local rawState = OS.Str(parts[8], ""):lower()
+    local state = VALID_STATES[rawState] and rawState or "paused"
+    local seats = nil
+    if parts[9] ~= nil and parts[9] ~= "" then
+      local sn = tonumber(parts[9])
+      if sn ~= nil and sn == sn then seats = math.max(0, math.floor(sn)) end
+    end
+    local avgRaw = math.floor(OS.Num(parts[14], 0))
+    local avgSummon = (avgRaw >= 20 and avgRaw <= 900) and avgRaw or 0
     hostRef.ReportDriver(Native.id, {
-      name = who,
-      dest = parts[3] or "",
-      mapID = OS.Num(parts[4], 0),
-      x = OS.Num(parts[5], 0) / 1000,
-      y = OS.Num(parts[6], 0) / 1000,
-      price = OS.Num(parts[7], 0),
-      state = parts[8] or "open",
-      seats = OS.Num(parts[9], 0),
-      queue = OS.Num(parts[10], 0),
-      faction = parts[11] or OS.PlayerFaction(),
-      version = parts[12] or "",
-      note = parts[13] or "",
-      avgSummon = OS.Num(parts[14], 0),
-      realm = parts[15] or "",
-      readOnly = false,
+      name = who, rawName = rawSender, dest = parts[3] or "",
+      mapID = mapID, x = x, y = y, price = OS.Num(parts[7], 0), state = state,
+      seats = seats, queue = OS.Num(parts[10], 0), faction = parts[11] or "",
+      version = parts[12] or "", note = parts[13] or "", avgSummon = avgSummon,
+      realm = parts[15] or "", readOnly = false,
     })
   elseif kind == "X" then
+    Native.stats.rx = Native.stats.rx + 1
     hostRef.RemoveDriver(Native.id, who)
   elseif kind == "Q" then
+    Native.stats.rx = Native.stats.rx + 1
     if OS.Driver and OS.Driver.IsBroadcasting and OS.Driver.IsBroadcasting() then
-      Native:BroadcastShift(OS.Driver.GetShift())
+      if (OS.Now() - lastBroadcastAt) >= Q_QUIET and not pendingQReply then
+        pendingQReply = OS.After(0.5 + math.random() * 2.5, function()
+          pendingQReply = nil
+          if not hostRef or not hostRef.IsEnabled(Native.id) then return end
+          if OS.Driver and OS.Driver.IsBroadcasting and OS.Driver.IsBroadcasting()
+            and (OS.Now() - lastBroadcastAt) >= Q_QUIET then
+            Native:BroadcastShift(OS.Driver.GetShift())
+          end
+        end)
+      end
     end
   elseif ch == "WHISPER" then
+    local reqId = parts[3]
+    if not IsValidReqId(reqId) then Native.stats.dropped = Native.stats.dropped + 1; return end
+    Native.stats.rx = Native.stats.rx + 1
     if kind == "R" then
       hostRef.OnIncomingRequest(Native.id, {
-        id = OS.Sanitize(parts[3], 12),
-        rider = who,
-        dest = parts[4] or "",
-        price = OS.Num(parts[5], 0),
-        note = parts[6] or "",
-        version = parts[7] or "",
+        id = reqId, rider = who, rawRider = rawSender, dest = parts[4] or "",
+        price = OS.Num(parts[5], 0), note = parts[6] or "", version = parts[7] or "",
       })
     elseif kind == "A" then
-      hostRef.OnRideEvent(Native.id, { kind = "A", id = parts[3], from = who, price = OS.Num(parts[4], 0), eta = OS.Num(parts[5], 0) })
+      hostRef.OnRideEvent(Native.id, { kind = "A", id = reqId, from = who, price = OS.Num(parts[4], 0), eta = OS.Num(parts[5], 0) })
     elseif kind == "N" then
-      hostRef.OnRideEvent(Native.id, { kind = "N", id = parts[3], from = who, reason = parts[4] or "busy" })
+      hostRef.OnRideEvent(Native.id, { kind = "N", id = reqId, from = who, reason = parts[4] or "busy" })
     elseif kind == "C" then
-      hostRef.OnRideEvent(Native.id, { kind = "C", id = parts[3], from = who })
+      lastQueuePos[reqId] = nil
+      hostRef.OnRideEvent(Native.id, { kind = "C", id = reqId, from = who })
     elseif kind == "P" then
-      hostRef.OnRideEvent(Native.id, { kind = "P", id = parts[3], from = who, pos = OS.Num(parts[4], 0), eta = OS.Num(parts[5], 0) })
+      hostRef.OnRideEvent(Native.id, { kind = "P", id = reqId, from = who, pos = OS.Num(parts[4], 0), eta = OS.Num(parts[5], 0) })
     elseif kind == "S" then
-      hostRef.OnRideEvent(Native.id, { kind = "S", id = parts[3], from = who, stage = parts[4] or "" })
+      local payee = (parts[5] and OS.CleanName(parts[5]) ~= "") and OS.CleanName(parts[5]) or nil
+      local crew = {}
+      for i = 6, 11 do
+        if parts[i] and parts[i] ~= "" then
+          local cn = OS.CleanName(parts[i])
+          if cn ~= "" then crew[#crew + 1] = cn end
+        end
+      end
+      hostRef.OnRideEvent(Native.id, {
+        kind = "S", id = reqId, from = who, stage = parts[4] or "",
+        payee = payee, crew = #crew > 0 and crew or nil,
+      })
     elseif kind == "L" then
-      hostRef.OnRideEvent(Native.id, { kind = "L", id = parts[3], from = who })
+      hostRef.OnRideEvent(Native.id, { kind = "L", id = reqId, from = who })
     elseif kind == "Y" then
-      hostRef.OnRideEvent(Native.id, { kind = "Y", id = parts[3], from = who })
+      hostRef.OnRideEvent(Native.id, { kind = "Y", id = reqId, from = who })
+    else
+      Native.stats.dropped = Native.stats.dropped + 1
     end
   end
 end
 
+Native.Encode = Encode
+
 OS.RegisterEvent("CHAT_MSG_ADDON", function(_, prefix, message, dist, sender)
-  if OS.Str(prefix, "") == Native.prefix then
-    Native.HandleMessage(message, dist, sender)
-  end
+  if OS.Str(prefix, "") == Native.prefix then Native.HandleMessage(message, dist, sender) end
 end)
 
 OS.RegisterEvent("PLAYER_LOGIN", function()
-  if OS.AdapterHost and OS.AdapterHost.IsEnabled(Native.id) then
-    OS.JoinChan(ChannelForFaction())
-  end
+  if OS.AdapterHost and OS.AdapterHost.IsEnabled(Native.id) then OS.JoinChan(ChannelForFaction()) end
 end)
 
 OS.AdapterHost.Register(Native)

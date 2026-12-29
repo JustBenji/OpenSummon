@@ -1,6 +1,6 @@
 -- OpenSummon: Engine/AdapterHost.lua
 -- Universal adapter registry, cross-network sighting store, TTL pruning,
--- deduplication, fair sorting, and outbound fan-out.
+-- deduplication, fair sorting, demand tracking, and outbound fan-out.
 
 local _, OS = ...
 local Host = {}
@@ -9,12 +9,74 @@ OS.AdapterHost = Host
 local adapters = {}
 local order = {}
 local rawSightings = {} -- [adapterId][driverKey] = sighting
-local demandCounts = {} -- [placeKey] = { count = n, last = ts, sample = text }
+local demandCounts = {} -- [placeKey] = { name, key, count, anonCount, senders, last, sample }
 
 local STRUCTURED_TTL = 180
 local CHAT_TTL = 120
-local BEACON_INTERVAL = 45
+local DEMAND_TTL = 300
+local MAX_DEMAND_PLACES = 60
+local PING_GAP = 20
+local BEACON_BASE = 60
+local BEACON_JITTER = 10
+
 local lastBeacon = 0
+local nextBeaconAt = 0
+local lastPing = -PING_GAP
+local dirtyBroadcast = false
+local dirtyCloseShift = nil
+
+local function ScheduleNextBeacon(now)
+  local base = now or OS.Now()
+  local offset = math.random(-BEACON_JITTER, BEACON_JITTER)
+  nextBeaconAt = base + BEACON_BASE + offset
+  return nextBeaconAt
+end
+
+local function NormalizeSeats(v)
+  if v == nil or OS.IsSecret(v) then
+    return nil
+  end
+  local n = tonumber(v)
+  if n == nil or n ~= n then
+    return nil
+  end
+  return math.max(0, math.floor(n))
+end
+
+local function RecomputeDemandEntry(entry, now)
+  local unique = 0
+  if type(entry.senders) == "table" then
+    for sk, ts in pairs(entry.senders) do
+      if now - ts > DEMAND_TTL then
+        entry.senders[sk] = nil
+      else
+        unique = unique + 1
+      end
+    end
+  end
+  entry.count = unique + math.max(0, math.floor(OS.Num(entry.anonCount, 0)))
+  return entry.count
+end
+
+local function PruneDemand(now)
+  local changed = false
+  for k, entry in pairs(demandCounts) do
+    if now - OS.Num(entry.last, 0) > DEMAND_TTL then
+      demandCounts[k] = nil
+      changed = true
+    else
+      local prev = entry.count
+      local cur = RecomputeDemandEntry(entry, now)
+      if cur <= 0 then
+        demandCounts[k] = nil
+        changed = true
+      elseif cur ~= prev then
+        changed = true
+      end
+    end
+  end
+  return changed
+end
 
 function Host.Register(adapter)
   if type(adapter) ~= "table" or type(adapter.id) ~= "string" or adapter.id == "" then
@@ -86,17 +148,23 @@ function Host.ReportDriver(adapterId, s)
   if not a or not Host.IsEnabled(a.id) or type(s) ~= "table" then
     return false
   end
-  local name = OS.CleanName(s.name)
-  local key = OS.Key(name)
+  local rawName = OS.FullName(s.name)
+  local name = OS.CleanName(rawName)
+  local key = OS.Key(rawName)
   if key == "" then
     return false
   end
-  local myFaction = OS.PlayerFaction()
-  local faction = OS.Str(s.faction, myFaction):upper():sub(1, 1)
-  if faction ~= "" and faction ~= "H" and faction ~= "A" then
-    faction = myFaction
+
+  -- Reject self-driver sightings.
+  local selfKey = OS.Key(OS.PlayerName())
+  if selfKey ~= "" and key == selfKey then
+    return false
   end
-  if faction ~= "" and faction ~= myFaction then
+
+  -- Strictly reject unknown or mismatched factions (never coerce to myFaction).
+  local myFaction = OS.PlayerFaction()
+  local faction = OS.Str(s.faction, ""):upper():sub(1, 1)
+  if (faction ~= "H" and faction ~= "A") or faction ~= myFaction then
     return false
   end
 
@@ -122,6 +190,42 @@ function Host.ReportDriver(adapterId, s)
     return true
   end
 
+  local now = OS.Now()
+  local ts = math.min(OS.Num(s.ts, now), now)
+
+  -- Allowlist optional neutral metadata (never leak wuberHour or status flags).
+  local danger = nil
+  if s.danger ~= nil and not OS.IsSecret(s.danger) then
+    if type(s.danger) == "boolean" then
+      danger = s.danger
+    else
+      local ds = OS.Sanitize(s.danger, 32)
+      if ds ~= "" and ds ~= "0" then
+        danger = ds
+      end
+    end
+  end
+
+  local guildHouse = nil
+  if s.guildHouse ~= nil and not OS.IsSecret(s.guildHouse) then
+    if type(s.guildHouse) == "boolean" then
+      guildHouse = s.guildHouse
+    else
+      local gs = OS.Sanitize(s.guildHouse, 32)
+      if gs ~= "" and gs ~= "0" then
+        guildHouse = gs
+      end
+    end
+  end
+
+  local team = nil
+  if s.team ~= nil and not OS.IsSecret(s.team) then
+    local tn = tonumber(s.team)
+    if tn ~= nil and tn == tn and tn > 0 then
+      team = math.floor(tn)
+    end
+  end
+
   -- Only allow clean, neutral, fair fields into the sighting directory.
   bucket[key] = {
     adapterId = a.id,
@@ -134,15 +238,18 @@ function Host.ReportDriver(adapterId, s)
     y = OS.Num(s.y, 0),
     price = math.max(0, math.floor(OS.Num(s.price, 0))),
     state = state,
-    seats = math.max(0, math.floor(OS.Num(s.seats, 0))),
+    seats = NormalizeSeats(s.seats),
     queue = math.max(0, math.floor(OS.Num(s.queue, 0))),
     faction = faction,
     avgSummon = math.max(0, math.floor(OS.Num(s.avgSummon, 0))),
     note = OS.Sanitize(s.note, 64),
     version = OS.Sanitize(s.version, 16),
     realm = OS.Sanitize(s.realm, 32),
+    danger = danger,
+    guildHouse = guildHouse,
+    team = team,
     readOnly = (s.readOnly or a.readOnly) and true or false,
-    ts = OS.Num(s.ts, OS.Now()),
+    ts = ts,
   }
 
   OS.Emit("DRIVERS_CHANGED")
@@ -162,7 +269,7 @@ function Host.RemoveDriver(adapterId, name)
   end
 end
 
-function Host.ReportDemand(placeName, sample)
+function Host.ReportDemand(placeName, sample, senderKey)
   local display, key = OS.Places.Normalize(placeName)
   if key == "" then
     return
@@ -170,11 +277,47 @@ function Host.ReportDemand(placeName, sample)
   local now = OS.Now()
   local entry = demandCounts[key]
   if not entry then
-    entry = { name = display, key = key, count = 0, last = now, sample = "" }
+    local total = 0
+    for _ in pairs(demandCounts) do
+      total = total + 1
+    end
+    if total >= MAX_DEMAND_PLACES then
+      PruneDemand(now)
+      total = 0
+      local oldestKey = nil
+      local oldestTs = nil
+      for k, e in pairs(demandCounts) do
+        total = total + 1
+        local ets = OS.Num(e.last, 0)
+        if oldestTs == nil or ets < oldestTs then
+          oldestTs = ets
+          oldestKey = k
+        end
+      end
+      if total >= MAX_DEMAND_PLACES and oldestKey then
+        demandCounts[oldestKey] = nil
+      end
+    end
+    entry = {
+      name = display,
+      key = key,
+      count = 0,
+      anonCount = 0,
+      senders = {},
+      last = now,
+      sample = "",
+    }
     demandCounts[key] = entry
   end
-  entry.count = entry.count + 1
+
+  local sk = senderKey and OS.Key(senderKey) or ""
+  if sk ~= "" then
+    entry.senders[sk] = now
+  else
+    entry.anonCount = (entry.anonCount or 0) + 1
+  end
   entry.last = now
+  RecomputeDemandEntry(entry, now)
   if sample then
     entry.sample = OS.Sanitize(sample, 80)
   end
@@ -183,12 +326,11 @@ end
 
 function Host.GetDemand()
   local now = OS.Now()
+  PruneDemand(now)
   local out = {}
-  for k, entry in pairs(demandCounts) do
-    if now - entry.last <= 300 then
+  for _, entry in pairs(demandCounts) do
+    if entry.count > 0 and now - OS.Num(entry.last, 0) <= DEMAND_TTL then
       out[#out + 1] = entry
-    else
-      demandCounts[k] = nil
     end
   end
   table.sort(out, function(a, b)
@@ -213,8 +355,12 @@ function Host.Prune()
       end
     end
   end
+  local demandChanged = PruneDemand(now)
   if removed then
     OS.Emit("DRIVERS_CHANGED")
+  end
+  if demandChanged then
+    OS.Emit("DEMAND_CHANGED")
   end
 end
 
@@ -224,6 +370,7 @@ function Host.ClearSightings()
   end
   demandCounts = {}
   OS.Emit("DRIVERS_CHANGED")
+  OS.Emit("DEMAND_CHANGED")
 end
 
 function Host.GetSightingCount(adapterId)
@@ -238,7 +385,7 @@ function Host.GetSightingCount(adapterId)
   return n
 end
 
-function Host.GetDrivers(destFilter, includeHidden)
+function Host.GetDrivers(destFilter, includeHidden, maxPrice)
   Host.Prune()
   local active = {}
   for id, bucket in pairs(rawSightings) do
@@ -248,17 +395,20 @@ function Host.GetDrivers(destFilter, includeHidden)
   end
 
   local merged = OS.FairSort.Merge(active)
-  local hidden = (OS.db and OS.db.rider and OS.db.rider.hidden) or {}
   local filtered = {}
   local wanted = OS.Str(destFilter, "")
+  local cap = math.max(0, math.floor(OS.Num(maxPrice, 0)))
 
   for i = 1, #merged do
     local d = merged[i]
     local skip = false
-    if not includeHidden and hidden[d.key] then
+    if not includeHidden and OS.Block and OS.Block.IsBlocked(d.key, "driver") then
       skip = true
     end
     if not skip and wanted ~= "" and not OS.Places.GoesTo(d.dest, wanted) then
+      skip = true
+    end
+    if not skip and cap > 0 and OS.Num(d.price, 0) > cap then
       skip = true
     end
     if not skip then
@@ -277,7 +427,14 @@ end
 
 -- Outbound fan-out for shift beacons and queries.
 function Host.BroadcastShift(shift)
-  lastBeacon = OS.Now()
+  local now = OS.Now()
+  lastBeacon = now
+  ScheduleNextBeacon(now)
+  local restricted = OS.IsRestricted()
+  if restricted then
+    dirtyBroadcast = true
+    dirtyCloseShift = nil
+  end
   local sent = 0
   for i = 1, #order do
     local a = adapters[order[i]]
@@ -288,10 +445,21 @@ function Host.BroadcastShift(shift)
       end
     end
   end
+  if not restricted then
+    dirtyBroadcast = false
+    dirtyCloseShift = nil
+  end
   return sent
 end
 
 function Host.CloseShift(shift)
+  dirtyBroadcast = false
+  local restricted = OS.IsRestricted()
+  if restricted then
+    dirtyCloseShift = shift or {}
+  else
+    dirtyCloseShift = nil
+  end
   for i = 1, #order do
     local a = adapters[order[i]]
     if a and Host.IsEnabled(a.id) and not a.readOnly and type(a.CloseShift) == "function" then
@@ -300,7 +468,19 @@ function Host.CloseShift(shift)
   end
 end
 
-function Host.PingAll()
+function Host.PingCooldownRemaining()
+  local rem = PING_GAP - (OS.Now() - lastPing)
+  if rem <= 0 then
+    return 0
+  end
+  return math.ceil(rem)
+end
+
+function Host.PingAll(force)
+  local now = OS.Now()
+  if not force and (now - lastPing) < PING_GAP then
+    return 0, math.ceil(PING_GAP - (now - lastPing))
+  end
   local sent = 0
   for i = 1, #order do
     local a = adapters[order[i]]
@@ -311,18 +491,15 @@ function Host.PingAll()
       end
     end
   end
-  return sent
+  if sent > 0 then
+    lastPing = now
+  end
+  return sent, 0
 end
 
+-- Prefer "native" across sources even if driver.adapterId == "wuber".
 local function PickSendAdapter(adapterId, sources)
-  if adapterId then
-    local a = Host.Get(adapterId)
-    if a and Host.IsEnabled(a.id) and not a.readOnly then
-      return a
-    end
-  end
   if type(sources) == "table" then
-    -- Prefer native protocol if driver speaks it, else first enabled structured adapter.
     for i = 1, #sources do
       if sources[i] == "native" then
         local na = Host.Get("native")
@@ -331,6 +508,14 @@ local function PickSendAdapter(adapterId, sources)
         end
       end
     end
+  end
+  if adapterId then
+    local a = Host.Get(adapterId)
+    if a and Host.IsEnabled(a.id) and not a.readOnly then
+      return a
+    end
+  end
+  if type(sources) == "table" then
     for i = 1, #sources do
       local sa = Host.Get(sources[i])
       if sa and Host.IsEnabled(sa.id) and not sa.readOnly then
@@ -338,7 +523,11 @@ local function PickSendAdapter(adapterId, sources)
       end
     end
   end
-  return Host.Get("native")
+  local fallback = Host.Get("native")
+  if fallback and Host.IsEnabled(fallback.id) and not fallback.readOnly then
+    return fallback
+  end
+  return nil
 end
 
 function Host.SendRequest(driver, req)
@@ -346,71 +535,72 @@ function Host.SendRequest(driver, req)
   if not a or a.readOnly or type(a.SendRequest) ~= "function" then
     return false, nil, "no_adapter"
   end
-  local ok, res = pcall(a.SendRequest, a, driver.name, req)
-  return ok and res and true or false, a.id
+  local target = driver.rawName or driver.name
+  local ok, res, err = pcall(a.SendRequest, a, target, req)
+  return ok and res and true or false, a.id, err
 end
 
 function Host.SendAccept(adapterId, target, reqId, price, eta)
   local a = PickSendAdapter(adapterId)
   if a and type(a.SendAccept) == "function" then
-    local ok, res = pcall(a.SendAccept, a, target, reqId, price, eta)
-    return ok and res and true or false
+    local ok, res, err = pcall(a.SendAccept, a, target, reqId, price, eta)
+    return ok and res and true or false, err
   end
-  return false
+  return false, "no_adapter"
 end
 
 function Host.SendDecline(adapterId, target, reqId, reason)
   local a = PickSendAdapter(adapterId)
   if a and type(a.SendDecline) == "function" then
-    local ok, res = pcall(a.SendDecline, a, target, reqId, reason)
-    return ok and res and true or false
+    local ok, res, err = pcall(a.SendDecline, a, target, reqId, reason)
+    return ok and res and true or false, err
   end
-  return false
+  return false, "no_adapter"
 end
 
 function Host.SendCancel(adapterId, target, reqId)
   local a = PickSendAdapter(adapterId)
   if a and type(a.SendCancel) == "function" then
-    local ok, res = pcall(a.SendCancel, a, target, reqId)
-    return ok and res and true or false
+    local ok, res, err = pcall(a.SendCancel, a, target, reqId)
+    return ok and res and true or false, err
   end
-  return false
+  return false, "no_adapter"
 end
 
 function Host.SendQueuePos(adapterId, target, reqId, pos, eta)
   local a = PickSendAdapter(adapterId)
   if a and type(a.SendQueuePos) == "function" then
-    local ok, res = pcall(a.SendQueuePos, a, target, reqId, pos, eta)
-    return ok and res and true or false
+    local ok, res, err = pcall(a.SendQueuePos, a, target, reqId, pos, eta)
+    return ok and res and true or false, err
   end
-  return false
+  return false, "no_adapter"
 end
 
-function Host.SendStage(adapterId, target, reqId, stage)
+function Host.SendStage(adapterId, target, reqId, stage, payee, crew)
   local a = PickSendAdapter(adapterId)
   if a and type(a.SendStage) == "function" then
-    local ok, res = pcall(a.SendStage, a, target, reqId, stage)
-    return ok and res and true or false
+    local ok, res, err = pcall(a.SendStage, a, target, reqId, stage, payee, crew)
+    return ok and res and true or false, err
   end
-  return false
+  return false, "no_adapter"
 end
 
 function Host.SendLanded(adapterId, target, reqId)
   local a = PickSendAdapter(adapterId)
   if a and type(a.SendLanded) == "function" then
-    local ok, res = pcall(a.SendLanded, a, target, reqId)
-    return ok and res and true or false
+    local ok, res, err = pcall(a.SendLanded, a, target, reqId)
+    return ok and res and true or false, err
   end
-  return false
+  return false, "no_adapter"
 end
 
 function Host.SendSummonAccepted(adapterId, target, reqId)
   local a = PickSendAdapter(adapterId)
   if a and type(a.SendSummonAccepted) == "function" then
-    local ok, res = pcall(a.SendSummonAccepted, a, target, reqId)
-    return ok and res and true or false
+    local ok, res, err = pcall(a.SendSummonAccepted, a, target, reqId)
+    return ok and res and true or false, err
   end
-  return false
+  return false, "no_adapter"
 end
 
 -- Inbound ride event routing.
@@ -430,11 +620,28 @@ function Host.OnRideEvent(adapterId, evt)
   OS.Emit("RIDE_EVENT", evt)
 end
 
--- Periodic housekeeping & shift beacon heartbeat.
+-- Flush any shift pause/close deferred while in combat.
+OS.RegisterEvent("PLAYER_REGEN_ENABLED", function()
+  if dirtyCloseShift then
+    local shift = dirtyCloseShift
+    dirtyCloseShift = nil
+    Host.CloseShift(shift)
+  elseif dirtyBroadcast then
+    dirtyBroadcast = false
+    if OS.Driver and OS.Driver.IsBroadcasting and OS.Driver.IsBroadcasting() then
+      Host.BroadcastShift(OS.Driver.GetShift())
+    end
+  end
+end)
+
+-- Periodic housekeeping & jittered 60+/-10s shift beacon heartbeat.
 OS.Every(5, function()
   Host.Prune()
   if OS.Driver and OS.Driver.IsBroadcasting and OS.Driver.IsBroadcasting() then
-    if OS.Now() - lastBeacon >= BEACON_INTERVAL then
+    local now = OS.Now()
+    if nextBeaconAt <= 0 then
+      ScheduleNextBeacon(now)
+    elseif now >= nextBeaconAt then
       Host.BroadcastShift(OS.Driver.GetShift())
     end
   end

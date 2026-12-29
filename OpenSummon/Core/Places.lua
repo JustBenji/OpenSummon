@@ -1,107 +1,138 @@
 -- OpenSummon: Core/Places.lua
--- Canonical catalog of 65+ WoW Forever capitals, towns, dungeons, Phase 1 raids, and zones.
+-- Canonical catalog of WoW Forever capitals, towns, dungeons, raids, and zones,
+-- with UTF-8 safe matching, zone containment, and secret-safe C_Map coordinates.
 
 local _, OS = ...
 local Places = {}
 OS.Places = Places
 
--- { key, name, kind, faction ("H"/"A"/"N"), aliases }
+local function P(k, n, kd, f, z, a)
+  return { key = k, name = n, kind = kd, faction = f, zone = z, aliases = a or {} }
+end
+
 local CATALOG = {
   -- Horde Capitals
-  { key = "orgrimmar", name = "Orgrimmar", kind = "capital", faction = "H", aliases = { "org", "og" } },
-  { key = "undercity", name = "Undercity", kind = "capital", faction = "H", aliases = { "uc" } },
-  { key = "thunder bluff", name = "Thunder Bluff", kind = "capital", faction = "H", aliases = { "tb" } },
-
+  P("orgrimmar", "Orgrimmar", "capital", "H", "Durotar", { "org", "og" }),
+  P("undercity", "Undercity", "capital", "H", "Tirisfal Glades", { "uc" }),
+  P("thunder bluff", "Thunder Bluff", "capital", "H", "Mulgore", { "tb" }),
   -- Alliance Capitals
-  { key = "stormwind", name = "Stormwind", kind = "capital", faction = "A", aliases = { "sw", "stormwind city" } },
-  { key = "ironforge", name = "Ironforge", kind = "capital", faction = "A", aliases = { "if" } },
-  { key = "darnassus", name = "Darnassus", kind = "capital", faction = "A", aliases = { "darn" } },
-
-  -- Neutral Hubs & Towns
-  { key = "booty bay", name = "Booty Bay", kind = "town", faction = "N", aliases = { "bb" } },
-  { key = "gadgetzan", name = "Gadgetzan", kind = "town", faction = "N", aliases = { "gad", "gadget", "tanaris" } },
-  { key = "ratchet", name = "Ratchet", kind = "town", faction = "N", aliases = { "ratch" } },
-  { key = "everlook", name = "Everlook", kind = "town", faction = "N", aliases = { "winterspring", "ws" } },
-  { key = "cenarion hold", name = "Cenarion Hold", kind = "town", faction = "N", aliases = { "ch", "silithus" } },
-  { key = "light's hope chapel", name = "Light's Hope Chapel", kind = "town", faction = "N", aliases = { "lhc", "lights hope", "epl" } },
-  { key = "thorium point", name = "Thorium Point", kind = "town", faction = "N", aliases = { "tp", "searing gorge" } },
-  { key = "morgan's vigil", name = "Morgan's Vigil", kind = "town", faction = "A", aliases = { "morgans vigil" } },
-  { key = "flame crest", name = "Flame Crest", kind = "town", faction = "H", aliases = { "fc" } },
-  { key = "kargath", name = "Kargath", kind = "town", faction = "H", aliases = { "karg", "badlands" } },
-  { key = "grom'gol", name = "Grom'gol", kind = "town", faction = "H", aliases = { "gg", "gromgol" } },
-  { key = "crossroads", name = "Crossroads", kind = "town", faction = "H", aliases = { "xr", "xroads" } },
-  { key = "camp taurajo", name = "Camp Taurajo", kind = "town", faction = "H", aliases = { "taurajo" } },
-  { key = "tarren mill", name = "Tarren Mill", kind = "town", faction = "H", aliases = { "tm" } },
-  { key = "hammerfall", name = "Hammerfall", kind = "town", faction = "H", aliases = { "hf" } },
-  { key = "stonard", name = "Stonard", kind = "town", faction = "H", aliases = { "swamp of sorrows" } },
-  { key = "revantusk village", name = "Revantusk Village", kind = "town", faction = "H", aliases = { "revantusk", "hinterlands" } },
-  { key = "camp mojache", name = "Camp Mojache", kind = "town", faction = "H", aliases = { "mojache" } },
-  { key = "shadowprey village", name = "Shadowprey Village", kind = "town", faction = "H", aliases = { "shadowprey" } },
-  { key = "sun rock retreat", name = "Sun Rock Retreat", kind = "town", faction = "H", aliases = { "sun rock" } },
-  { key = "freewind post", name = "Freewind Post", kind = "town", faction = "H", aliases = { "freewind" } },
-  { key = "brackenwall village", name = "Brackenwall Village", kind = "town", faction = "H", aliases = { "brackenwall" } },
-  { key = "splintertree post", name = "Splintertree Post", kind = "town", faction = "H", aliases = { "splintertree" } },
-  { key = "valormok", name = "Valormok", kind = "town", faction = "H", aliases = { "azshara" } },
-  { key = "southshore", name = "Southshore", kind = "town", faction = "A", aliases = { "ss" } },
-  { key = "menethil harbor", name = "Menethil Harbor", kind = "town", faction = "A", aliases = { "menethil", "wetlands" } },
-  { key = "theramore", name = "Theramore", kind = "town", faction = "A", aliases = { "theramore isle" } },
-  { key = "feathermoon stronghold", name = "Feathermoon Stronghold", kind = "town", faction = "A", aliases = { "feathermoon" } },
-  { key = "refuge pointe", name = "Refuge Pointe", kind = "town", faction = "A", aliases = { "refuge" } },
-  { key = "aerie peak", name = "Aerie Peak", kind = "town", faction = "A", aliases = { "aerie" } },
-  { key = "chillwind camp", name = "Chillwind Camp", kind = "town", faction = "A", aliases = { "chillwind" } },
-  { key = "nijel's point", name = "Nijel's Point", kind = "town", faction = "A", aliases = { "nijels point" } },
-  { key = "astranaar", name = "Astranaar", kind = "town", faction = "A", aliases = { "ashenvale" } },
-  { key = "darkshire", name = "Darkshire", kind = "town", faction = "A", aliases = { "duskwood" } },
-  { key = "lakeshire", name = "Lakeshire", kind = "town", faction = "A", aliases = { "redridge" } },
-  { key = "sentinel hill", name = "Sentinel Hill", kind = "town", faction = "A", aliases = { "westfall" } },
-  { key = "thelsamar", name = "Thelsamar", kind = "town", faction = "A", aliases = { "loch modan" } },
-  { key = "nethergarde keep", name = "Nethergarde Keep", kind = "town", faction = "A", aliases = { "nethergarde" } },
-  { key = "riverglades", name = "Riverglades", kind = "zone", faction = "N", aliases = { "river", "rg" } },
-
+  P("stormwind", "Stormwind", "capital", "A", "Elwynn Forest", { "sw", "stormwind city" }),
+  P("ironforge", "Ironforge", "capital", "A", "Dun Morogh"),
+  P("darnassus", "Darnassus", "capital", "A", "Teldrassil", { "darn" }),
+  -- Neutral & Faction Towns
+  P("booty bay", "Booty Bay", "town", "N", "Stranglethorn Vale", { "bb" }),
+  P("gadgetzan", "Gadgetzan", "town", "N", "Tanaris", { "gad", "gadget", "tanaris" }),
+  P("ratchet", "Ratchet", "town", "N", "The Barrens", { "ratch" }),
+  P("everlook", "Everlook", "town", "N", "Winterspring", { "winterspring" }),
+  P("cenarion hold", "Cenarion Hold", "town", "N", "Silithus", { "silithus" }),
+  P("light's hope chapel", "Light's Hope Chapel", "town", "N", "Eastern Plaguelands", { "lhc", "lights hope" }),
+  P("thorium point", "Thorium Point", "town", "N", "Searing Gorge", { "tp", "searing gorge" }),
+  P("nighthaven", "Nighthaven", "town", "N", "Moonglade", { "moonglade" }),
+  P("morgan's vigil", "Morgan's Vigil", "town", "A", "Burning Steppes", { "morgans vigil" }),
+  P("flame crest", "Flame Crest", "town", "H", "Burning Steppes", { "fc" }),
+  P("kargath", "Kargath", "town", "H", "Badlands", { "karg", "badlands" }),
+  P("grom'gol", "Grom'gol", "town", "H", "Stranglethorn Vale", { "gg", "gromgol" }),
+  P("crossroads", "Crossroads", "town", "H", "The Barrens", { "xr", "xroads" }),
+  P("camp taurajo", "Camp Taurajo", "town", "H", "The Barrens", { "taurajo" }),
+  P("tarren mill", "Tarren Mill", "town", "H", "Hillsbrad Foothills", { "tm" }),
+  P("the sepulcher", "The Sepulcher", "town", "H", "Silverpine Forest", { "sepulcher" }),
+  P("hammerfall", "Hammerfall", "town", "H", "Arathi Highlands", { "hf" }),
+  P("stonard", "Stonard", "town", "H", "Swamp of Sorrows", { "swamp of sorrows" }),
+  P("revantusk village", "Revantusk Village", "town", "H", "The Hinterlands", { "revantusk", "hinterlands" }),
+  P("camp mojache", "Camp Mojache", "town", "H", "Feralas", { "mojache" }),
+  P("shadowprey village", "Shadowprey Village", "town", "H", "Desolace", { "shadowprey" }),
+  P("sun rock retreat", "Sun Rock Retreat", "town", "H", "Stonetalon Mountains", { "sun rock" }),
+  P("freewind post", "Freewind Post", "town", "H", "Thousand Needles", { "freewind" }),
+  P("brackenwall village", "Brackenwall Village", "town", "H", "Dustwallow Marsh", { "brackenwall" }),
+  P("splintertree post", "Splintertree Post", "town", "H", "Ashenvale", { "splintertree" }),
+  P("valormok", "Valormok", "town", "H", "Azshara", { "azshara" }),
+  P("southshore", "Southshore", "town", "A", "Hillsbrad Foothills", { "ss" }),
+  P("menethil harbor", "Menethil Harbor", "town", "A", "Wetlands", { "menethil", "wetlands" }),
+  P("theramore", "Theramore", "town", "A", "Dustwallow Marsh", { "theramore isle" }),
+  P("feathermoon stronghold", "Feathermoon Stronghold", "town", "A", "Feralas", { "feathermoon" }),
+  P("refuge pointe", "Refuge Pointe", "town", "A", "Arathi Highlands", { "refuge" }),
+  P("aerie peak", "Aerie Peak", "town", "A", "The Hinterlands", { "aerie" }),
+  P("chillwind camp", "Chillwind Camp", "town", "A", "Western Plaguelands", { "chillwind" }),
+  P("nijel's point", "Nijel's Point", "town", "A", "Desolace", { "nijels point" }),
+  P("astranaar", "Astranaar", "town", "A", "Ashenvale", { "ashenvale" }),
+  P("auberdine", "Auberdine", "town", "A", "Darkshore", { "darkshore" }),
+  P("rut'theran village", "Rut'theran Village", "town", "A", "Teldrassil", { "ruttheran" }),
+  P("darkshire", "Darkshire", "town", "A", "Duskwood", { "duskwood" }),
+  P("lakeshire", "Lakeshire", "town", "A", "Redridge Mountains", { "redridge" }),
+  P("sentinel hill", "Sentinel Hill", "town", "A", "Westfall", { "westfall" }),
+  P("thelsamar", "Thelsamar", "town", "A", "Loch Modan", { "loch modan" }),
+  P("nethergarde keep", "Nethergarde Keep", "town", "A", "Blasted Lands", { "nethergarde" }),
+  -- WoW Forever Hubs & Custom Zones/Dungeons
+  P("rog'mar", "Rog'mar", "town", "H", "Rog'mar", { "rogmar" }),
+  P("powderfuse port", "Powderfuse Port", "town", "N", "Powderfuse Port", { "powderfuse" }),
+  P("farholde keep", "Farholde Keep", "town", "A", "Farholde Keep", { "farholde" }),
+  P("tidegear coast", "Tidegear Coast", "zone", "N", "Tidegear Coast", { "tidegear" }),
+  P("krol'dok stronghold", "Krol'dok Stronghold", "town", "H", "Krol'dok Stronghold", { "kroldok" }),
+  P("riverglades", "Riverglades", "zone", "N", "Riverglades", { "river" }),
+  P("mount hyjal", "Mount Hyjal", "zone", "N", "Mount Hyjal", { "hyjal" }),
+  P("shen'dralas", "Shen'dralas", "town", "N", "Feralas", { "shendralas" }),
+  P("zephras isle", "Zephras Isle", "zone", "N", "Zephras Isle", { "zephras" }),
+  P("city of dalaran", "City of Dalaran", "town", "N", "Alterac Mountains", { "dalaran" }),
+  P("alcaz prison", "Alcaz Prison", "dungeon", "N", "Dustwallow Marsh", { "alcaz" }),
+  P("blackmaw hold", "Blackmaw Hold", "dungeon", "N", "Azshara", { "blackmaw" }),
+  P("excavation site wetlands", "Excavation Site: Wetlands", "dungeon", "N", "Wetlands", { "wetlands excavation" }),
+  P("ruins of lordaeron", "Ruins of Lordaeron", "dungeon", "N", "Tirisfal Glades", { "lordaeron" }),
+  P("the drowned city", "The Drowned City", "dungeon", "N", "Azshara", { "drowned city" }),
+  P("the hall of thanes", "The Hall of Thanes", "dungeon", "N", "Dun Morogh", { "hall of thanes" }),
+  P("the shaper's terrace", "The Shaper's Terrace", "dungeon", "N", "Un'Goro Crater", { "shapers terrace" }),
   -- Dungeons
-  { key = "ragefire chasm", name = "Ragefire Chasm", kind = "dungeon", faction = "H", aliases = { "rfc" } },
-  { key = "wailing caverns", name = "Wailing Caverns", kind = "dungeon", faction = "N", aliases = { "wc" } },
-  { key = "deadmines", name = "Deadmines", kind = "dungeon", faction = "N", aliases = { "dm", "vc" } },
-  { key = "shadowfang keep", name = "Shadowfang Keep", kind = "dungeon", faction = "N", aliases = { "sfk" } },
-  { key = "blackfathom deeps", name = "Blackfathom Deeps", kind = "dungeon", faction = "N", aliases = { "bfd" } },
-  { key = "stockade", name = "The Stockade", kind = "dungeon", faction = "A", aliases = { "stocks", "stockades" } },
-  { key = "gnomeregan", name = "Gnomeregan", kind = "dungeon", faction = "N", aliases = { "gnomer", "gnom" } },
-  { key = "razorfen kraul", name = "Razorfen Kraul", kind = "dungeon", faction = "N", aliases = { "rfk" } },
-  { key = "razorfen downs", name = "Razorfen Downs", kind = "dungeon", faction = "N", aliases = { "rfd" } },
-  { key = "scarlet monastery", name = "Scarlet Monastery", kind = "dungeon", faction = "N", aliases = { "sm", "sm cath", "sm arm", "sm lib", "sm gy" } },
-  { key = "uldaman", name = "Uldaman", kind = "dungeon", faction = "N", aliases = { "ulda" } },
-  { key = "zulfarrak", name = "Zul'Farrak", kind = "dungeon", faction = "N", aliases = { "zf", "zul farrak" } },
-  { key = "maraudon", name = "Maraudon", kind = "dungeon", faction = "N", aliases = { "mara" } },
-  { key = "sunken temple", name = "Sunken Temple", kind = "dungeon", faction = "N", aliases = { "st", "temple of atal'hakkar" } },
-  { key = "blackrock depths", name = "Blackrock Depths", kind = "dungeon", faction = "N", aliases = { "brd" } },
-  { key = "blackrock spire", name = "Blackrock Spire", kind = "dungeon", faction = "N", aliases = { "lbrs", "ubrs", "brm", "blackrock mountain" } },
-  { key = "dire maul", name = "Dire Maul", kind = "dungeon", faction = "N", aliases = { "dme", "dmw", "dmn", "dm north", "dm east", "dm west", "dm tribute", "dmt" } },
-  { key = "scholomance", name = "Scholomance", kind = "dungeon", faction = "N", aliases = { "scholo" } },
-  { key = "stratholme", name = "Stratholme", kind = "dungeon", faction = "N", aliases = { "strat", "strat ud", "strat live" } },
-
-  -- Phase 1 Raids & World Buff / High-Traffic Zones
-  { key = "molten core", name = "Molten Core", kind = "raid", faction = "N", aliases = { "mc" } },
-  { key = "onyxia's lair", name = "Onyxia's Lair", kind = "raid", faction = "N", aliases = { "ony", "onyxia", "ony lair" } },
-  { key = "blackwing lair", name = "Blackwing Lair", kind = "raid", faction = "N", aliases = { "bwl" } },
-  { key = "zul'gurub", name = "Zul'Gurub", kind = "raid", faction = "N", aliases = { "zg", "zulgurub", "yojamba" } },
-  { key = "aq20", name = "Ruins of Ahn'Qiraj", kind = "raid", faction = "N", aliases = { "aq", "aq40", "ahnqiraj" } },
-  { key = "naxxramas", name = "Naxxramas", kind = "raid", faction = "N", aliases = { "naxx" } },
-  { key = "felwood", name = "Felwood", kind = "zone", faction = "N", aliases = { "songflower", "sf", "bloodvenom" } },
-  { key = "un'goro crater", name = "Un'Goro Crater", kind = "zone", faction = "N", aliases = { "ungoro", "un'goro", "marshal's refuge" } },
-  { key = "feralas", name = "Feralas", kind = "zone", faction = "N", aliases = { "feral" } },
-  { key = "stranglethorn vale", name = "Stranglethorn Vale", kind = "zone", faction = "N", aliases = { "stv" } },
-  { key = "burning steppes", name = "Burning Steppes", kind = "zone", faction = "N", aliases = { "bs" } },
-  { key = "eastern plaguelands", name = "Eastern Plaguelands", kind = "zone", faction = "N", aliases = { "epl" } },
-  { key = "western plaguelands", name = "Western Plaguelands", kind = "zone", faction = "N", aliases = { "wpl" } },
+  P("ragefire chasm", "Ragefire Chasm", "dungeon", "H", "Orgrimmar", { "rfc" }),
+  P("wailing caverns", "Wailing Caverns", "dungeon", "N", "The Barrens", { "wc" }),
+  P("deadmines", "Deadmines", "dungeon", "N", "Westfall", { "vc" }),
+  P("shadowfang keep", "Shadowfang Keep", "dungeon", "N", "Silverpine Forest", { "sfk" }),
+  P("blackfathom deeps", "Blackfathom Deeps", "dungeon", "N", "Ashenvale", { "bfd" }),
+  P("stockade", "The Stockade", "dungeon", "A", "Stormwind", { "stocks", "stockades" }),
+  P("gnomeregan", "Gnomeregan", "dungeon", "N", "Dun Morogh", { "gnomer", "gnom" }),
+  P("razorfen kraul", "Razorfen Kraul", "dungeon", "N", "The Barrens", { "rfk" }),
+  P("razorfen downs", "Razorfen Downs", "dungeon", "N", "The Barrens", { "rfd" }),
+  P("scarlet monastery", "Scarlet Monastery", "dungeon", "N", "Tirisfal Glades", { "sm", "sm cath", "sm arm", "sm lib", "sm gy" }),
+  P("uldaman", "Uldaman", "dungeon", "N", "Badlands", { "ulda" }),
+  P("zulfarrak", "Zul'Farrak", "dungeon", "N", "Tanaris", { "zf", "zul farrak" }),
+  P("maraudon", "Maraudon", "dungeon", "N", "Desolace", { "mara" }),
+  P("sunken temple", "Sunken Temple", "dungeon", "N", "Swamp of Sorrows", { "temple of atal'hakkar" }),
+  P("blackrock depths", "Blackrock Depths", "dungeon", "N", "Burning Steppes", { "brd" }),
+  P("blackrock spire", "Blackrock Spire", "dungeon", "N", "Burning Steppes", { "lbrs", "ubrs", "brm", "blackrock mountain" }),
+  P("dire maul", "Dire Maul", "dungeon", "N", "Feralas", { "dme", "dmw", "dmn", "dmt", "dm e", "dm w", "dm n", "dm t", "dm north", "dm east", "dm west", "dm tribute" }),
+  P("scholomance", "Scholomance", "dungeon", "N", "Western Plaguelands", { "scholo" }),
+  P("stratholme", "Stratholme", "dungeon", "N", "Eastern Plaguelands", { "strat", "strat ud", "strat live" }),
+  -- Raids & Zones
+  P("molten core", "Molten Core", "raid", "N", "Burning Steppes", { "mc" }),
+  P("onyxia's lair", "Onyxia's Lair", "raid", "N", "Dustwallow Marsh", { "ony", "onyxia", "ony lair" }),
+  P("blackwing lair", "Blackwing Lair", "raid", "N", "Burning Steppes", { "bwl" }),
+  P("zul'gurub", "Zul'Gurub", "raid", "N", "Stranglethorn Vale", { "zg", "zulgurub", "yojamba" }),
+  P("aq20", "Ruins of Ahn'Qiraj", "raid", "N", "Silithus", { "aq 20", "ruins of ahnqiraj" }),
+  P("aq40", "Temple of Ahn'Qiraj", "raid", "N", "Silithus", { "aq", "aq 40", "ahnqiraj", "temple of ahnqiraj" }),
+  P("naxxramas", "Naxxramas", "raid", "N", "Eastern Plaguelands", { "naxx" }),
+  P("felwood", "Felwood", "zone", "N", "Felwood", { "songflower", "bloodvenom" }),
+  P("un'goro crater", "Un'Goro Crater", "zone", "N", "Un'Goro Crater", { "ungoro", "un'goro", "marshal's refuge" }),
+  P("feralas", "Feralas", "zone", "N", "Feralas", { "feral" }),
+  P("stranglethorn vale", "Stranglethorn Vale", "zone", "N", "Stranglethorn Vale", { "stv" }),
+  P("burning steppes", "Burning Steppes", "zone", "N", "Burning Steppes"),
+  P("eastern plaguelands", "Eastern Plaguelands", "zone", "N", "Eastern Plaguelands", { "epl" }),
+  P("western plaguelands", "Western Plaguelands", "zone", "N", "Western Plaguelands", { "wpl" }),
+  P("the barrens", "The Barrens", "zone", "N", "The Barrens", { "barrens" }),
+  P("hillsbrad foothills", "Hillsbrad Foothills", "zone", "N", "Hillsbrad Foothills", { "hillsbrad" }),
+  P("desolace", "Desolace", "zone", "N", "Desolace"),
+  P("dustwallow marsh", "Dustwallow Marsh", "zone", "N", "Dustwallow Marsh", { "dustwallow" }),
+  P("arathi highlands", "Arathi Highlands", "zone", "N", "Arathi Highlands", { "arathi" }),
+  P("blasted lands", "Blasted Lands", "zone", "N", "Blasted Lands", { "blasted" }),
+  P("elwynn forest", "Elwynn Forest", "zone", "A", "Elwynn Forest", { "elwynn" }),
+  P("mulgore", "Mulgore", "zone", "H", "Mulgore"),
 }
 
 local byKey = {}
 local byToken = {}
 
+-- Preserve UTF-8 non-ASCII bytes (0x80..0xFF) while stripping ASCII punctuation/control chars.
 local function NormToken(s)
   local t = OS.Str(s, ""):lower()
   t = t:gsub("['`]", "")
-  t = t:gsub("[^%w%s]", " ")
+  t = t:gsub("[%c%p]", " ")
   t = t:gsub("%s+", " ")
   return t:match("^%s*(.-)%s*$") or ""
 end
@@ -111,6 +142,10 @@ for i = 1, #CATALOG do
   byKey[p.key] = p
   byToken[NormToken(p.key)] = p
   byToken[NormToken(p.name)] = p
+  local strippedKey = NormToken(p.key):gsub("^the%s+", "")
+  if strippedKey ~= "" and not byToken[strippedKey] then
+    byToken[strippedKey] = p
+  end
   if p.aliases then
     for j = 1, #p.aliases do
       byToken[NormToken(p.aliases[j])] = p
@@ -127,8 +162,22 @@ function Places.All()
 end
 
 function Places.ByKey(key)
-  local k = OS.Str(key, ""):lower()
-  return byKey[k] or byToken[NormToken(k)]
+  local raw = OS.Str(key, ""):lower():match("^%s*(.-)%s*$") or ""
+  if raw == "" then
+    return nil
+  end
+  if byKey[raw] then
+    return byKey[raw]
+  end
+  local norm = NormToken(raw)
+  if byToken[norm] then
+    return byToken[norm]
+  end
+  local stripped = norm:gsub("^the%s+", "")
+  if stripped ~= norm and stripped ~= "" then
+    return byKey[stripped] or byToken[stripped]
+  end
+  return nil
 end
 
 function Places.Normalize(text)
@@ -147,6 +196,10 @@ function Places.Match(query)
   end
   if byToken[q] then
     return byToken[q]
+  end
+  local stripped = q:gsub("^the%s+", "")
+  if stripped ~= q and byToken[stripped] then
+    return byToken[stripped]
   end
   -- Word-boundary alias match for free-form chat messages.
   local padded = " " .. q .. " "
@@ -172,6 +225,23 @@ function Places.Match(query)
   return best
 end
 
+function Places.InZone(placeName, zoneName)
+  local p = Places.Match(placeName)
+  local zNorm = NormToken(zoneName)
+  if not p or zNorm == "" then
+    return false
+  end
+  local zp = Places.Match(zoneName)
+  local targetZone = zp and NormToken(zp.name) or zNorm
+  if p.zone and NormToken(p.zone) == targetZone then
+    return true
+  end
+  if zp and p.key == zp.key then
+    return true
+  end
+  return false
+end
+
 function Places.GoesTo(driverDest, wantedDest)
   local w = NormToken(wantedDest)
   if w == "" then
@@ -180,13 +250,60 @@ function Places.GoesTo(driverDest, wantedDest)
   local dp = Places.Match(driverDest)
   local wp = Places.Match(wantedDest)
   if dp and wp then
-    return dp.key == wp.key
+    if dp.key == wp.key then
+      return true
+    end
+    if dp.zone then
+      local dz = NormToken(dp.zone)
+      if dz == NormToken(wp.name) or dz == NormToken(wp.key) then
+        return true
+      end
+    end
+    return false
+  end
+  if dp and dp.zone and NormToken(dp.zone) == w then
+    return true
   end
   local d = NormToken(driverDest)
   if d == "" then
     return false
   end
   return d:find(w, 1, true) ~= nil
+end
+
+-- Secret-safe player map coordinates (returns mapID, x, y; 0, 0, 0 when unknown/continent/instance).
+function Places.Coords()
+  if type(C_Map) ~= "table"
+    or type(C_Map.GetBestMapForUnit) ~= "function"
+    or type(C_Map.GetPlayerMapPosition) ~= "function" then
+    return 0, 0, 0
+  end
+  local okMap, mapID = pcall(C_Map.GetBestMapForUnit, "player")
+  if not okMap or OS.IsSecret(mapID) or type(mapID) ~= "number" or mapID <= 0 then
+    return 0, 0, 0
+  end
+  if type(C_Map.GetMapInfo) == "function" then
+    local okInfo, info = pcall(C_Map.GetMapInfo, mapID)
+    if okInfo and type(info) == "table" and not OS.IsSecret(info.mapType) then
+      if type(info.mapType) == "number" and info.mapType <= 2 then
+        return 0, 0, 0
+      end
+    end
+  end
+  local okPos, pos = pcall(C_Map.GetPlayerMapPosition, mapID, "player")
+  if not okPos or OS.IsSecret(pos) or type(pos) ~= "table" or type(pos.GetXY) ~= "function" then
+    return 0, 0, 0
+  end
+  local okXY, x, y = pcall(pos.GetXY, pos)
+  if not okXY or OS.IsSecret(x) or OS.IsSecret(y) or type(x) ~= "number" or type(y) ~= "number" then
+    return 0, 0, 0
+  end
+  if x ~= x or y ~= y or (x == 0 and y == 0) then
+    return 0, 0, 0
+  end
+  if x < 0 then x = 0 elseif x > 1 then x = 1 end
+  if y < 0 then y = 0 elseif y > 1 then y = 1 end
+  return math.floor(mapID), x, y
 end
 
 function Places.Current()

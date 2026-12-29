@@ -1,19 +1,21 @@
 -- OpenSummon: Core/FairSort.lua
 -- Provably fair, Zero-VIP sorting and cross-network deduplication.
 -- Sort order:
---   1. Local let-down penalty (non-penalized first)
+--   1. Local let-down penalty (non-penalized first; 24h TTL on epoch timestamps)
 --   2. Local favorites (user-chosen only)
---   3. State: open(free) > open(queued) > busy > paused
+--   3. State: open(free) > open(queued) > open(seats==0) > busy > paused
 --   4. Price ascending (listed > 0 before unpriced == 0)
 --   5. Lower queue length
---   6. Deterministic hourly TieHash(driverKey, dest, hour)
---   7. Canonical driver key ascending
+--   6. Structured ([OS]/[W]) ahead of readOnly ([Chat])
+--   7. Deterministic hourly TieHash(driverKey, dest, hour)
+--   8. Canonical driver key ascending
 
 local _, OS = ...
 local FairSort = {}
 OS.FairSort = FairSort
 
 local MOD = 2147483647
+local LETDOWN_TTL = 86400
 
 -- Deterministic pure-Lua 5.1 rolling hash (zero bitwise ops).
 function FairSort.TieHash(driverKey, dest, hour)
@@ -28,20 +30,37 @@ function FairSort.TieHash(driverKey, dest, hour)
   return h
 end
 
-function FairSort.StateRank(state, queue)
+function FairSort.StateRank(state, queue, seats)
   local s = OS.Str(state, ""):lower()
   local q = math.floor(OS.Num(queue, 0))
   if s == "open" then
+    if seats ~= nil and not OS.IsSecret(seats) then
+      local sn = tonumber(seats)
+      if sn ~= nil and sn == sn and math.floor(sn) <= 0 then
+        return 3
+      end
+    end
     if q <= 0 then
       return 1
     end
     return 2
   elseif s == "busy" then
-    return 3
-  elseif s == "paused" then
     return 4
+  elseif s == "paused" then
+    return 5
   end
-  return 5
+  return 6
+end
+
+local function NormSeats(v)
+  if v == nil or OS.IsSecret(v) then
+    return nil
+  end
+  local n = tonumber(v)
+  if n == nil or n ~= n then
+    return nil
+  end
+  return math.max(0, math.floor(n))
 end
 
 local function CopyTable(src)
@@ -50,6 +69,37 @@ local function CopyTable(src)
     dst[k] = v
   end
   return dst
+end
+
+local function PreserveSparse(dst, src)
+  if type(dst) ~= "table" or type(src) ~= "table" then
+    return
+  end
+  if (dst.avgSummon == nil or OS.Num(dst.avgSummon, 0) <= 0)
+    and src.avgSummon ~= nil and OS.Num(src.avgSummon, 0) > 0 then
+    dst.avgSummon = math.floor(OS.Num(src.avgSummon, 0))
+  end
+  if (dst.note == nil or dst.note == "") and type(src.note) == "string" and src.note ~= "" then
+    dst.note = src.note
+  end
+  if dst.seats == nil and src.seats ~= nil then
+    dst.seats = NormSeats(src.seats)
+  end
+  if (dst.danger == nil or dst.danger == "") and src.danger ~= nil and src.danger ~= "" then
+    dst.danger = src.danger
+  end
+  if dst.guildHouse == nil and src.guildHouse ~= nil then
+    dst.guildHouse = src.guildHouse
+  end
+  if (dst.team == nil or OS.Num(dst.team, 0) <= 0)
+    and src.team ~= nil and OS.Num(src.team, 0) > 0 then
+    dst.team = math.floor(OS.Num(src.team, 0))
+  end
+  if OS.Num(dst.mapID, 0) <= 0 and OS.Num(src.mapID, 0) > 0 then
+    dst.mapID = math.floor(OS.Num(src.mapID, 0))
+    dst.x = OS.Num(src.x, 0)
+    dst.y = OS.Num(src.y, 0)
+  end
 end
 
 local function ShouldReplace(existing, candidate)
@@ -68,6 +118,16 @@ local function ShouldReplace(existing, candidate)
   -- Exact timestamp tie: prefer native protocol deterministically.
   if candidate.adapterId == "native" and existing.adapterId ~= "native" then
     return true
+  end
+  return false
+end
+
+local function IsLetDownActive(val, nowEpoch)
+  if val == true then
+    return true
+  end
+  if type(val) == "number" then
+    return (nowEpoch - val) <= LETDOWN_TTL
   end
   return false
 end
@@ -99,7 +159,7 @@ function FairSort.Merge(sightingsByAdapter)
       copy.name = OS.CleanName(s.name or key)
       copy.price = math.max(0, math.floor(OS.Num(s.price, 0)))
       copy.queue = math.max(0, math.floor(OS.Num(s.queue, 0)))
-      copy.seats = math.max(0, math.floor(OS.Num(s.seats, 0)))
+      copy.seats = NormSeats(s.seats)
       copy.sources = {}
       if s.adapterId then
         copy.sources[1] = s.adapterId
@@ -121,20 +181,31 @@ function FairSort.Merge(sightingsByAdapter)
       end
       local prevPrice = entry.price
       local prevSources = entry.sources
+      local exactTie = OS.Num(entry.ts, 0) == OS.Num(s.ts, 0)
       if ShouldReplace(entry, s) then
         local replacement = CopyTable(s)
         replacement.key = key
         replacement.name = OS.CleanName(s.name or key)
         replacement.price = math.max(0, math.floor(OS.Num(s.price, 0)))
-        if replacement.price == 0 and prevPrice > 0 then
+        local nativeWuberTie = exactTie
+          and replacement.adapterId == "native" and not replacement.readOnly
+          and entry.adapterId == "wuber" and s.price ~= nil
+        if replacement.price == 0 and prevPrice > 0 and not nativeWuberTie then
           replacement.price = prevPrice
         end
         replacement.queue = math.max(0, math.floor(OS.Num(s.queue, 0)))
-        replacement.seats = math.max(0, math.floor(OS.Num(s.seats, 0)))
+        replacement.seats = NormSeats(s.seats)
         replacement.sources = prevSources
+        PreserveSparse(replacement, entry)
         merged[key] = replacement
-      elseif entry.price == 0 and OS.Num(s.price, 0) > 0 then
-        entry.price = math.floor(OS.Num(s.price, 0))
+      else
+        local nativeWuberTie = exactTie
+          and entry.adapterId == "native" and not entry.readOnly
+          and s.adapterId == "wuber"
+        if entry.price == 0 and OS.Num(s.price, 0) > 0 and not nativeWuberTie then
+          entry.price = math.floor(OS.Num(s.price, 0))
+        end
+        PreserveSparse(entry, s)
       end
     end
   end
@@ -180,15 +251,19 @@ function FairSort.Sort(list, ctx)
   if hour == nil then
     hour = OS.CurrentHour()
   end
+  local nowEpoch = ctx.epoch
+  if nowEpoch == nil then
+    nowEpoch = OS.Epoch()
+  end
   local ctxDest = OS.Str(ctx.dest, "")
 
   table.sort(out, function(a, b)
     local ka = OS.Key(a.key or a.name)
     local kb = OS.Key(b.key or b.name)
 
-    -- 1. Local let-down penalty (sorts last).
-    local lda = letDown[ka] and true or false
-    local ldb = letDown[kb] and true or false
+    -- 1. Local let-down penalty (active only, sorts last).
+    local lda = IsLetDownActive(letDown[ka], nowEpoch)
+    local ldb = IsLetDownActive(letDown[kb], nowEpoch)
     if lda ~= ldb then
       return not lda
     end
@@ -200,9 +275,9 @@ function FairSort.Sort(list, ctx)
       return fa
     end
 
-    -- 3. Availability state.
-    local ra = FairSort.StateRank(a.state, a.queue)
-    local rb = FairSort.StateRank(b.state, b.queue)
+    -- 3. Availability state (open free > open queued > open full > busy > paused).
+    local ra = FairSort.StateRank(a.state, a.queue, a.seats)
+    local rb = FairSort.StateRank(b.state, b.queue, b.seats)
     if ra ~= rb then
       return ra < rb
     end
@@ -226,7 +301,14 @@ function FairSort.Sort(list, ctx)
       return qa < qb
     end
 
-    -- 6. Hourly deterministic TieHash.
+    -- 6. Structured ([OS]/[W]) ahead of passive readOnly ([Chat]).
+    local roA = a.readOnly and true or false
+    local roB = b.readOnly and true or false
+    if roA ~= roB then
+      return not roA
+    end
+
+    -- 7. Hourly deterministic TieHash.
     local destA = ctxDest ~= "" and ctxDest or OS.Str(a.dest, "")
     local destB = ctxDest ~= "" and ctxDest or OS.Str(b.dest, "")
     local ha = FairSort.TieHash(ka, destA, hour)
@@ -235,7 +317,7 @@ function FairSort.Sort(list, ctx)
       return ha < hb
     end
 
-    -- 7. Canonical driver key.
+    -- 8. Canonical driver key.
     return ka < kb
   end)
 
