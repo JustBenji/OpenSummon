@@ -9,9 +9,11 @@ local function Pal() return OS.UITheme and OS.UITheme.PALETTE or nil end
 local function UpdatePosition(btn)
   if not btn or not Minimap then return end
   OS.EnsureDB()
+  local mw = (type(Minimap.GetWidth) == "function" and OS.Num(Minimap:GetWidth(), 140)) or 140
+  local rad = (mw > 0) and (mw / 2 + 10) or 80
   local a = math.rad(OS.Num(OS.db.ui.minimapAngle, 220))
   btn:ClearAllPoints()
-  btn:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * 80, math.sin(a) * 80)
+  btn:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * rad, math.sin(a) * rad)
 end
 
 local function Counts()
@@ -116,7 +118,7 @@ function MM.Create()
   if not parent then return nil end
   local btn = CreateFrame("Button", "OpenSummonMinimapButton", parent, "BackdropTemplate")
   btn:SetSize(32, 32)
-  btn:SetFrameStrata("MEDIUM")
+  btn:SetFrameStrata("DIALOG")
   btn:SetMovable(true)
   btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   btn:RegisterForDrag("LeftButton")
@@ -155,7 +157,8 @@ function MM.Create()
       if not Minimap or type(GetCursorPosition) ~= "function" then return end
       local mx, my = Minimap:GetCenter()
       local cx, cy = GetCursorPosition()
-      local sc = Minimap:GetEffectiveScale() or 1
+      local sc = (type(Minimap.GetEffectiveScale) == "function" and OS.Num(Minimap:GetEffectiveScale(), 1)) or 1
+      if sc <= 0 then sc = 1 end
       if mx and my then
         OS.EnsureDB()
         OS.db.ui.minimapAngle = math.deg(math.atan2((cy / sc) - my, (cx / sc) - mx))
@@ -174,6 +177,7 @@ function MM.Create()
     GameTooltip:AddLine("Open drivers: " .. open, 1, 1, 1)
     GameTooltip:AddLine("Left-click: Toggle window", 0.75, 0.8, 0.88)
     GameTooltip:AddLine("Right-click: Settings", 0.75, 0.8, 0.88)
+    GameTooltip:AddLine("Drag: Move icon", 0.75, 0.8, 0.88)
     GameTooltip:Show()
   end)
   btn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)

@@ -3,6 +3,7 @@
 ## Notes: Clean-room, zero-VIP universal summoning addon (OPENSUM, Wuber bridge, Public Chat).
 ## Author: OpenSummon Contributors
 ## Version: 0.2.0
+## IconTexture: Interface\AddOns\OpenSummon\Media\logo64
 ## X-License: MIT
 ## SavedVariables: OpenSummonDB
 
@@ -19,4 +20,5 @@ Adapters\PublicChat.lua
 Adapters\ExternalStubs.lua
 UI\Theme.lua
 UI\MinimapButton.lua
+UI\WorldMapPins.lua
 UI\MainWindow.lua

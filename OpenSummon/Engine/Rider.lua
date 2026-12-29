@@ -16,6 +16,7 @@ Rider.STAGE_RANK = {
   queued = 1,
   accepted = 2,
   invited = 3,
+  ingroup = 3,
   summoning = 4,
   portal = 5,
   summon_accepted = 6,
@@ -95,7 +96,7 @@ local function FindUnitInGroupByKey(targetKey)
       local nm, realm = SafeUnitName(token)
       if nm then
         local full = realm and (nm .. "-" .. realm) or nm
-        if OS.Key(full) == targetKey or OS.Key(nm) == targetKey then
+        if OS.Key(full) == targetKey or (realm == nil and OS.Key(nm) == targetKey) then
           return token
         end
       end
@@ -106,7 +107,7 @@ local function FindUnitInGroupByKey(targetKey)
     local nm, realm = SafeUnitName(token)
     if nm then
       local full = realm and (nm .. "-" .. realm) or nm
-      if OS.Key(full) == targetKey or OS.Key(nm) == targetKey then
+      if OS.Key(full) == targetKey or (realm == nil and OS.Key(nm) == targetKey) then
         return token
       end
     end
@@ -163,6 +164,10 @@ local function CopyActiveForDB(a)
     fromZone = a.fromZone or "",
     fromSubZone = a.fromSubZone or "",
     payee = a.payee,
+    stars = a.stars,
+    rated = a.rated and true or false,
+    thanked = a.thanked and true or false,
+    _recorded = a._recorded and true or false,
     crewKeys = crewCopy,
   }
 end
@@ -195,6 +200,10 @@ function Rider.RestoreActive()
   end
   local saved = OS.db.rider.activeByChar[CharKey()]
   if type(saved) == "table" and saved.id and saved.driverKey then
+    if saved.status == "requested" and (nowEpoch - OS.Num(saved.epochTs, nowEpoch)) > TIMEOUT_DELAY then
+      OS.db.rider.activeByChar[CharKey()] = nil
+      return nil
+    end
     local restored = CopyActiveForDB(saved)
     restored.ts = OS.Now()
     restored.expiresAt = OS.Num(saved.expiresAt, nowEpoch + ACTIVE_TTL)
@@ -223,7 +232,7 @@ local function AddCrewKey(active, raw)
   for _ in pairs(active.crewKeys) do
     count = count + 1
   end
-  if count < 4 then
+  if count < 6 then
     active.crewKeys[k] = true
   end
 end
@@ -512,7 +521,11 @@ function Rider.OpenTradeWithDriver()
     OS.Print("Cannot open trade during combat.")
     return false, "combat"
   end
-  local unit = FindUnitInGroupByKey(Rider.active.driverKey)
+  local unit = nil
+  if Rider.active.payee and Rider.active.payee ~= "" then
+    unit = FindUnitInGroupByKey(OS.Key(Rider.active.payee))
+  end
+  if not unit then unit = FindUnitInGroupByKey(Rider.active.driverKey) end
   if not unit and type(Rider.active.crewKeys) == "table" then
     for k, on in pairs(Rider.active.crewKeys) do
       if on then
@@ -636,6 +649,9 @@ function Rider.AcceptPendingSummon()
     return false, "failed"
   end
 
+  if type(StaticPopup_Hide) == "function" then
+    pcall(StaticPopup_Hide, "CONFIRM_SUMMON")
+  end
   Rider.pendingSummon = false
   Rider.pendingSummonFrom = nil
   Rider.pendingSummonExpiresAt = 0
@@ -716,7 +732,7 @@ function Rider.DemandGaps()
     local d = drivers[i]
     -- Exclude readOnly [Chat] rows from marking a destination as covered/open.
     if d.state == "open" and not d.readOnly then
-      local pk = d.destKey or (OS.Places.Match(d.dest) and OS.Places.Match(d.dest).key) or d.dest:lower()
+      local pk = d.destKey or (OS.Places.Match(d.dest) and OS.Places.Match(d.dest).key) or OS.Str(d.dest, ""):lower()
       openByPlace[pk] = (openByPlace[pk] or 0) + 1
     end
   end
@@ -772,9 +788,10 @@ OS.On("RIDE_EVENT", function(evt)
   if evt.kind == "A" then
     local acceptedPrice = math.max(0, math.floor(OS.Num(evt.price, 0)))
     local reqPrice = math.max(0, math.floor(OS.Num(a.requestedPrice, a.price)))
-    if reqPrice > 0 and acceptedPrice > reqPrice then
+    local maxCap = (OS.db and OS.db.rider and math.floor(OS.Num(OS.db.rider.maxPrice, 0))) or 0
+    if (reqPrice > 0 and acceptedPrice > reqPrice) or (reqPrice == 0 and maxCap > 0 and acceptedPrice > maxCap) then
       OS.Print("Warning: " .. a.driver .. " quoted " .. OS.FormatMoney(acceptedPrice)
-        .. " (higher than requested " .. OS.FormatMoney(reqPrice) .. "). Request cancelled.")
+        .. " (higher than allowed). Request cancelled.")
       OS.AdapterHost.SendCancel(a.adapterId, a.rawDriver or a.driver, a.id)
       ClearRequestTimers()
       Rider.active = nil
@@ -839,13 +856,18 @@ OS.On("RIDE_EVENT", function(evt)
     if nextStage == "done" then
       ClearRequestTimers()
       quickBookState = nil
-      OS.Print("Summon completed with " .. a.driver .. ".")
-      Rider.active = nil
+      if StageRank(a.stage) >= Rider.STAGE_RANK.arrived and not a._recorded and OS.RecordRide then
+        a._recorded = true
+        OS.RecordRide(a)
+      end
+      a.stage = "done"
+      a.status = "done"
       Rider.pendingInviteFrom = nil
       Rider.pendingSummon = false
       Rider.pendingSummonFrom = nil
       Rider.pendingSummonExpiresAt = 0
       tradeState.isPeer = false
+      OS.Print("Summon completed with " .. a.driver .. " — rate below or click Finish.")
       SaveActive()
     elseif nextStage == "failed" then
       a.stage = "failed"
@@ -886,6 +908,23 @@ OS.RegisterEvent("PARTY_INVITE_CANCEL", function()
 end)
 
 OS.RegisterEvent("GROUP_ROSTER_UPDATE", function()
+  if Rider.active and (IsInGroupSafe() or IsInRaidSafe()) then
+    local inGrp = FindUnitInGroupByKey(Rider.active.driverKey) ~= nil
+    if not inGrp and type(Rider.active.crewKeys) == "table" then
+      for k, on in pairs(Rider.active.crewKeys) do
+        if on and FindUnitInGroupByKey(k) then inGrp = true; break end
+      end
+    end
+    if inGrp then
+      Rider.pendingInviteFrom = nil
+      if StageRank(Rider.active.stage) < Rider.STAGE_RANK.ingroup then
+        Rider.active.stage = "ingroup"
+        SaveActive()
+      end
+      OS.Emit("RIDER_CHANGED")
+      return
+    end
+  end
   if Rider.pendingInviteFrom and (IsInGroupSafe() or IsInRaidSafe()) then
     Rider.pendingInviteFrom = nil
     OS.Emit("RIDER_CHANGED")
@@ -937,7 +976,13 @@ local function CheckArrival(event)
   end
 
   a.arrivalSent = true
-  a.stage = "arrived"
+  if StageRank(a.stage) < Rider.STAGE_RANK.arrived then
+    a.stage = "arrived"
+  end
+  if math.floor(OS.Num(a.price, 0)) <= 0 and not a._recorded and OS.RecordRide then
+    a._recorded = true
+    OS.RecordRide(a)
+  end
   SaveActive()
   OS.AdapterHost.SendLanded(a.adapterId, a.rawDriver or a.driver, a.id)
   OS.PlayAlert("arrived")
@@ -1004,6 +1049,7 @@ OS.RegisterEvent("TRADE_SHOW", function()
 end)
 
 OS.RegisterEvent("TRADE_MONEY_CHANGED", CheckRiderOverpay)
+OS.RegisterEvent("PLAYER_TRADE_MONEY", CheckRiderOverpay)
 OS.RegisterEvent("TRADE_ACCEPT_UPDATE", CheckRiderOverpay)
 
 OS.RegisterEvent("TRADE_CLOSED", function()
@@ -1038,9 +1084,11 @@ end)
 function Rider.RateActive(stars)
   local a = Rider.active
   local st = math.floor(OS.Num(stars, 0))
-  if not a or st < 1 or st > 5 then return false end
+  if not a or a.rated or st < 1 or st > 5 then return false end
   a.stars = st
+  a.rated = true
   if OS.RecordRating then OS.RecordRating(a.rawDriver or a.driver, st, "given") end
+  if OS.UpdateRideStars then OS.UpdateRideStars(a.id, st) end
   if OS.AdapterHost and OS.AdapterHost.SendRating then
     OS.AdapterHost.SendRating(a.adapterId, a.rawDriver or a.driver, a.id, st)
   end
@@ -1059,11 +1107,25 @@ function Rider.ThankAndLeave()
     if chat and chat.SendWhisperSafe then
       local tpl = OS.Str(OS.db.rider.thanksText, "Thanks for the summon!")
       local msg = OS.FormatTemplate(tpl, { driver = a.driver, dest = a.dest, price = a.price }, 180)
-      if msg ~= "" then chat.SendWhisperSafe(a.rawDriver or a.driver, msg) end
+      if msg ~= "" then
+        local okW = chat.SendWhisperSafe(a.rawDriver or a.driver, msg)
+        if okW then a.thanked = true end
+      end
     end
-    a.thanked = true
   end
-  if Rider.LeavePartyClicked then Rider.LeavePartyClicked() end
+  if IsInGroupSafe() or IsInRaidSafe() then
+    local okL, errL = Rider.LeavePartyClicked()
+    if not okL and errL == "restricted" then
+      OS.Print("Finish combat before leaving party.")
+      SaveActive()
+      OS.Emit("RIDER_CHANGED")
+      return false, "restricted"
+    end
+  end
+  if StageRank(a.stage) >= Rider.STAGE_RANK.arrived and not a._recorded and OS.RecordRide then
+    a._recorded = true
+    OS.RecordRide(a)
+  end
   Rider.EndRide()
   OS.Emit("RIDER_CHANGED")
   return true
@@ -1079,10 +1141,11 @@ function Rider.NextButtonPlan(selectedDriver)
     if Rider.pendingInviteFrom then
       return { kind = "invite", title = "Accept Invite from " .. OS.TruncUtf8(a.driver, 22), sub = "Click to join summoning group", enabled = true }
     end
-    if a.stage == "arrived" then
-      return { kind = "trade", title = "Open Trade with " .. OS.TruncUtf8(a.driver, 18) .. " (" .. OS.FormatMoney(a.price) .. ")", sub = "Click to open trade & pay manually", enabled = true }
+    if a.stage == "arrived" and math.floor(OS.Num(a.price, 0)) > 0 then
+      local payee = (a.payee and a.payee ~= "") and a.payee or a.driver
+      return { kind = "trade", title = "Open Trade with " .. OS.TruncUtf8(payee, 18) .. " (" .. OS.FormatMoney(a.price) .. ")", sub = "Click to open trade & pay manually", enabled = true }
     end
-    if rank >= Rider.STAGE_RANK.paid then
+    if rank >= Rider.STAGE_RANK.paid or (a.stage == "arrived" and math.floor(OS.Num(a.price, 0)) <= 0) then
       local lbl = a.thanked and "Finish Ride" or ("Thank " .. OS.TruncUtf8(a.driver, 18) .. " & Leave")
       return { kind = "thanks", title = lbl, sub = "Rate your ride above or click to finish", enabled = true }
     end

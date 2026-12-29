@@ -44,13 +44,28 @@ function Block.Add(name, role, note, source)
     return false, "self"
   end
 
+  local wantRole = NormalizeRole(role, "both")
+  local crew = OS.db and OS.db.driver and OS.db.driver.crew
+  if wantRole ~= "driver" and type(crew) == "table" then
+    for i = 1, #crew do
+      if OS.Key(crew[i]) == key then return false, "crew" end
+    end
+  end
+
   local store = GetStore()
+  local existing = store[key]
+  local finalRole = wantRole
+  local src = OS.TruncUtf8(OS.Sanitize(source or "manual"), 32)
+  if type(existing) == "table" and src ~= "manual" then
+    local erole = NormalizeRole(existing.role, "both")
+    if erole == "both" or (erole ~= wantRole) then finalRole = "both" end
+  end
   local entry = {
     name = display ~= "" and display or key,
-    role = NormalizeRole(role, "both"),
+    role = finalRole,
     note = OS.TruncUtf8(OS.Sanitize(note or ""), 80),
     ts = OS.Epoch(),
-    source = OS.TruncUtf8(OS.Sanitize(source or "manual"), 32),
+    source = src,
   }
   store[key] = entry
   EmitChanged()

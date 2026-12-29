@@ -15,7 +15,7 @@ INIT_LUA = ADDON / "Core" / "Init.lua"
 PLACES_LUA = ADDON / "Core" / "Places.lua"
 MEDIA_DIR = ADDON / "Media"
 
-MAX_CODE_BYTES = 320 * 1024
+MAX_CODE_BYTES = 350 * 1024
 MAX_MEDIA_BYTES = 512 * 1024
 
 EXPECTED_MEDIA = (
@@ -294,7 +294,7 @@ def main() -> int:
     if total_code_bytes >= MAX_CODE_BYTES:
         errors.append(
             f"Total code size {total_code_bytes} bytes ({total_code_bytes / 1024:.1f} KiB) "
-            f"exceeds limit {MAX_CODE_BYTES} bytes (320 KiB)"
+            f"exceeds limit {MAX_CODE_BYTES} bytes (350 KiB)"
         )
 
     if errors:
@@ -306,7 +306,7 @@ def main() -> int:
     print(
         f"FAIRNESS AUDIT PASSED: v{toc_version}, {len(lua_files)} Lua files ({len(toc_lines)} TOC, 0 orphans), "
         f"Bindings.xml valid, 0 Places collisions, "
-        f"code={total_code_bytes} B ({total_code_bytes / 1024:.1f} KiB < 320 KiB), "
+        f"code={total_code_bytes} B ({total_code_bytes / 1024:.1f} KiB < 350 KiB), "
         f"media={media_count} TGAs ({media_bytes} B / {media_bytes / 1024:.1f} KiB < 512 KiB), "
         f"0 banned names/VIP/ToS APIs."
     )

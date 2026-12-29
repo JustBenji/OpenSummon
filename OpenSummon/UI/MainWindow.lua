@@ -195,11 +195,11 @@ function UI.BuildSummonMacro(entry)
     if unit then
       lines[#lines + 1] = "/target [@" .. unit .. "]"
     else
-      local clean = OS.Sanitize(entry.rider or "", 48)
+      local clean = OS.Sanitize(entry.rider or "", 48):gsub("[%[%];]", "")
       if clean ~= "" then lines[#lines + 1] = "/targetexact " .. clean end
     end
   end
-  lines[#lines + 1] = "/cast " .. SummonSpellName()
+  lines[#lines + 1] = "/cast " .. OS.Sanitize(SummonSpellName(), 48)
   local base = table.concat(lines, "\n")
   if entry and OS.db and OS.db.driver and OS.db.driver.partyCallout then
     local tpl = OS.Str(OS.db.driver.partyText, "")
@@ -250,6 +250,7 @@ local function BuildMiniHud()
   mh:SetFrameStrata("DIALOG")
   mh:SetMovable(true)
   mh:EnableMouse(true)
+  if mh.SetClampedToScreen then mh:SetClampedToScreen(true) end
   PaintBox(mh, Theme.PALETTE.obsidian, Theme.PALETTE.stoneBorder)
 
   local sb = MakeCard(mh, 290, 24, 10, -10, Theme.PALETTE.inputBg, Theme.PALETTE.stoneBorder)
@@ -302,7 +303,7 @@ function UI.SyncCastButton()
   if inCombat then UI.castButtonDirty = true; return end
   UI.castButtonDirty = false
 
-  local plan = (OS.Driver and OS.Driver.NextButtonPlan) and OS.Driver.NextButtonPlan(UI.BuildSummonMacro)
+  local plan = (OS.Driver and OS.Driver.NextButtonPlan) and OS.Driver.NextButtonPlan(UI.BuildSummonMacro, UI.selectedReqId)
     or { mode = "idle", title = "Unavailable", sub = "Click Available to start taking riders", macro = "", reqId = nil }
   UI.lastDrivePlan = plan
   btn.boundReqId = plan.reqId
@@ -324,11 +325,11 @@ function UI.SyncCastButton()
     btn:SetPoint("BOTTOM", UI.frame, "BOTTOM", 0, 24)
     if UI.miniHud then UI.miniHud:Hide() end
     if isOpen then btn:Show() else btn:Hide() end
-  elseif isOpen and UI.miniHud then
+  elseif (isOpen or UI.forceMiniHud) and UI.miniHud then
     btn:SetSize(310, 56)
     btn:SetPoint("BOTTOM", UI.miniHud, "TOP", 0, 6)
     UI.miniHud:Show()
-    btn:Show()
+    if isOpen then btn:Show() else btn:Hide() end
   else
     if UI.miniHud then UI.miniHud:Hide() end
     btn:Hide()
@@ -582,8 +583,9 @@ local function BuildDriveTab(p)
   p.inviteCrewBtn:SetPoint("LEFT", p.postAdBtn, "RIGHT", 4, 0)
 
   local stc = MakeCard(p, 464, 28, 8, -108)
-  p.statusLabel = stc:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  p.statusLabel:SetPoint("CENTER", 0, 0)
+  p.statusLabel = MakeClip(stc, "", "GameFontNormalSmall", 10, nil, nil, nil, -110)
+  p.reachBtn = MakeBtn(stc, "Checking", 98, 20, function() UI.ToggleReachModal() end, "default", "Can riders see you?", "Open 6-check live reachability status.")
+  p.reachBtn:SetPoint("RIGHT", stc, "RIGHT", -6, 0)
 
   local cc = MakeCard(p, 464, 60, 8, -142)
   MakeLabel(cc, "Crew (max 3):", "GameFontHighlightSmall", 8, -10)
@@ -735,8 +737,11 @@ local function BuildSettingsTab(p)
   p.minimapBtn = AddToggle(-200, "Show Minimap Button", "Show/hide minimap icon (/os minimap).",
     function() return OS.db.ui.showMinimap ~= false end,
     function(v) if OS.MinimapButton then OS.MinimapButton.SetShown(v) else OS.db.ui.showMinimap = v end end)
+  p.mapPinsBtn = AddToggle(-224, "Show World Map Pins", "Show OpenSummons logo pins on World Map (/os mappins).",
+    function() return OS.db.ui.showMapPins ~= false end,
+    function(v) OS.db.ui.showMapPins = v; if OS.WorldMapPins and OS.WorldMapPins.Refresh then OS.WorldMapPins.Refresh() end end)
 
-  MakeClip(sc, "Realm Ruleset (Wuber f29)", "GameFontHighlightSmall", 12, -229, nil, nil, -108)
+  MakeClip(sc, "Realm Ruleset (Wuber f29)", "GameFontHighlightSmall", 12, -253, nil, nil, -108)
   p.rulesetBtn = MakeBtn(sc, "EU-PvE", 78, 20, function()
     OS.EnsureDB()
     local cur, nxt = OS.Str(OS.db.driver.ruleset, "EU-PvE"), RULESETS[1]
@@ -745,7 +750,7 @@ local function BuildSettingsTab(p)
     if OS.Driver.IsBroadcasting() then OS.AdapterHost.BroadcastShift(OS.Driver.GetShift()) end
     UI.RefreshSettings()
   end, "default", "Realm Ruleset", "Cycle EU-PvE..US-HC ruleset code.")
-  p.rulesetBtn:SetPoint("TOPRIGHT", sc, "TOPRIGHT", -12, -224)
+  p.rulesetBtn:SetPoint("TOPRIGHT", sc, "TOPRIGHT", -12, -248)
 
   local function SaveShards() OS.EnsureDB(); OS.db.driver.minShards = math.max(0, math.floor(OS.Num(p.minShardsBox:GetText(), 1))); OS.Driver.EvaluateAutoPause() end
   local function SaveCd() OS.EnsureDB(); OS.db.driver.adCooldown = math.max(300, math.min(1800, math.floor(OS.Num(p.adCooldownBox:GetText(), 900)))) end
@@ -753,32 +758,32 @@ local function BuildSettingsTab(p)
   local function SaveAd() OS.EnsureDB(); local s = OS.Sanitize(p.adTextBox:GetText(), 180); if s ~= "" then OS.db.driver.adText = s end end
   local function SaveParty() OS.EnsureDB(); OS.db.driver.partyText = OS.Sanitize(p.partyTextBox:GetText(), 160); UI.SyncCastButton() end
 
-  MakeLabel(sc, "Min Shards:", "GameFontHighlightSmall", 12, -255)
+  MakeLabel(sc, "Min Shards:", "GameFontHighlightSmall", 12, -279)
   p.minShardsBox = MakeBox(sc, 38, 20, function() SaveShards(); UI.RefreshSettings() end)
-  p.minShardsBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 84, -250)
+  p.minShardsBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 84, -274)
 
-  MakeLabel(sc, "CD(s):", "GameFontHighlightSmall", 132, -255)
+  MakeLabel(sc, "CD(s):", "GameFontHighlightSmall", 132, -279)
   p.adCooldownBox = MakeBox(sc, 52, 20, function() SaveCd(); UI.RefreshSettings() end)
-  p.adCooldownBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 170, -250)
+  p.adCooldownBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 170, -274)
 
-  MakeLabel(sc, "Whisper word:", "GameFontHighlightSmall", 232, -255)
+  MakeLabel(sc, "Whisper word:", "GameFontHighlightSmall", 232, -279)
   p.kwBox = MakeBox(sc, 134, 20, function() SaveKw(); UI.RefreshSettings(); UI.SyncCastButton() end)
-  p.kwBox:SetPoint("TOPRIGHT", sc, "TOPRIGHT", -12, -250)
+  p.kwBox:SetPoint("TOPRIGHT", sc, "TOPRIGHT", -12, -274)
 
-  MakeClip(sc, "/Services Ad Template ({dest}, {price}):", "GameFontHighlightSmall", 12, -280, nil, nil, -12)
+  MakeClip(sc, "/Services Ad Template ({dest}, {price}):", "GameFontHighlightSmall", 12, -304, nil, nil, -12)
   p.adTextBox = MakeBox(sc, 440, 22, SaveAd)
-  p.adTextBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 12, -298)
+  p.adTextBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 12, -322)
 
-  MakeClip(sc, "Party Callout Template ({rider}, {dest}, {price}):", "GameFontHighlightSmall", 12, -328, nil, nil, -12)
+  MakeClip(sc, "Party Callout Template ({rider}, {dest}, {price}):", "GameFontHighlightSmall", 12, -352, nil, nil, -12)
   p.partyTextBox = MakeBox(sc, 440, 22, SaveParty)
-  p.partyTextBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 12, -346)
+  p.partyTextBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 12, -370)
 
   p.saveBtn = MakeBtn(sc, "Save Settings", 112, 24, function()
     SaveShards(); SaveCd(); SaveKw(); SaveAd(); SaveParty(); OS.Print("Settings saved."); UI.RefreshAll()
   end, "primary", "Save Settings", "Apply numeric and template settings.")
-  p.saveBtn:SetPoint("TOPLEFT", sc, "TOPLEFT", 12, -376)
-  p.historyLabel = MakeClip(sc, "", "GameFontNormalSmall", 136, -381, nil, nil, -12)
-  MakeClip(sc, "Keybindings: ESC -> Key Bindings -> AddOns -> OpenSummons", "GameFontDisableSmall", 12, -410, nil, nil, -12)
+  p.saveBtn:SetPoint("TOPLEFT", sc, "TOPLEFT", 12, -396)
+  p.historyLabel = MakeClip(sc, "", "GameFontNormalSmall", 136, -402, nil, nil, -12)
+  MakeClip(sc, "Keybindings: ESC -> Key Bindings -> AddOns -> OpenSummons", "GameFontDisableSmall", 12, -420, nil, nil, -12)
 end
 
 -- Refresh routines ------------------------------------------------------------
@@ -964,6 +969,10 @@ function UI.RefreshDrive()
         SetQBtn(row.btn1, "Invite", "primary", "Send party invite.", function() OS.Driver.OnInviteClicked(rid) end)
         SetQBtn(row.btn2, "Whisper", "default", "Open manual whisper.", function() if chat and chat.OpenWhisper then chat.OpenWhisper(rawR, dest) end end)
         SetQBtn(row.btn3, "Decline", "subtle", "Decline request.", function() OS.Driver.Decline(rid, "busy") end)
+      elseif stg == "arrived" then
+        SetQBtn(row.btn1, "Paid", "primary", "Mark payment received (manual/crew).", function() OS.Driver.MarkPaid(rid) end)
+        SetQBtn(row.btn2, "Done", "default", "Mark summon complete.", function() OS.Driver.MarkDone(rid) end)
+        SetQBtn(row.btn3, "Kick", "danger", "Remove from group.", function() OS.Driver.KickRider(rid) end)
       else
         SetQBtn(row.btn1, "Done", "primary", "Mark summon complete.", function() OS.Driver.MarkDone(rid) end)
         SetQBtn(row.btn2, "Trade", "default", "Open trade window.", function() OS.Driver.OpenTradeWith(rid) end)
@@ -975,7 +984,76 @@ function UI.RefreshDrive()
   if p.summonBayHint then
     if OS.Driver.state == "closed" then p.summonBayHint:Show() else p.summonBayHint:Hide() end
   end
+  if p.reachBtn and OS.Driver.ReachabilityStatus then
+    local rs = OS.Driver.ReachabilityStatus()
+    p.reachBtn.text:SetText(rs.summary or "Checking")
+    local rv = (rs.level == "ok") and "success" or ((rs.level == "bad") and "danger" or "default")
+    Theme.ApplyButtonStyle(p.reachBtn, rv)
+  end
+  if UI.reachModal and UI.reachModal:IsShown() then UI.RefreshReachModal() end
   UI.SyncCastButton()
+end
+
+function UI.RefreshReachModal()
+  local m = UI.reachModal
+  if not m or not OS.Driver or not OS.Driver.ReachabilityStatus then return end
+  local rs = OS.Driver.ReachabilityStatus()
+  for i = 1, 6 do
+    local row, data = m.rows[i], rs.rows[i]
+    if row and data then
+      local col = data.level == "ok" and "|cff34d399" or (data.level == "bad" and "|cfffb7185" or (data.level == "warn" and "|cfffbbf24" or "|cff94a3b8"))
+      row.lbl:SetText(data.label)
+      row.val:SetText(col .. data.value .. "|r")
+    end
+  end
+  if rs.fixText and rs.fixText ~= "" then
+    m.fixText:SetText("Fix first: " .. rs.fixText)
+    if rs.level == "bad" then m.fixCard:SetBackdropBorderColor(Theme.PALETTE.dangerBorder[1], Theme.PALETTE.dangerBorder[2], Theme.PALETTE.dangerBorder[3], 1)
+    else m.fixCard:SetBackdropBorderColor(Theme.PALETTE.stoneBorder[1], Theme.PALETTE.stoneBorder[2], Theme.PALETTE.stoneBorder[3], 1) end
+    m.fixCard:Show()
+  else
+    m.fixCard:Hide()
+  end
+end
+
+function UI.ToggleReachModal()
+  if not UI.reachModal then
+    if type(CreateFrame) ~= "function" then return end
+    local m = CreateFrame("Frame", "OpenSummonReachModal", UIParent, "BackdropTemplate")
+    m:SetSize(340, 290)
+    m:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    m:SetFrameStrata("FULLSCREEN_DIALOG")
+    m:SetMovable(true); m:EnableMouse(true); m:RegisterForDrag("LeftButton")
+    m:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    m:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+    PaintBox(m, Theme.PALETTE.obsidian, Theme.PALETTE.voidPurpleLight)
+    MakeLabel(m, "|cfff8fafcCan riders see you?|r", "GameFontNormalLarge", 14, -12)
+    MakeLabel(m, "|cff94a3b8Green only with echo + peer/rider proof.|r", "GameFontDisableSmall", 14, -32)
+    m.rows = {}
+    for i = 1, 6 do
+      local r = MakeCard(m, 312, 22, 14, -54 - (i - 1) * 24, Theme.PALETTE.cardBg, Theme.PALETTE.stoneBorder)
+      r.lbl = MakeClip(r, "", "GameFontHighlightSmall", 8, nil, nil, nil, -140)
+      r.val = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+      r.val:SetPoint("RIGHT", r, "RIGHT", -8, 0)
+      m.rows[i] = r
+    end
+    m.fixCard = MakeCard(m, 312, 38, 14, -204, Theme.PALETTE.bannerBg, Theme.PALETTE.dangerBorder)
+    m.fixText = m.fixCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    m.fixText:SetPoint("LEFT", m.fixCard, "LEFT", 10, 0)
+    m.fixText:SetPoint("RIGHT", m.fixCard, "RIGHT", -10, 0)
+    if m.fixText.SetWordWrap then m.fixText:SetWordWrap(true) end
+    if m.fixText.SetJustifyH then m.fixText:SetJustifyH("LEFT") end
+    local chkBtn = MakeBtn(m, "Check again", 148, 26, function()
+      OS.Driver.CheckReachabilityNow(); UI.RefreshReachModal()
+    end, "primary", "Check Again", "Send a fresh beacon and ping now.")
+    chkBtn:SetPoint("BOTTOMLEFT", m, "BOTTOMLEFT", 14, 12)
+    local clsBtn = MakeBtn(m, "Close", 148, 26, function() m:Hide() end, "default", "Close", "Close checklist.")
+    clsBtn:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -14, 12)
+    m:Hide()
+    UI.reachModal = m
+  end
+  if UI.reachModal:IsShown() then UI.reachModal:Hide()
+  else UI.RefreshReachModal(); UI.reachModal:Show() end
 end
 
 function UI.RefreshNetworks()
@@ -1051,6 +1129,7 @@ function UI.RefreshSettings()
   Paint(p.autoLeaveBtn, r.autoLeaveOnCancel and true or false)
   Paint(p.partyCalloutBtn, d.partyCallout and true or false)
   Paint(p.minimapBtn, OS.db.ui.showMinimap ~= false)
+  if p.mapPinsBtn then Paint(p.mapPinsBtn, OS.db.ui.showMapPins ~= false) end
   p.rulesetBtn.text:SetText(OS.Str(d.ruleset, "EU-PvE"))
   if not HasFocusSafe(p.minShardsBox) then p.minShardsBox:SetText(tostring(math.floor(OS.Num(d.minShards, 1)))) end
   if not HasFocusSafe(p.adCooldownBox) then p.adCooldownBox:SetText(tostring(math.floor(OS.Num(d.adCooldown, 900)))) end
@@ -1158,7 +1237,11 @@ OS.On("DB_READY", function()
   if UI.frame and UI.frame:IsShown() then UI.RefreshAll() end
 end)
 OS.RegisterEvent("PLAYER_REGEN_DISABLED", function()
-  if UI.castBtn and Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(UI.castBtn, true) end
+  if UI.castBtn then
+    if UI.castBtn.SetAttribute then UI.castBtn:SetAttribute("macrotext", "") end
+    if UI.castBtn.text then UI.castBtn.text:SetText("Paused during combat") end
+    if Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(UI.castBtn, true) end
+  end
 end)
 OS.RegisterEvent("PLAYER_REGEN_ENABLED", function()
   if UI.castBtn and Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(UI.castBtn, false) end
@@ -1182,11 +1265,23 @@ end)
 function UI.HandleSlash(raw)
   local cmd = OS.Str(raw, ""):lower():match("^%s*(.-)%s*$") or ""
   if cmd == "" or cmd == "show" or cmd == "toggle" then UI.Toggle()
-  elseif cmd == "open" or cmd == "available" then OS.Driver.Open(); OS.Print("Now AVAILABLE (" .. OS.Driver.GetShift().dest .. ").")
-  elseif cmd == "pause" then OS.Driver.Pause("manual", true); OS.Print("Driver shift PAUSED.")
-  elseif cmd == "resume" then OS.Driver.Resume(); OS.Print("Driver shift RESUMED (" .. OS.Driver.state .. ").")
+  elseif cmd == "open" or cmd == "available" then
+    local st = OS.Driver.Open()
+    OS.Print(st == "open" and ("Now AVAILABLE (" .. OS.Driver.GetShift().dest .. ").") or ("Shift " .. st:upper() .. (OS.Driver.pauseReason and (" (" .. OS.Driver.pauseReason .. ")") or "") .. "."))
+  elseif cmd == "pause" then
+    if OS.Driver.state == "closed" then OS.Print("Shift is UNAVAILABLE. Click Available first.")
+    else OS.Driver.Pause("manual", true); OS.Print("Driver shift PAUSED.") end
+  elseif cmd == "resume" then
+    if OS.Driver.state == "closed" then OS.Print("Shift is UNAVAILABLE. Click Available first.")
+    else local st = OS.Driver.Resume(); OS.Print("Driver shift " .. st:upper() .. (OS.Driver.pauseReason and (" (" .. OS.Driver.pauseReason .. ")") or "") .. ".") end
   elseif cmd == "close" or cmd == "unavailable" then OS.Driver.Close(); OS.Print("Now UNAVAILABLE.")
   elseif cmd == "mini" then UI.forceMiniHud = true; if UI.frame then UI.frame:Hide() end UI.SyncCastButton()
+  elseif cmd == "reach" then UI.ToggleReachModal()
+  elseif cmd == "mappins" then
+    OS.EnsureDB(); OS.db.ui.showMapPins = not (OS.db.ui.showMapPins ~= false)
+    if OS.WorldMapPins and OS.WorldMapPins.Refresh then OS.WorldMapPins.Refresh() end
+    if UI.frame and UI.frame:IsShown() then UI.RefreshSettings() end
+    OS.Print("World Map pins " .. (OS.db.ui.showMapPins and "shown." or "hidden."))
   elseif cmd == "fairness" then
     OS.EnsureDB(); local st = OS.db.stats or {}
     OS.Print("Zero-VIP Guarantee: every driver sorts strictly by local prefs, availability, price, queue, and hourly TieHash (ignored VIP: "
@@ -1197,18 +1292,22 @@ function UI.HandleSlash(raw)
   elseif cmd == "minimap" then
     if OS.MinimapButton and OS.MinimapButton.Toggle then
       OS.Print("Minimap button " .. (OS.MinimapButton.Toggle() and "shown." or "hidden."))
+      if UI.frame and UI.frame:IsShown() then UI.RefreshSettings() end
     end
   elseif cmd == "status" then
     OS.EnsureDB()
     local ds, drivers = OS.Driver.GetShift(), OS.AdapterHost.GetDrivers("")
     OS.Print("Shift=" .. OS.Driver.state .. " Dest=" .. ds.dest .. " Shards=" .. OS.ShardCount() .. " Drivers=" .. #drivers .. " IgnoredProofs=" .. (OS.db.stats.ignoredVigProofs or 0))
   else
-    OS.Print("Commands: /os [toggle|ride|drive|mini|networks|blocklist|settings|minimap|fairness|available|pause|resume|unavailable|status]")
+    OS.Print("Commands: /os [toggle|ride|drive|mini|reach|mappins|networks|blocklist|settings|minimap|fairness|available|pause|resume|unavailable|status]")
   end
 end
 
 _G.BINDING_HEADER_OPENSUMMON = "OpenSummons"
 _G.BINDING_NAME_OPENSUMMON_TOGGLE = "Toggle OpenSummons Window"
+if type(setglobal) == "function" then
+  setglobal("BINDING_NAME_CLICK OpenSummonCastButton:LeftButton", "Driver Summon / Next Action")
+end
 _G.SLASH_OPENSUMMON1 = "/os"
 _G.SLASH_OPENSUMMON2 = "/opensummon"
 _G.SLASH_OPENSUMMON3 = "/opensummons"

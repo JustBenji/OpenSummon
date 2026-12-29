@@ -637,9 +637,9 @@ const suites = [
         assert(p[6] == "638", "f[4] rounded y mismatch: " .. tostring(p[6]))
         assert(tonumber(p[7]) >= 5000, "f[5] price must be >= 5000")
         assert(p[12] == "H", "f[10] faction mismatch")
-        assert(p[16] == "1", "f[14] must be 1")
+        assert(p[16] == "", "f[14] must be blank before hearing peers")
         assert(p[18] == "1", "f[16] must be 1")
-        assert(p[19] == "Test Warlock", "f[17] must be playerName")
+        assert(p[19] == "", "f[17] summoner must be blank when self summons")
         assert(p[27] == "" or p[27] == nil, "f[25] must be blank")
         assert(p[31] == "J", "f[29] rulesetCode mismatch: " .. tostring(p[31]))
         assert(p[34] == "J4454", "f[32] realmClaim mismatch: " .. tostring(p[34]))
@@ -856,8 +856,6 @@ const suites = [
         assert(OS.Driver.FindUnitToken("Rider One") == "party1")
         assert(OS.Driver.OpenTradeWith("ReqOne") == true)
         assert(MockState.initiatedTrade[#MockState.initiatedTrade] == "party1")
-        assert(OS.Driver.KickRider("ReqOne") == true)
-        assert(MockState.uninvited[#MockState.uninvited] == "Rider One")
 
         local _, pRes = OS.Driver.OnSummonClicked("ReqOne")
         assert(pRes == "pending_cast")
@@ -865,6 +863,10 @@ const suites = [
         assert(OS.Driver.queue[1].stage == "summoning")
         OS.FireWowEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Ritual of Summoning", 698)
         assert(OS.Driver.queue[1].stage == "portal")
+
+        assert(OS.Driver.KickRider("ReqOne") == true)
+        assert(MockState.uninvited[#MockState.uninvited] == "Rider One")
+        assert(#OS.Driver.queue == 0, "KickRider must remove kicked rider from queue")
 
         OS.Driver.Close()
         assert(#OS.Driver.queue == 0, "Driver.Close must clear queue")
@@ -1196,7 +1198,11 @@ const suites = [
       `, "Driver MarkDone");
       relayAddon(driverL, "Driver Lock", riderL);
 
-      runLua(riderL, `assert(OpenSummon.Rider.active == nil, "Rider active must clear on done")`, "Rider done");
+      runLua(riderL, `
+        assert(OpenSummon.Rider.active ~= nil and OpenSummon.Rider.active.stage == "done", "Rider active must stay at done for rating")
+        OpenSummon.Rider.EndRide()
+        assert(OpenSummon.Rider.active == nil, "Rider active must clear on EndRide")
+      `, "Rider done");
     },
   },
   {
@@ -1378,7 +1384,7 @@ const suites = [
         OS.FireWowEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Ritual of Summoning", 698)
         OS.Driver.queue[1].stage = "arrived"
         local pArr = OS.Driver.NextButtonPlan(OS.MainWindow.BuildSummonMacro)
-        assert(pArr.sub == "Rider will trade you", "Arrived stage must tell driver rider will trade")
+        assert(pArr.sub:find("Rider will trade you", 1, true), "Arrived stage must tell driver rider will trade")
 
         MockState.npcName = "Whisper Rider"
         OS.FireWowEvent("TRADE_SHOW")
@@ -1390,7 +1396,7 @@ const suites = [
         OS.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
         local pPaid = OS.Driver.NextButtonPlan(OS.MainWindow.BuildSummonMacro)
         assert(pPaid.mode == "thanks" and pPaid.title:find("Thank Whisper Rider", 1, true))
-        assert(pPaid.macro:find("/w Whisper Rider", 1, true), "Thanks macro must whisper rider")
+        assert(pPaid.macro:find("/w WhisperRider", 1, true), "Thanks macro must compact slash target for /w")
 
         local beforeSum = OS.db.history.summons or 0
         castBtn._scripts["PostClick"](castBtn, "LeftButton", false)
@@ -1463,6 +1469,197 @@ const suites = [
         assert(OS.Rider.active == nil, "ThankAndLeave must finish active ride")
       `,
         "1-Button Ride/Drive, Whisper-Back, Mini-HUD & Ratings"
+      );
+    },
+  },
+  {
+    name: "12. Reachability, Whisper-Q, WuberBridge f26/RPPvP/TTL, WorldMapPins & Audit Regressions",
+    run() {
+      const L = createLuaState();
+      runLua(
+        L,
+        `
+        local OS = OpenSummon
+        OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+        OS.FireWowEvent("PLAYER_LOGIN")
+
+        -- 1. Core/Init: OS.Num inf, ParseMoney negative, Outbox Open->Close->Open order
+        assert(OS.Num(math.huge, 7) == 7, "OS.Num must reject math.huge")
+        assert(OS.Num(-math.huge, 9) == 9, "OS.Num must reject -math.huge")
+        assert(OS.ParseMoney("-5g") == 0, "ParseMoney must reject negative")
+        MockState.combat = true
+        OS.ChannelOutbox.Reset()
+        OS.ChannelOutbox.Enqueue("OPENSUM", "D", "D~1~Org~open", "CHANNEL", 7)
+        OS.ChannelOutbox.Enqueue("OPENSUM", "X", "X~1~Org", "CHANNEL", 7)
+        OS.ChannelOutbox.Enqueue("OPENSUM", "D", "D~1~Org~reopen", "CHANNEL", 7)
+        MockState.combat = false
+        MockState.sentAddon = {}
+        OS.ChannelOutbox.Drain()
+        assert(#MockState.sentAddon == 1 and MockState.sentAddon[1].msg == "D~1~Org~reopen", "Combat Open->Close->Open must send final D only")
+
+        -- 2. Core/Places: aliased zones, Forever hubs, Stockade, key Match
+        assert(OS.Places.InZone("Zul'Farrak", "Tanaris") == true, "ZF must be in Tanaris")
+        assert(OS.Places.GoesTo("Zul'Farrak", "Tanaris") == true, "ZF must go to Tanaris")
+        assert(OS.Places.InZone("The Drowned City", "Stranglethorn Vale") == true, "Drowned City in STV")
+        assert(OS.Places.InZone("The Hall of Thanes", "Ironforge") == true, "Hall of Thanes in Ironforge")
+        assert(OS.Places.Match("Stormwind Stockade").key == "stockade", "Stormwind Stockade must match stockade")
+        assert(OS.Places.Match("lf summon aq20").key == "aq20", "Match must check p.key aq20")
+        assert(OS.Places.Match("lf summon aq40").key == "aq40", "Match must check p.key aq40")
+        assert(OS.Places.Match("Iron Forge").key == "ironforge", "Ironforge alias check")
+
+        -- 3. Core/FairSort: TieHash hourly permutation & Merge order-invariance
+        local h1 = OS.FairSort.TieHash("alice", "orgrimmar", 100)
+        local h2 = OS.FairSort.TieHash("alice", "orgrimmar", 101)
+        local b1 = OS.FairSort.TieHash("bobbi", "orgrimmar", 100)
+        local b2 = OS.FairSort.TieHash("bobbi", "orgrimmar", 101)
+        assert(h1 ~= h2 and (h2 - h1) ~= (b2 - b1), "TieHash must mix hour non-linearly")
+        local m1 = OS.FairSort.Merge({
+          native = { x = { adapterId = "native", key = "d1", name = "D1", price = nil, ts = 100, readOnly = false } },
+          wuber  = { x = { adapterId = "wuber",  key = "d1", name = "D1", price = 50000, ts = 100, readOnly = false } },
+        })
+        assert(m1[1].price == 50000 and m1[1]._hadPrice == nil, "Merge must inherit price when winner omitted price")
+        local m2 = OS.FairSort.Merge({
+          native = { x = { adapterId = "native", key = "d2", name = "D2", price = 0, ts = 105, readOnly = false } },
+          wuber  = { x = { adapterId = "wuber",  key = "d2", name = "D2", price = 50000, ts = 100, readOnly = false } },
+        })
+        assert(m2[1].price == 0, "Merge must NOT clobber newer explicit price=0")
+
+        -- 4. Core/Blocklist: cross-role merge & crew protection
+        OS.db.driver.crew = { "MyClicker" }
+        local okCrew, errCrew = OS.Block.Add("MyClicker", "rider", "", "queue_row")
+        assert(not okCrew and errCrew == "crew", "Block must protect active crew")
+        assert(OS.Block.Add("Griefer One", "rider", "", "queue_row"))
+        assert(OS.Block.Add("Griefer One", "driver", "", "ride_row"))
+        assert(OS.Block.IsBlocked("Griefer One", "rider") and OS.Block.IsBlocked("Griefer One", "driver"), "Cross-role block must merge to both")
+
+        -- 5. AdapterHost: no native fallback for whisper/chat, anonTs expiry, 660s Wuber TTL
+        assert(OS.AdapterHost.SendStage("whisper", "SomeGuy", "AbCdEf", "invited") == false, "Must not fall back to native for whisper")
+        assert(OS.AdapterHost.SendDecline("chat", "SomeGuy", "AbCdEf", "busy") == false, "Must not fall back to native for chat")
+        OS.AdapterHost.ClearSightings()
+        MockState.time = 1000
+        OS.AdapterHost.ReportDemand("Orgrimmar", "anon test", "")
+        MockState.time = 1200
+        OS.AdapterHost.ReportDemand("Orgrimmar", "named test", "NamedOne")
+        MockState.time = 1350
+        local dem = OS.AdapterHost.GetDemand()
+        assert(#dem == 1 and dem[1].count == 1, "Expired anon demand must prune leaving count=1")
+        OS.AdapterHost.ReportDriver("wuber", { name = "Wub Keep", dest = "Orgrimmar", price = 50000, state = "open", faction = "H", ts = MockState.time })
+        MockState.time = MockState.time + 500
+        local keptWub = OS.AdapterHost.GetDrivers("Orgrimmar", true, 0)
+        assert(#keptWub == 1, "Wuber driver must survive 500s (< 660s TTL)")
+
+        -- 6. PublicChat: non-Services channel no whisper-back; Trade (Services) allowed; Buying+inv = demand
+        local chat = OS.AdapterHost.Get("chat")
+        chat.ResetWhisperBackLimits()
+        OS.Driver.Open("Orgrimmar", 50000, 3, "")
+        OS.db.driver.whisperBack = true
+        MockState.sentChat = {}
+        chat.HandleChatEvent("CHAT_MSG_CHANNEL", "WTB summon to Orgrimmar", "TradeAsker", "", "2. Trade - Durotar", "", "", "", "", "Trade")
+        assert(#MockState.sentChat == 0, "Trade channel must NEVER trigger whisper-back")
+        chat.HandleChatEvent("CHAT_MSG_CHANNEL", "WTB summon to Orgrimmar", "SvcAsker", "", "5. Trade (Services) - Durotar", "", "", "", "", "Trade (Services)")
+        assert(#MockState.sentChat == 1, "Trade (Services) must trigger whisper-back")
+        local pBuy = chat.ParseLine("Buying summon to Org, inv", "BuyerX")
+        assert(pBuy and pBuy.kind == "demand", "Buying+inv must classify as demand")
+
+        -- 7. WuberBridge: EU-RPPvP code, epoch-seeded f[26], WuberNet non-lock, whisper-Q reply & ReachFacts
+        local wb = OS.AdapterHost.Get("wuber")
+        assert(wb.RulesetCode("EU-RPPvP") == "D" and wb.RulesetCode("US-RPPvP") == "I", "RP-PvP ruleset codes must map to D/I")
+        OS.db.stats.wuberOrderLast = 0
+        MockState.epoch = 1798580000
+        local bf1 = wb.BuildBeaconFields({ dest = "Orgrimmar", price = 50000, state = "open", ruleset = "EU-PvE", faction = "H" })
+        local bf2 = wb.BuildBeaconFields({ dest = "Orgrimmar", price = 50000, state = "open", ruleset = "EU-PvE", faction = "H" })
+        assert(tonumber(bf1[26]) > 100 and tonumber(bf2[26]) == tonumber(bf1[26]) + 1, "f[26] must be epoch-seeded and monotonic")
+        assert(bf1[17] == "", "f[17] summoner must stay blank by default")
+        MockState.sentAddon = {}
+        wb.HandleMessage("Q~1~", "WHISPER", "WubRider")
+        local gotWhisD = false
+        for i = 1, #MockState.sentAddon do
+          if MockState.sentAddon[i].chatType == "WHISPER" and MockState.sentAddon[i].msg:sub(1, 4) == "D~1~" then gotWhisD = true end
+        end
+        assert(gotWhisD, "WuberBridge must reply with whispered D on incoming whispered Q")
+        wb.HandleMessage("Q~1~", "CHANNEL", "SomePeer", "WuberNet")
+        assert(wb.ReachFacts().locked == false, "WuberNet peer Q must NOT lock live channel")
+
+        -- 8. ReachabilityStatus & cross-shift reset
+        OS.Driver.Open("Orgrimmar", 50000, 3, "")
+        assert(OS.Driver.lastRiderAskAt == 0, "Open must reset lastRiderAskAt")
+        OS.Driver.Open("Orgrimmar", 1000, 3, "")
+        local rsLow = OS.Driver.ReachabilityStatus()
+        assert(rsLow.level == "bad" and rsLow.summary == "Price < 50s", "Price < 50s must flag bad")
+        OS.Driver.Open("Orgrimmar", 50000, 3, "")
+        wb.HandleMessage("D~1~Orgrimmar~1454~452~638~50000~summon~open~1~3~H~0.2.0~~0~1~EU-PvE~1~~~~~20~~~~~~~~~~~1~~~~~", "CHANNEL", "Test Warlock", "WuberRideH")
+        wb.HandleMessage("D~1~Everlook~1452~610~380~50000~summon~open~1~3~H~0.2.0~~0~1~EU-PvE~1~~~~~20~~~~~~~~~~~1~~~~~", "CHANNEL", "Peer Warlock", "WuberRideH")
+        assert(OS.Driver.ReachabilityStatus().level == "ok", "Own echo + peer proof on active Wuber channel must turn Visible")
+
+        -- 9. Driver: thanks macro 255B /uninvite preserved, underpay guard, recentCompleted T~ rating, EvaluateAutoPause resume
+        OS.db.driver.thanksText = string.rep("A", 200)
+        MockState.inGroup = true
+        MockState.isLeader = true
+        MockState.groupMembers = { { unit = "party1", name = "VeryLongName-Twisting Nether", connected = true } }
+        OS.Driver.ScanRoster()
+        OS.Driver.queue = { { id = "AbCdEf", rider = "VeryLongName", rawRider = "VeryLongName-Twisting Nether", key = "verylongname-twisting nether", adapterId = "native", price = 50000, stage = "paid", status = "accepted" } }
+        local tPlan = OS.Driver.NextButtonPlan(nil)
+        assert(#tPlan.macro <= 255 and tPlan.macro:find("/uninvite VeryLongName%-TwistingNether"), "Thanks macro must keep intact /uninvite <= 255B")
+        OS.Driver.MarkDone("AbCdEf")
+        OS.Emit("RIDE_EVENT", { kind = "T", id = "AbCdEf", from = "VeryLongName-Twisting Nether", stars = 5 })
+        assert(OS.db.history.ratings["rx:verylongname-twisting nether"].count == 1, "Late T~ rating after MarkDone must record")
+        OS.Driver.queue = { { id = "ShRtTr", rider = "Cheap Rider", rawRider = "Cheap Rider", key = "cheap rider", adapterId = "native", price = 50000, stage = "arrived", status = "accepted" } }
+        MockState.npcName = "Cheap Rider"
+        OS.FireWowEvent("TRADE_SHOW")
+        MockState.targetTradeMoney = 100
+        OS.FireWowEvent("TRADE_MONEY_CHANGED")
+        OS.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+        assert(OS.Driver.queue[1].stage == "arrived", "Underpayment must NOT auto-mark paid")
+        assert(OS.Driver.MarkPaid("ShRtTr") and OS.Driver.queue[1].stage == "paid", "Manual MarkPaid must advance crew/short trade")
+        OS.db.driver.autoPause = true
+        MockState.shards = 0
+        OS.Driver.EvaluateAutoPause()
+        assert(OS.Driver.state == "paused", "0 shards must auto-pause")
+        OS.db.driver.autoPause = false
+        OS.Driver.EvaluateAutoPause()
+        assert(OS.Driver.state == "open", "Turning autoPause OFF while auto-paused must resume")
+        MockState.shards = 10
+
+        -- 10. Rider: pay-before-arrive non-regression, S~done retention, single-rate + trip stars backfill, combat ThankAndLeave
+        OS.Driver.Close()
+        MockState.inGroup = false
+        MockState.groupMembers = {}
+        OS.AdapterHost.ClearSightings()
+        OS.AdapterHost.ReportDriver("native", { name = "Safe Driver", dest = "Orgrimmar", price = 50000, state = "open", seats = 3, faction = "H" })
+        OS.Rider.BookDriver(OS.AdapterHost.GetDrivers("Orgrimmar")[1])
+        local rid = OS.Rider.active.id
+        OS.Emit("RIDE_EVENT", { kind = "S", id = rid, from = "Safe Driver", stage = "summon_accepted" })
+        MockState.npcName = "Safe Driver"
+        OS.FireWowEvent("TRADE_SHOW")
+        OS.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+        assert(OS.Rider.active.stage == "paid")
+        MockState.zone = "Orgrimmar"
+        OS.FireWowEvent("ZONE_CHANGED_NEW_AREA")
+        assert(OS.Rider.active.stage == "paid", "CheckArrival must never regress paid->arrived")
+        OS.Emit("RIDE_EVENT", { kind = "S", id = rid, from = "Safe Driver", stage = "done" })
+        assert(OS.Rider.active ~= nil and OS.Rider.active.stage == "done", "S~done must keep active ride for rating")
+        assert(OS.Rider.RateActive(4) == true and OS.Rider.RateActive(5) == false, "RateActive must allow rating once only")
+        local foundTrip = nil
+        for i = 1, #OS.db.history.trips do if OS.db.history.trips[i].id == rid then foundTrip = OS.db.history.trips[i] end end
+        assert(foundTrip and foundTrip.stars == 4, "RateActive must backfill history.trips.stars")
+        MockState.combat = true
+        MockState.inGroup = true
+        local okTL, errTL = OS.Rider.ThankAndLeave()
+        assert(not okTL and errTL == "restricted" and OS.Rider.active ~= nil, "ThankAndLeave must preserve active ride in combat")
+        MockState.combat = false
+        MockState.inGroup = false
+        assert(OS.Rider.ThankAndLeave() == true and OS.Rider.active == nil)
+
+        -- 11. WorldMapPins: bounds/NaN/secret safety & open-driver cluster minPrice
+        OS.AdapterHost.ClearSightings()
+        OS.AdapterHost.ReportDriver("native", { name = "Bad Coord", dest = "Orgrimmar", mapID = 1454, x = -0.2, y = 0.5, price = 10000, state = "open", faction = "H" })
+        OS.AdapterHost.ReportDriver("native", { name = "Paused Cheap", dest = "Orgrimmar", mapID = 1454, x = 0.45, y = 0.64, price = 5000, state = "paused", faction = "H" })
+        OS.AdapterHost.ReportDriver("native", { name = "Open Real", dest = "Orgrimmar", mapID = 1454, x = 0.452, y = 0.642, price = 20000, state = "open", seats = 3, faction = "H" })
+        local pins = OS.WorldMapPins.ComputePins(1454)
+        assert(#pins == 1 and pins[1].minPrice == 20000 and pins[1].count == 2, "WorldMapPins must drop negative coords and compute minPrice from open drivers")
+        OS.WorldMapPins.HideAll()
+      `,
+        "Suite 12 Reachability, WuberBridge, WorldMapPins & Audit Regressions"
       );
     },
   },

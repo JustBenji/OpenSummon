@@ -12,6 +12,7 @@ local rawSightings = {} -- [adapterId][driverKey] = sighting
 local demandCounts = {} -- [placeKey] = { name, key, count, anonCount, senders, last, sample }
 
 local STRUCTURED_TTL = 180
+local WUBER_TTL = 660
 local CHAT_TTL = 120
 local DEMAND_TTL = 300
 local MAX_DEMAND_PLACES = 60
@@ -54,7 +55,16 @@ local function RecomputeDemandEntry(entry, now)
       end
     end
   end
-  entry.count = unique + math.max(0, math.floor(OS.Num(entry.anonCount, 0)))
+  local anonKept = {}
+  if type(entry.anonTs) == "table" then
+    for i = 1, #entry.anonTs do
+      local ts = entry.anonTs[i]
+      if now - ts <= DEMAND_TTL then anonKept[#anonKept + 1] = ts end
+    end
+  end
+  entry.anonTs = anonKept
+  entry.anonCount = #anonKept
+  entry.count = unique + #anonKept
   return entry.count
 end
 
@@ -148,7 +158,7 @@ function Host.ReportDriver(adapterId, s)
   if not a or not Host.IsEnabled(a.id) or type(s) ~= "table" then
     return false
   end
-  local rawName = OS.FullName(s.name)
+  local rawName = OS.FullName(s.rawName or s.name)
   local name = OS.CleanName(rawName)
   local key = OS.Key(rawName)
   if key == "" then
@@ -231,6 +241,7 @@ function Host.ReportDriver(adapterId, s)
     adapterId = a.id,
     key = key,
     name = name,
+    rawName = rawName,
     dest = destDisplay,
     destKey = destKey,
     mapID = math.floor(OS.Num(s.mapID, 0)),
@@ -303,6 +314,7 @@ function Host.ReportDemand(placeName, sample, senderKey)
       key = key,
       count = 0,
       anonCount = 0,
+      anonTs = {},
       senders = {},
       last = now,
       sample = "",
@@ -314,7 +326,8 @@ function Host.ReportDemand(placeName, sample, senderKey)
   if sk ~= "" then
     entry.senders[sk] = now
   else
-    entry.anonCount = (entry.anonCount or 0) + 1
+    if type(entry.anonTs) ~= "table" then entry.anonTs = {} end
+    entry.anonTs[#entry.anonTs + 1] = now
   end
   entry.last = now
   RecomputeDemandEntry(entry, now)
@@ -347,7 +360,7 @@ function Host.Prune()
   local removed = false
   for id, bucket in pairs(rawSightings) do
     local a = adapters[id]
-    local ttl = (a and a.readOnly) and CHAT_TTL or STRUCTURED_TTL
+    local ttl = (a and a.readOnly) and CHAT_TTL or (id == "wuber" and WUBER_TTL or STRUCTURED_TTL)
     for key, s in pairs(bucket) do
       if now - OS.Num(s.ts, 0) > ttl then
         bucket[key] = nil
@@ -499,6 +512,7 @@ end
 
 -- Prefer "native" across sources even if driver.adapterId == "wuber".
 local function PickSendAdapter(adapterId, sources)
+  if adapterId == "whisper" or adapterId == "chat" then return nil end
   if type(sources) == "table" then
     for i = 1, #sources do
       if sources[i] == "native" then
@@ -509,11 +523,12 @@ local function PickSendAdapter(adapterId, sources)
       end
     end
   end
-  if adapterId then
+  if adapterId ~= nil then
     local a = Host.Get(adapterId)
     if a and Host.IsEnabled(a.id) and not a.readOnly then
       return a
     end
+    return nil
   end
   if type(sources) == "table" then
     for i = 1, #sources do
@@ -531,20 +546,23 @@ local function PickSendAdapter(adapterId, sources)
 end
 
 function Host.SendRequest(driver, req)
-  local a = PickSendAdapter(driver and driver.adapterId, driver and driver.sources)
+  if type(driver) ~= "table" then return false, nil, "invalid_driver" end
+  local a = PickSendAdapter(driver.adapterId, driver.sources)
   if not a or a.readOnly or type(a.SendRequest) ~= "function" then
     return false, nil, "no_adapter"
   end
   local target = driver.rawName or driver.name
   local ok, res, err = pcall(a.SendRequest, a, target, req)
-  return ok and res and true or false, a.id, err
+  if not ok then return false, a.id, res end
+  return res and true or false, a.id, err
 end
 
 function Host.SendAccept(adapterId, target, reqId, price, eta)
   local a = PickSendAdapter(adapterId)
   if a and type(a.SendAccept) == "function" then
     local ok, res, err = pcall(a.SendAccept, a, target, reqId, price, eta)
-    return ok and res and true or false, err
+    if not ok then return false, res end
+    return res and true or false, err
   end
   return false, "no_adapter"
 end
@@ -553,7 +571,8 @@ function Host.SendDecline(adapterId, target, reqId, reason)
   local a = PickSendAdapter(adapterId)
   if a and type(a.SendDecline) == "function" then
     local ok, res, err = pcall(a.SendDecline, a, target, reqId, reason)
-    return ok and res and true or false, err
+    if not ok then return false, res end
+    return res and true or false, err
   end
   return false, "no_adapter"
 end
@@ -562,7 +581,8 @@ function Host.SendCancel(adapterId, target, reqId)
   local a = PickSendAdapter(adapterId)
   if a and type(a.SendCancel) == "function" then
     local ok, res, err = pcall(a.SendCancel, a, target, reqId)
-    return ok and res and true or false, err
+    if not ok then return false, res end
+    return res and true or false, err
   end
   return false, "no_adapter"
 end
@@ -571,7 +591,8 @@ function Host.SendQueuePos(adapterId, target, reqId, pos, eta)
   local a = PickSendAdapter(adapterId)
   if a and type(a.SendQueuePos) == "function" then
     local ok, res, err = pcall(a.SendQueuePos, a, target, reqId, pos, eta)
-    return ok and res and true or false, err
+    if not ok then return false, res end
+    return res and true or false, err
   end
   return false, "no_adapter"
 end
@@ -580,7 +601,8 @@ function Host.SendStage(adapterId, target, reqId, stage, payee, crew)
   local a = PickSendAdapter(adapterId)
   if a and type(a.SendStage) == "function" then
     local ok, res, err = pcall(a.SendStage, a, target, reqId, stage, payee, crew)
-    return ok and res and true or false, err
+    if not ok then return false, res end
+    return res and true or false, err
   end
   return false, "no_adapter"
 end
@@ -589,7 +611,8 @@ function Host.SendLanded(adapterId, target, reqId)
   local a = PickSendAdapter(adapterId)
   if a and type(a.SendLanded) == "function" then
     local ok, res, err = pcall(a.SendLanded, a, target, reqId)
-    return ok and res and true or false, err
+    if not ok then return false, res end
+    return res and true or false, err
   end
   return false, "no_adapter"
 end
@@ -598,7 +621,8 @@ function Host.SendSummonAccepted(adapterId, target, reqId)
   local a = PickSendAdapter(adapterId)
   if a and type(a.SendSummonAccepted) == "function" then
     local ok, res, err = pcall(a.SendSummonAccepted, a, target, reqId)
-    return ok and res and true or false, err
+    if not ok then return false, res end
+    return res and true or false, err
   end
   return false, "no_adapter"
 end
@@ -607,7 +631,8 @@ function Host.SendRating(adapterId, target, reqId, stars)
   local a = PickSendAdapter(adapterId)
   if a and type(a.SendRating) == "function" then
     local ok, res, err = pcall(a.SendRating, a, target, reqId, stars)
-    return ok and res and true or false, err
+    if not ok then return false, res end
+    return res and true or false, err
   end
   return false, "no_adapter"
 end

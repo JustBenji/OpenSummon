@@ -1,7 +1,7 @@
 -- OpenSummon: Adapters/PublicChat.lua
 -- Passive parser for /Services, /say, and /yell summoning ads and demand.
 -- Reports read-only [Chat] rows. Outbound ads are strictly restricted to Services.
--- Never parses CHAT_MSG_WHISPER and never sends background whispers.
+-- Never parses CHAT_MSG_WHISPER. Opt-in /Services whisper-back is strictly rate-limited.
 
 local _, OS = ...
 local Chat = {
@@ -144,11 +144,8 @@ function Chat.ParseLine(msg, sender)
   local isSell = isStrongSell or isWeakSell
   local price = ExtractPrice(lower)
 
-  -- Prioritize BUY over weak cues ("inv"/"123") when combined with "need"/"wtb"/"lf".
-  if isStrongBuy and not isStrongSell then
-    return { kind = "demand", sender = who, dest = place.name, destKey = place.key, sample = text }
-  end
-  if isBuy and not isSell then
+  -- Prioritize BUY over weak cues ("inv"/"123") when combined with demand verbs.
+  if isBuy and not isStrongSell then
     return { kind = "demand", sender = who, dest = place.name, destKey = place.key, sample = text }
   end
   if isSell or price > 0 or lower:find("summon to", 1, true) or lower:find("sum to", 1, true) then
@@ -162,23 +159,33 @@ local function DispatchWhisper(target, text)
   local cleanMsg = OS.Sanitize(text, 220)
   if cleanWho == "" or cleanMsg == "" then return false, "invalid" end
   if type(C_ChatInfo) == "table" and type(C_ChatInfo.SendChatMessage) == "function" then
-    local ok = pcall(C_ChatInfo.SendChatMessage, cleanMsg, "WHISPER", nil, cleanWho)
-    if ok then Chat.stats.tx = Chat.stats.tx + 1; return true end
+    local ok, sent = pcall(C_ChatInfo.SendChatMessage, cleanMsg, "WHISPER", nil, cleanWho)
+    if ok and sent ~= false then Chat.stats.tx = Chat.stats.tx + 1; return true end
+    return false, "send_failed"
   end
   if type(_G.SendChatMessage) == "function" then
-    local ok = pcall(_G.SendChatMessage, cleanMsg, "WHISPER", nil, cleanWho)
-    if ok then Chat.stats.tx = Chat.stats.tx + 1; return true end
+    local ok, sent = pcall(_G.SendChatMessage, cleanMsg, "WHISPER", nil, cleanWho)
+    if ok and sent ~= false then Chat.stats.tx = Chat.stats.tx + 1; return true end
+    return false, "send_failed"
   end
   return false, "send_unavailable"
 end
 
 -- Hardware-click helper for Rider/Driver manual thanks whispers.
 function Chat.SendWhisperSafe(who, text)
-  if OS.InCombat() then return false, "combat" end
+  if OS.InCombat() or OS.IsRestricted() then return false, "combat" end
   local cleanWho = OS.CleanName(who)
   local cleanMsg = OS.Sanitize(text, 200)
   if cleanWho == "" or cleanMsg == "" then return false, "invalid" end
   return DispatchWhisper(cleanWho, cleanMsg)
+end
+
+local function IsServicesBaseName(rawName)
+  local s = OS.Str(rawName, "")
+  s = s:gsub("^%d+%.%s*", "")
+  local base = s:match("^(.-)%s*%-%s*") or s
+  base = (base:match("^%s*(.-)%s*$") or ""):lower()
+  return base == "services" or base == "trade (services)"
 end
 
 -- Opt-in, strictly rate-limited auto-whisper back for clear public /Services demand.
@@ -187,6 +194,7 @@ function Chat.TryWhisperBack(who, dest, destKey)
   local dCfg = OS.db.driver or {}
   if not dCfg.whisperBack then return false, "disabled" end
   if not OS.Driver or OS.Driver.state ~= "open" then return false, "not_open" end
+  if OS.Driver.ComputeSeats and OS.Driver.ComputeSeats() <= 0 then return false, "full" end
   if OS.InCombat() or OS.IsRestricted() then return false, "combat" end
   if type(IsInInstance) == "function" then
     local okInst, inInst = pcall(IsInInstance)
@@ -212,6 +220,9 @@ function Chat.TryWhisperBack(who, dest, destKey)
   if myKey == "" or destKey ~= myKey then return false, "dest_mismatch" end
 
   local nowE = OS.Epoch()
+  for pk, ts in pairs(repliedAt) do
+    if (nowE - ts) >= WHISPER_PLAYER_COOLDOWN then repliedAt[pk] = nil end
+  end
   if repliedAt[key] and (nowE - repliedAt[key]) < WHISPER_PLAYER_COOLDOWN then return false, "player_cd" end
   local kept = {}
   for i = 1, #whisperSentTimes do
@@ -237,7 +248,7 @@ function Chat.ResetWhisperBackLimits()
   whisperSentTimes = {}
 end
 
-function Chat.HandleChatEvent(event, text, sender)
+function Chat.HandleChatEvent(event, text, sender, _, channelName, _, _, _, _, channelBaseName)
   if not hostRef or not hostRef.IsEnabled(Chat.id) then
     return
   end
@@ -260,7 +271,10 @@ function Chat.HandleChatEvent(event, text, sender)
   if parsed.kind == "demand" then
     hostRef.ReportDemand(parsed.dest, parsed.sample, OS.Key(parsed.sender))
     if OS.Str(event, "") == "CHAT_MSG_CHANNEL" then
-      Chat.TryWhisperBack(sender, parsed.dest, parsed.destKey)
+      local chanRaw = (not OS.IsSecret(channelBaseName) and OS.Str(channelBaseName, "") ~= "") and channelBaseName or channelName
+      if not OS.IsSecret(chanRaw) and IsServicesBaseName(chanRaw) then
+        Chat.TryWhisperBack(sender, parsed.dest, parsed.destKey)
+      end
     end
   elseif parsed.kind == "driver" then
     hostRef.ReportDriver(Chat.id, {
@@ -300,14 +314,6 @@ function Chat.OpenWhisper(name, dest)
     return true, text
   end
   return true, text
-end
-
-local function IsServicesBaseName(rawName)
-  local s = OS.Str(rawName, "")
-  s = s:gsub("^%d+%.%s*", "")
-  local base = s:match("^(.-)%s*%-%s*") or s
-  base = (base:match("^%s*(.-)%s*$") or ""):lower()
-  return base == "services"
 end
 
 function Chat.ServicesCooldownRemaining()
@@ -373,14 +379,14 @@ function Chat.PostServicesAd(adText, channelIdOverride)
 
   local sent = false
   if type(C_ChatInfo) == "table" and type(C_ChatInfo.SendChatMessage) == "function" then
-    local ok = pcall(C_ChatInfo.SendChatMessage, msg, "CHANNEL", nil, cid)
-    if ok then
+    local ok, res = pcall(C_ChatInfo.SendChatMessage, msg, "CHANNEL", nil, cid)
+    if ok and res ~= false then
       sent = true
     end
   end
   if not sent and type(_G.SendChatMessage) == "function" then
-    local ok = pcall(_G.SendChatMessage, msg, "CHANNEL", nil, cid)
-    if ok then
+    local ok, res = pcall(_G.SendChatMessage, msg, "CHANNEL", nil, cid)
+    if ok and res ~= false then
       sent = true
     end
   end

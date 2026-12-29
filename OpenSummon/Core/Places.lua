@@ -17,7 +17,7 @@ local CATALOG = {
   P("thunder bluff", "Thunder Bluff", "capital", "H", "Mulgore", { "tb" }),
   -- Alliance Capitals
   P("stormwind", "Stormwind", "capital", "A", "Elwynn Forest", { "sw", "stormwind city" }),
-  P("ironforge", "Ironforge", "capital", "A", "Dun Morogh"),
+  P("ironforge", "Ironforge", "capital", "A", "Dun Morogh", { "iron forge" }),
   P("darnassus", "Darnassus", "capital", "A", "Teldrassil", { "darn" }),
   -- Neutral & Faction Towns
   P("booty bay", "Booty Bay", "town", "N", "Stranglethorn Vale", { "bb" }),
@@ -63,22 +63,22 @@ local CATALOG = {
   P("thelsamar", "Thelsamar", "town", "A", "Loch Modan", { "loch modan" }),
   P("nethergarde keep", "Nethergarde Keep", "town", "A", "Blasted Lands", { "nethergarde" }),
   -- WoW Forever Hubs & Custom Zones/Dungeons
-  P("rog'mar", "Rog'mar", "town", "H", "Rog'mar", { "rogmar" }),
-  P("powderfuse port", "Powderfuse Port", "town", "N", "Powderfuse Port", { "powderfuse" }),
-  P("farholde keep", "Farholde Keep", "town", "A", "Farholde Keep", { "farholde" }),
-  P("tidegear coast", "Tidegear Coast", "zone", "N", "Tidegear Coast", { "tidegear" }),
-  P("krol'dok stronghold", "Krol'dok Stronghold", "town", "H", "Krol'dok Stronghold", { "kroldok" }),
+  P("rog'mar", "Rog'mar", "town", "H", "Riverglades", { "rogmar", "rog mar" }),
+  P("powderfuse port", "Powderfuse Port", "town", "N", "Riverglades", { "powderfuse" }),
+  P("farholde keep", "Farholde Keep", "town", "A", "Riverglades", { "farholde" }),
+  P("tidegear coast", "Tidegear Coast", "town", "A", "Tidegear Coast", { "tidegear" }),
+  P("krol'dok stronghold", "Krol'dok Stronghold", "dungeon", "H", "Riverglades", { "kroldok", "krol dok" }),
   P("riverglades", "Riverglades", "zone", "N", "Riverglades", { "river" }),
   P("mount hyjal", "Mount Hyjal", "zone", "N", "Mount Hyjal", { "hyjal" }),
-  P("shen'dralas", "Shen'dralas", "town", "N", "Feralas", { "shendralas" }),
+  P("shen'dralas", "Shen'dralas", "zone", "N", "Feralas", { "shendralas" }),
   P("zephras isle", "Zephras Isle", "zone", "N", "Zephras Isle", { "zephras" }),
   P("city of dalaran", "City of Dalaran", "town", "N", "Alterac Mountains", { "dalaran" }),
   P("alcaz prison", "Alcaz Prison", "dungeon", "N", "Dustwallow Marsh", { "alcaz" }),
   P("blackmaw hold", "Blackmaw Hold", "dungeon", "N", "Azshara", { "blackmaw" }),
   P("excavation site wetlands", "Excavation Site: Wetlands", "dungeon", "N", "Wetlands", { "wetlands excavation" }),
   P("ruins of lordaeron", "Ruins of Lordaeron", "dungeon", "N", "Tirisfal Glades", { "lordaeron" }),
-  P("the drowned city", "The Drowned City", "dungeon", "N", "Azshara", { "drowned city" }),
-  P("the hall of thanes", "The Hall of Thanes", "dungeon", "N", "Dun Morogh", { "hall of thanes" }),
+  P("the drowned city", "The Drowned City", "dungeon", "N", "Stranglethorn Vale", { "drowned city" }),
+  P("the hall of thanes", "The Hall of Thanes", "dungeon", "N", "Ironforge", { "hall of thanes" }),
   P("the shaper's terrace", "The Shaper's Terrace", "dungeon", "N", "Un'Goro Crater", { "shapers terrace" }),
   -- Dungeons
   P("ragefire chasm", "Ragefire Chasm", "dungeon", "H", "Orgrimmar", { "rfc" }),
@@ -86,7 +86,7 @@ local CATALOG = {
   P("deadmines", "Deadmines", "dungeon", "N", "Westfall", { "vc" }),
   P("shadowfang keep", "Shadowfang Keep", "dungeon", "N", "Silverpine Forest", { "sfk" }),
   P("blackfathom deeps", "Blackfathom Deeps", "dungeon", "N", "Ashenvale", { "bfd" }),
-  P("stockade", "The Stockade", "dungeon", "A", "Stormwind", { "stocks", "stockades" }),
+  P("stockade", "The Stockade", "dungeon", "A", "Stormwind", { "stocks", "stockades", "stockade", "stormwind stockade" }),
   P("gnomeregan", "Gnomeregan", "dungeon", "N", "Dun Morogh", { "gnomer", "gnom" }),
   P("razorfen kraul", "Razorfen Kraul", "dungeon", "N", "The Barrens", { "rfk" }),
   P("razorfen downs", "Razorfen Downs", "dungeon", "N", "The Barrens", { "rfd" }),
@@ -94,7 +94,7 @@ local CATALOG = {
   P("uldaman", "Uldaman", "dungeon", "N", "Badlands", { "ulda" }),
   P("zulfarrak", "Zul'Farrak", "dungeon", "N", "Tanaris", { "zf", "zul farrak" }),
   P("maraudon", "Maraudon", "dungeon", "N", "Desolace", { "mara" }),
-  P("sunken temple", "Sunken Temple", "dungeon", "N", "Swamp of Sorrows", { "temple of atal'hakkar" }),
+  P("sunken temple", "Sunken Temple", "dungeon", "N", "Swamp of Sorrows", { "st", "temple of atal'hakkar" }),
   P("blackrock depths", "Blackrock Depths", "dungeon", "N", "Burning Steppes", { "brd" }),
   P("blackrock spire", "Blackrock Spire", "dungeon", "N", "Burning Steppes", { "lbrs", "ubrs", "brm", "blackrock mountain" }),
   P("dire maul", "Dire Maul", "dungeon", "N", "Feralas", { "dme", "dmw", "dmn", "dmt", "dm e", "dm w", "dm n", "dm t", "dm north", "dm east", "dm west", "dm tribute" }),
@@ -130,7 +130,7 @@ local byToken = {}
 
 -- Preserve UTF-8 non-ASCII bytes (0x80..0xFF) while stripping ASCII punctuation/control chars.
 local function NormToken(s)
-  local t = OS.Str(s, ""):lower()
+  local t = OS.Str(s, ""):gsub("\226\128\153", "'"):lower()
   t = t:gsub("['`]", "")
   t = t:gsub("[%c%p]", " ")
   t = t:gsub("%s+", " ")
@@ -207,6 +207,11 @@ function Places.Match(query)
   local bestLen = 0
   for i = 1, #CATALOG do
     local p = CATALOG[i]
+    local keyTok = NormToken(p.key)
+    if #keyTok >= 2 and #keyTok > bestLen and padded:find(" " .. keyTok .. " ", 1, true) then
+      best = p
+      bestLen = #keyTok
+    end
     local nameTok = NormToken(p.name)
     if #nameTok > bestLen and padded:find(" " .. nameTok .. " ", 1, true) then
       best = p
@@ -225,6 +230,10 @@ function Places.Match(query)
   return best
 end
 
+local function StripThe(t)
+  return (t:gsub("^the%s+", ""))
+end
+
 function Places.InZone(placeName, zoneName)
   local p = Places.Match(placeName)
   local zNorm = NormToken(zoneName)
@@ -232,11 +241,12 @@ function Places.InZone(placeName, zoneName)
     return false
   end
   local zp = Places.Match(zoneName)
-  local targetZone = zp and NormToken(zp.name) or zNorm
-  if p.zone and NormToken(p.zone) == targetZone then
+  local targetZone = (zp and zp.kind == "zone") and NormToken(zp.name) or zNorm
+  local pz = p.zone and NormToken(p.zone) or ""
+  if pz ~= "" and (pz == targetZone or StripThe(pz) == StripThe(targetZone)) then
     return true
   end
-  if zp and p.key == zp.key then
+  if zp and zp.kind == "zone" and p.key == zp.key then
     return true
   end
   return false
@@ -249,23 +259,27 @@ function Places.GoesTo(driverDest, wantedDest)
   end
   local dp = Places.Match(driverDest)
   local wp = Places.Match(wantedDest)
+  local dz = (dp and dp.zone) and NormToken(dp.zone) or ""
   if dp and wp then
     if dp.key == wp.key then
       return true
     end
-    if dp.zone then
-      local dz = NormToken(dp.zone)
-      if dz == NormToken(wp.name) or dz == NormToken(wp.key) then
+    if dz ~= "" then
+      local wStrip = StripThe(w)
+      if dz == w or StripThe(dz) == wStrip then
+        return true
+      end
+      if wp.kind == "zone" and StripThe(dz) == StripThe(NormToken(wp.name)) then
         return true
       end
     end
     return false
   end
-  if dp and dp.zone and NormToken(dp.zone) == w then
+  if dz ~= "" and (dz == w or StripThe(dz) == StripThe(w)) then
     return true
   end
   local d = NormToken(driverDest)
-  if d == "" then
+  if d == "" or #w < 3 then
     return false
   end
   return d:find(w, 1, true) ~= nil

@@ -17,15 +17,20 @@ OS.FairSort = FairSort
 local MOD = 2147483647
 local LETDOWN_TTL = 86400
 
--- Deterministic pure-Lua 5.1 rolling hash (zero bitwise ops).
+-- Deterministic pure-Lua 5.1 rolling hash with hourly split-mix (zero bitwise ops).
 function FairSort.TieHash(driverKey, dest, hour)
-  local input = OS.Str(driverKey, ""):lower()
+  local input = tostring(math.floor(OS.Num(hour, 0)))
+    .. "|" .. OS.Str(driverKey, ""):lower()
     .. "|" .. OS.Str(dest, ""):lower()
-    .. "|" .. tostring(math.floor(OS.Num(hour, 0)))
   local h = 5381
   for i = 1, #input do
     local b = string.byte(input, i)
     h = (h * 33 + b) % MOD
+  end
+  for _ = 1, 2 do
+    local lo = h % 65536
+    local hi = math.floor(h / 65536)
+    h = (lo * 48271 + hi * 65537 + lo * hi) % MOD
   end
   return h
 end
@@ -85,10 +90,10 @@ local function PreserveSparse(dst, src)
   if dst.seats == nil and src.seats ~= nil then
     dst.seats = NormSeats(src.seats)
   end
-  if (dst.danger == nil or dst.danger == "") and src.danger ~= nil and src.danger ~= "" then
+  if (dst.danger == nil or dst.danger == "") and src.danger ~= nil and not OS.IsSecret(src.danger) and src.danger ~= "" then
     dst.danger = src.danger
   end
-  if dst.guildHouse == nil and src.guildHouse ~= nil then
+  if dst.guildHouse == nil and src.guildHouse ~= nil and not OS.IsSecret(src.guildHouse) then
     dst.guildHouse = src.guildHouse
   end
   if (dst.team == nil or OS.Num(dst.team, 0) <= 0)
@@ -152,12 +157,14 @@ function FairSort.Merge(sightingsByAdapter)
     if state == "offline" then
       return
     end
+    local hadPrice = (s.price ~= nil and not OS.IsSecret(s.price))
     local entry = merged[key]
     if not entry then
       local copy = CopyTable(s)
       copy.key = key
       copy.name = OS.CleanName(s.name or key)
       copy.price = math.max(0, math.floor(OS.Num(s.price, 0)))
+      copy._hadPrice = hadPrice
       copy.queue = math.max(0, math.floor(OS.Num(s.queue, 0)))
       copy.seats = NormSeats(s.seats)
       copy.sources = {}
@@ -180,18 +187,17 @@ function FairSort.Merge(sightingsByAdapter)
         end
       end
       local prevPrice = entry.price
+      local prevHadPrice = entry._hadPrice
       local prevSources = entry.sources
-      local exactTie = OS.Num(entry.ts, 0) == OS.Num(s.ts, 0)
       if ShouldReplace(entry, s) then
         local replacement = CopyTable(s)
         replacement.key = key
         replacement.name = OS.CleanName(s.name or key)
         replacement.price = math.max(0, math.floor(OS.Num(s.price, 0)))
-        local nativeWuberTie = exactTie
-          and replacement.adapterId == "native" and not replacement.readOnly
-          and entry.adapterId == "wuber" and s.price ~= nil
-        if replacement.price == 0 and prevPrice > 0 and not nativeWuberTie then
+        replacement._hadPrice = hadPrice
+        if not hadPrice and prevHadPrice and prevPrice > 0 then
           replacement.price = prevPrice
+          replacement._hadPrice = true
         end
         replacement.queue = math.max(0, math.floor(OS.Num(s.queue, 0)))
         replacement.seats = NormSeats(s.seats)
@@ -199,11 +205,9 @@ function FairSort.Merge(sightingsByAdapter)
         PreserveSparse(replacement, entry)
         merged[key] = replacement
       else
-        local nativeWuberTie = exactTie
-          and entry.adapterId == "native" and not entry.readOnly
-          and s.adapterId == "wuber"
-        if entry.price == 0 and OS.Num(s.price, 0) > 0 and not nativeWuberTie then
+        if not prevHadPrice and hadPrice and OS.Num(s.price, 0) > 0 then
           entry.price = math.floor(OS.Num(s.price, 0))
+          entry._hadPrice = true
         end
         PreserveSparse(entry, s)
       end
@@ -227,6 +231,7 @@ function FairSort.Merge(sightingsByAdapter)
 
   local out = {}
   for _, v in pairs(merged) do
+    v._hadPrice = nil
     table.sort(v.sources)
     out[#out + 1] = v
   end

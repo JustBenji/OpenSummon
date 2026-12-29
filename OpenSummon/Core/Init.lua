@@ -39,7 +39,7 @@ end
 function OS.Num(v, fallback)
   if OS.IsSecret(v) then return fallback or 0 end
   local n = tonumber(v)
-  if n == nil or n ~= n then return fallback or 0 end
+  if n == nil or n ~= n or n == math.huge or n == -math.huge then return fallback or 0 end
   return n
 end
 
@@ -175,7 +175,7 @@ end
 
 function OS.ParseMoney(text)
   local s = OS.Str(text, ""):lower():match("^%s*(.-)%s*$") or ""
-  if s == "" or s == "ask" or s == "free" or s == "0" then return 0 end
+  if s == "" or s == "ask" or s == "free" or s == "0" or s:sub(1, 1) == "-" then return 0 end
   local prev
   repeat
     prev = s
@@ -431,6 +431,12 @@ local function ChannelBaseName(rawName)
   return (base:match("^%s*(.-)%s*$") or ""):lower()
 end
 
+local function BaseMatchesNeedle(base, needle)
+  if base == needle then return true end
+  if needle == "services" and base == "trade (services)" then return true end
+  return false
+end
+
 function OS.GetChannelIdBySubstr(substr)
   local needle = (OS.Str(substr, ""):match("^%s*(.-)%s*$") or ""):lower()
   if needle == "" then return 0, nil end
@@ -438,14 +444,14 @@ function OS.GetChannelIdBySubstr(substr)
     for i = 1, 20 do
       local ok, id, name = pcall(GetChannelName, i)
       if ok and not OS.IsSecret(id) and not OS.IsSecret(name)
-        and type(id) == "number" and id > 0 and type(name) == "string" and ChannelBaseName(name) == needle then
+        and type(id) == "number" and id > 0 and type(name) == "string" and BaseMatchesNeedle(ChannelBaseName(name), needle) then
         return id, name
       end
     end
     local ok, id, name = pcall(GetChannelName, substr)
     if ok and not OS.IsSecret(id) and not OS.IsSecret(name) and type(id) == "number" and id > 0 then
       local nm = OS.Str(name, substr)
-      if ChannelBaseName(nm) == needle then return id, nm end
+      if BaseMatchesNeedle(ChannelBaseName(nm), needle) then return id, nm end
     end
   end
   if type(GetChannelList) == "function" then
@@ -453,9 +459,9 @@ function OS.GetChannelIdBySubstr(substr)
     if ok and type(list) == "table" then
       local step = (#list >= 3 and type(list[3]) == "boolean") and 3 or 2
       for i = 1, #list, step do
-        local id, name = list[i], list[i + 1]
-        if not OS.IsSecret(id) and not OS.IsSecret(name)
-          and type(id) == "number" and id > 0 and type(name) == "string" and ChannelBaseName(name) == needle then
+        local id, name, disabled = list[i], list[i + 1], (step == 3 and list[i + 2] or false)
+        if not disabled and not OS.IsSecret(id) and not OS.IsSecret(name)
+          and type(id) == "number" and id > 0 and type(name) == "string" and BaseMatchesNeedle(ChannelBaseName(name), needle) then
           return id, name
         end
       end
@@ -562,7 +568,7 @@ OS.DEFAULTS = {
     blockedDrops = 0,
     wuberLiveChannel = {},
   },
-  ui = { minimapAngle = 220, point = "CENTER", x = 0, y = 0, activeTab = "ride", showMinimap = true },
+  ui = { minimapAngle = 220, point = "CENTER", x = 0, y = 0, activeTab = "ride", showMinimap = true, showMapPins = true },
 }
 
 local function MigrateDB(db)
@@ -637,16 +643,34 @@ function OS.RecordRide(entry)
   if type(h) ~= "table" then h = { rides = 0, summons = 0, ratings = {}, trips = {} }; OS.db.history = h end
   if type(h.trips) ~= "table" then h.trips = {} end
   h.rides = math.floor(OS.Num(h.rides, 0)) + 1
+  local starVal = nil
+  if type(entry.stars) == "number" and not OS.IsSecret(entry.stars) then
+    local sf = math.floor(entry.stars)
+    if sf >= 1 and sf <= 5 then starVal = sf end
+  end
   h.trips[#h.trips + 1] = {
     id = OS.Str(entry.id, ""),
     driver = OS.CleanName(entry.driver or ""),
     dest = OS.Sanitize(entry.dest or "", 40),
     price = math.max(0, math.floor(OS.Num(entry.price, 0))),
-    stars = entry.stars and math.floor(OS.Num(entry.stars, 0)) or nil,
+    stars = starVal,
     at = OS.Epoch(),
   }
   while #h.trips > 100 do table.remove(h.trips, 1) end
   return true
+end
+
+function OS.UpdateRideStars(reqId, stars)
+  local id = OS.Str(reqId, "")
+  local st = (type(stars) == "number" and not OS.IsSecret(stars)) and math.floor(stars) or 0
+  if id == "" or st < 1 or st > 5 then return false end
+  OS.EnsureDB()
+  local trips = OS.db.history and OS.db.history.trips
+  if type(trips) ~= "table" then return false end
+  for i = #trips, 1, -1 do
+    if trips[i].id == id then trips[i].stars = st; return true end
+  end
+  return false
 end
 
 function OS.RecordSummon(entry)
@@ -838,10 +862,26 @@ end
 function Outbox.Enqueue(prefix, kind, msg, chatType, target)
   local payload = OS.Str(msg, "")
   if #payload == 0 or #payload > 255 then return false, "length" end
-  local ckey = OS.Str(prefix, "") .. ":" .. OS.Str(kind, "")
+  local pfx, knd = OS.Str(prefix, ""), OS.Str(kind, "")
+  -- Cancel opposite pending D/X beacon for the same prefix so Open->Close->Open ends on D.
+  if knd == "D" or knd == "X" then
+    local oppKey = pfx .. ":" .. (knd == "D" and "X" or "D")
+    local opp = outboxByKey[oppKey]
+    if opp then
+      outboxByKey[oppKey] = nil
+      for i = #outboxQueue, 1, -1 do
+        if outboxQueue[i] == opp then table.remove(outboxQueue, i); break end
+      end
+    end
+  end
+  local ckey = pfx .. ":" .. knd
   local existing = outboxByKey[ckey]
   if existing then
     existing.msg, existing.chatType, existing.target = payload, chatType, target
+    for i = 1, #outboxQueue do
+      if outboxQueue[i] == existing then table.remove(outboxQueue, i); break end
+    end
+    outboxQueue[#outboxQueue + 1] = existing
   else
     if #outboxQueue >= Outbox.MAX_QUEUE then
       local dropped = table.remove(outboxQueue, 1)
