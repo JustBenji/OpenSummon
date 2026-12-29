@@ -1,0 +1,13 @@
+# Node test dependencies
+tests/node_modules/
+tests/package-lock.json
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*.bak
+
+# Local scratch
+scratch/
+*.log
