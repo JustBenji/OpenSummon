@@ -1,18 +1,10 @@
 -- OpenSummon: UI/MinimapButton.lua
--- Draggable minimap toggle with corner badge, alert highlight, live refresh,
--- right-click Settings shortcut, and persisted visibility.
-
+-- Clean circular minimap medallion with 1px flat badge, pulse tint, and drag support.
 local _, OS = ...
 local MM = { alertActive = false, pulseElapsed = 0 }
 OS.MinimapButton = MM
 
-local BG = { 0.071, 0.078, 0.110, 0.96 }
-local IDLE = { 0.486, 0.227, 0.929, 0.95 }
-local GLOW = { 0.753, 0.518, 0.988, 1.0 }
-
-local function Pal()
-  return OS.UITheme and OS.UITheme.PALETTE or nil
-end
+local function Pal() return OS.UITheme and OS.UITheme.PALETTE or nil end
 
 local function UpdatePosition(btn)
   if not btn or not Minimap then return end
@@ -28,31 +20,28 @@ local function Counts()
   local open = 0
   if OS.AdapterHost and OS.AdapterHost.GetDrivers then
     local list = OS.AdapterHost.GetDrivers("")
-    for i = 1, #list do
-      if list[i].state == "open" then open = open + 1 end
-    end
+    for i = 1, #list do if list[i].state == "open" then open = open + 1 end end
   end
   local rAlert = OS.Rider and (OS.Rider.pendingInviteFrom ~= nil or OS.Rider.pendingSummon == true)
   local badge = (driving and qn > 0) and qn or open
   return badge, open, qn, driving and true or false, (driving and qn > 0) or (rAlert and true or false)
 end
 
-local function PaintBorder(btn, alert, phase)
+local function PaintAlert(btn, alert, phase)
   if not btn then return end
   local p = Pal()
-  local c1, c2 = (p and p.voidPurple) or IDLE, (p and p.runeLavender) or GLOW
+  local idleBd = (p and p.voidPurple) or { 0.486, 0.227, 0.929, 1 }
+  local glowBd = (p and p.runeLavender) or { 0.753, 0.518, 0.988, 1 }
   if not alert then
-    if btn.SetBackdropBorderColor then btn:SetBackdropBorderColor(c1[1], c1[2], c1[3], c1[4] or 0.95) end
-    if btn._osAlertRing then btn._osAlertRing:Hide() end
+    if btn._osLogoTex and btn._osLogoTex.SetVertexColor then btn._osLogoTex:SetVertexColor(1, 1, 1, 1) end
+    if btn.badge and btn.badge.SetBackdropBorderColor then btn.badge:SetBackdropBorderColor(idleBd[1], idleBd[2], idleBd[3], 1) end
     return
   end
   local t = phase and (0.5 + 0.5 * math.sin(phase * 4)) or 1
-  if btn.SetBackdropBorderColor then
-    btn:SetBackdropBorderColor(c1[1] + (c2[1] - c1[1]) * t, c1[2] + (c2[2] - c1[2]) * t, c1[3] + (c2[3] - c1[3]) * t, 1.0)
-  end
-  if btn._osAlertRing then
-    if btn._osAlertRing.SetAlpha then btn._osAlertRing:SetAlpha(0.12 + 0.18 * t) end
-    btn._osAlertRing:Show()
+  local b = 0.85 + 0.15 * t
+  if btn._osLogoTex and btn._osLogoTex.SetVertexColor then btn._osLogoTex:SetVertexColor(b, b * 0.96, 1, 1) end
+  if btn.badge and btn.badge.SetBackdropBorderColor then
+    btn.badge:SetBackdropBorderColor(idleBd[1] + (glowBd[1] - idleBd[1]) * t, idleBd[2] + (glowBd[2] - idleBd[2]) * t, idleBd[3] + (glowBd[3] - idleBd[3]) * t, 1)
   end
 end
 
@@ -62,10 +51,10 @@ local function SyncPulse(btn, alert)
   if not alert or not btn:IsShown() then
     if btn.pulseDriver then btn.pulseDriver:SetScript("OnUpdate", nil) end
     MM.pulseElapsed = 0
-    PaintBorder(btn, alert, nil)
+    PaintAlert(btn, alert, nil)
     return
   end
-  PaintBorder(btn, true, 1)
+  PaintAlert(btn, true, 1)
   if btn.pulseDriver then
     local acc = 0
     btn.pulseDriver:SetScript("OnUpdate", function(_, dt)
@@ -76,7 +65,7 @@ local function SyncPulse(btn, alert)
         btn.pulseDriver:SetScript("OnUpdate", nil)
         return
       end
-      PaintBorder(btn, true, MM.pulseElapsed)
+      PaintAlert(btn, true, MM.pulseElapsed)
     end)
   end
 end
@@ -109,8 +98,8 @@ function MM.Refresh()
     if badge > 0 then
       btn.badgeText:SetText(badge > 99 and "99+" or tostring(badge))
       if btn.badge.SetBackdropColor then
-        if driving and qn > 0 then btn.badge:SetBackdropColor(0.486, 0.227, 0.929, 0.98)
-        else btn.badge:SetBackdropColor(0.11, 0.16, 0.26, 0.96) end
+        if driving and qn > 0 then btn.badge:SetBackdropColor(0.310, 0.145, 0.620, 0.98)
+        else btn.badge:SetBackdropColor(0.082, 0.094, 0.141, 0.98) end
       end
       btn.badge:Show()
     else
@@ -126,23 +115,12 @@ function MM.Create()
   local parent = Minimap or UIParent
   if not parent then return nil end
   local btn = CreateFrame("Button", "OpenSummonMinimapButton", parent, "BackdropTemplate")
-  btn:SetSize(30, 30)
+  btn:SetSize(32, 32)
   btn:SetFrameStrata("MEDIUM")
   btn:SetMovable(true)
   btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   btn:RegisterForDrag("LeftButton")
-
-  local bg = (Pal() and Pal().obsidian) or BG
-  if btn.SetBackdrop then
-    btn:SetBackdrop({
-      bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
-      edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-      edgeSize = 10,
-      insets = { left = 2, right = 2, top = 2, bottom = 2 },
-    })
-    btn:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 0.96)
-  end
-  PaintBorder(btn, false, nil)
+  if btn.SetBackdrop then btn:SetBackdrop(nil) end
 
   local label = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   label:SetPoint("CENTER", 0, 0)
@@ -150,17 +128,10 @@ function MM.Create()
   btn.label = label
 
   local badge = CreateFrame("Frame", nil, btn, "BackdropTemplate")
-  badge:SetSize(18, 13)
-  badge:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 4, -3)
-  if badge.SetBackdrop then
-    badge:SetBackdrop({
-      bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
-      edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-      edgeSize = 6,
-      insets = { left = 1, right = 1, top = 1, bottom = 1 },
-    })
-    badge:SetBackdropColor(0.11, 0.16, 0.26, 0.96)
-    badge:SetBackdropBorderColor(0.753, 0.518, 0.988, 0.95)
+  badge:SetSize(18, 14)
+  badge:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 3, -2)
+  if OS.UITheme and OS.UITheme.PaintBackdrop then
+    OS.UITheme.PaintBackdrop(badge, { 0.082, 0.094, 0.141, 0.98 }, { 0.659, 0.333, 0.969, 1 })
   end
   local bt = badge:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   bt:SetPoint("CENTER", 0, 0)
@@ -199,9 +170,7 @@ function MM.Create()
     local _, open, qn, driving = Counts()
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:AddLine("OpenSummons v" .. OS.VERSION, 0.753, 0.518, 0.988)
-    if driving then
-      GameTooltip:AddLine("Driving: " .. OS.Str(OS.Driver.state, "open") .. " (Queue: " .. qn .. ")", 0.659, 0.333, 0.969)
-    end
+    if driving then GameTooltip:AddLine("Driving: " .. OS.Str(OS.Driver.state, "open") .. " (Queue: " .. qn .. ")", 0.659, 0.333, 0.969) end
     GameTooltip:AddLine("Open drivers: " .. open, 1, 1, 1)
     GameTooltip:AddLine("Left-click: Toggle window", 0.75, 0.8, 0.88)
     GameTooltip:AddLine("Right-click: Settings", 0.75, 0.8, 0.88)

@@ -1,5 +1,4 @@
--- OpenSummon: UI/MainWindow.lua (480x520 UI, cast button, slash commands)
-
+-- OpenSummon: UI/MainWindow.lua (520x580 Concept A + Mockup B UI, cast button, slash commands)
 local _, OS = ...
 local UI = {
   activeTab = "ride",
@@ -12,16 +11,13 @@ local UI = {
 }
 OS.MainWindow = UI
 
-local MAX_DRIVER_ROWS, MAX_QUEUE_ROWS, MAX_NET_ROWS, MAX_CREW_ROWS, MAX_BLOCK_ROWS = 10, 5, 6, 3, 9
+local MAX_DRIVER_ROWS, MAX_QUEUE_ROWS, MAX_NET_ROWS, MAX_CREW_ROWS, MAX_BLOCK_ROWS = 9, 5, 6, 3, 9
 local SUMMON_SPELL_ID, LETDOWN_TTL = 698, 86400
 local RULESETS = { "EU-PvE", "EU-PvP", "EU-RP", "EU-RP-PvP", "EU-HC", "US-PvE", "US-PvP", "US-RP", "US-RP-PvP", "US-HC" }
 local BLOCK_ROLES = { "both", "driver", "rider" }
 local SEATS_MODES = { "auto", "raid", "manual" }
-
 local Theme = OS.UITheme
 local PaintBox = Theme.PaintBackdrop
-
--- Widget helpers --------------------------------------------------------------
 
 local function HasFocusSafe(box)
   if not box or type(box.HasFocus) ~= "function" then return false end
@@ -51,17 +47,30 @@ local function MakeClip(parent, text, fontObj, lx, ty, rTarget, rAnchor, rx)
   return fs
 end
 
+local function MakeCard(parent, w, h, x, y, bg, bd)
+  local c = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+  c:SetSize(w, h)
+  c:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+  PaintBox(c, bg or Theme.PALETTE.cardBg, bd or Theme.PALETTE.stoneBorder)
+  return c
+end
+
 local function AttachTip(w, title, body)
   if not w then return end
   w._osTipTitle, w._osTipBody = title, body
   w:SetScript("OnEnter", function(self)
-    if self._osSummonTex and self._osSummonTex.SetVertexColor and not OS.InCombat() then
-      self._osSummonTex:SetVertexColor(1.0, 0.92, 1.0, 1)
+    if self._osIsTab then
+      if self.text and self.text.SetTextColor and not self._osTabActive then
+        self.text:SetTextColor(0.90, 0.92, 0.98, 1)
+      end
+      if self._osTabGlow and not self._osTabActive then self._osTabGlow:Show() end
+    elseif self._osSummonTex and self._osSummonTex.SetVertexColor and not OS.InCombat() then
+      self._osSummonTex:SetVertexColor(1.0, 0.94, 1.0, 1)
     elseif self._osBg and self.SetBackdropColor then
       local hv = Theme.PALETTE.btnHover
       self:SetBackdropColor(hv[1], hv[2], hv[3], hv[4])
     end
-    if self._osBg and self.SetBackdropBorderColor then
+    if not self._osIsTab and self._osBg and self.SetBackdropBorderColor then
       local bd = (self._osVariant == "primary" or self._osVariant == "cta") and Theme.PALETTE.runeLavender or Theme.PALETTE.voidPurpleLight
       self:SetBackdropBorderColor(bd[1], bd[2], bd[3], bd[4])
     end
@@ -75,15 +84,19 @@ local function AttachTip(w, title, body)
     GameTooltip:Show()
   end)
   w:SetScript("OnLeave", function(self)
-    if self._osSummonTex and Theme.SetSummonButtonDim then
+    if self._osIsTab then
+      local tc = self._osTabActive and Theme.PALETTE.tabActiveText or Theme.PALETTE.tabIdleText
+      if self.text and self.text.SetTextColor then self.text:SetTextColor(tc[1], tc[2], tc[3], tc[4]) end
+      if self._osTabGlow and not self._osTabActive then self._osTabGlow:Hide() end
+    elseif self._osSummonTex and Theme.SetSummonButtonDim then
       Theme.SetSummonButtonDim(self, OS.InCombat())
     elseif self._osBg and self.SetBackdropColor then
       local bg = self._osBg
-      self:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 0.95)
+      self:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 0.96)
     end
-    if self._osBg and self.SetBackdropBorderColor then
-      local bd = self._osBorder or Theme.PALETTE.stoneBorder
-      self:SetBackdropBorderColor(bd[1], bd[2], bd[3], bd[4] or 0.95)
+    if not self._osIsTab and self._osBg and self.SetBackdropBorderColor then
+      local bd = self._osBorder or Theme.PALETTE.btnBorder
+      self:SetBackdropBorderColor(bd[1], bd[2], bd[3], bd[4] or 1.0)
     end
     if GameTooltip then GameTooltip:Hide() end
   end)
@@ -184,7 +197,6 @@ local function PickTargetEntry()
   return q[1]
 end
 
--- Dynamic <=255B macro builder (trims /p callout first).
 function UI.BuildSummonMacro(entry)
   local lines = {}
   if IsMountedSafe() then lines[#lines + 1] = "/dismount" end
@@ -198,7 +210,6 @@ function UI.BuildSummonMacro(entry)
     end
   end
   lines[#lines + 1] = "/cast " .. SummonSpellName()
-
   local base = table.concat(lines, "\n")
   if entry and OS.db and OS.db.driver and OS.db.driver.partyCallout then
     local tpl = OS.Str(OS.db.driver.partyText, "")
@@ -218,14 +229,13 @@ function UI.BuildSummonMacro(entry)
   return #base > 255 and OS.TruncUtf8(base, 255) or base
 end
 
--- Combat-safe OpenSummonCastButton (UIParent sibling, Concept-B bottom dock, never hidden via alpha).
 local function AnchorCastButton(btn)
   if not btn or not UI.frame then return end
   btn:ClearAllPoints()
   if UI.activeTab == "drive" and UI.frame:IsShown() then
-    btn:SetPoint("BOTTOM", UI.frame, "BOTTOM", 0, 10)
+    btn:SetPoint("BOTTOM", UI.frame, "BOTTOM", 0, 24)
   else
-    btn:SetPoint("TOP", UI.frame, "BOTTOM", 0, -6)
+    btn:SetPoint("TOP", UI.frame, "BOTTOM", 0, -8)
   end
 end
 
@@ -235,10 +245,7 @@ function UI.SyncCastButton()
   local shouldShow = (OS.Driver and OS.Driver.state ~= "closed") and true or false
   local inCombat = OS.InCombat()
   if Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(btn, inCombat) end
-  if inCombat then
-    UI.castButtonDirty = true
-    return
-  end
+  if inCombat then UI.castButtonDirty = true; return end
   UI.castButtonDirty = false
   local entry = PickTargetEntry()
   btn.boundReqId = entry and entry.id or nil
@@ -257,8 +264,8 @@ end
 local function BuildCastButton(mainFrame)
   if UI.castBtn or type(CreateFrame) ~= "function" then return UI.castBtn end
   local btn = CreateFrame("Button", "OpenSummonCastButton", UIParent, "SecureActionButtonTemplate,BackdropTemplate")
-  btn:SetSize(456, 44)
-  btn:SetPoint("BOTTOM", mainFrame, "BOTTOM", 0, 10)
+  btn:SetSize(436, 46)
+  btn:SetPoint("BOTTOM", mainFrame, "BOTTOM", 0, 24)
   btn:SetFrameStrata("DIALOG")
   if mainFrame.GetFrameLevel and btn.SetFrameLevel then btn:SetFrameLevel((mainFrame:GetFrameLevel() or 1) + 8) end
   btn:RegisterForClicks("LeftButtonUp")
@@ -276,80 +283,67 @@ local function BuildCastButton(mainFrame)
   end)
   btn:SetScript("PostClick", function(self, _, down)
     if down == true then return end
-    if self.boundReqId and FindQueueEntry(self.boundReqId) then
-      OS.Driver.OnSummonClicked(self.boundReqId)
-    end
+    if self.boundReqId and FindQueueEntry(self.boundReqId) then OS.Driver.OnSummonClicked(self.boundReqId) end
   end)
   btn:Hide()
   UI.castBtn = btn
   return btn
 end
 
--- Build Ride Tab --------------------------------------------------------------
-
+-- Ride Tab --------------------------------------------------------------------
 local function BuildRideTab(p)
-  p.filterBox = MakeBox(p, 174, 22)
-  p.filterBox:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -8)
+  local fc = MakeCard(p, 464, 66, 8, -6)
+  p.filterBox = MakeBox(fc, 168, 22)
+  p.filterBox:SetPoint("TOPLEFT", fc, "TOPLEFT", 8, -8)
   p.filterHint = MakeLabel(p.filterBox, "|cff64748bWhere to?|r", "GameFontHighlightSmall", 8, -5)
   p.filterBox:SetScript("OnTextChanged", function(self)
     if (self:GetText() or "") ~= "" then p.filterHint:Hide() else p.filterHint:Show() end
-    UI.driverScrollOffset = 0
-    UI.RefreshRide()
+    UI.driverScrollOffset = 0; UI.RefreshRide()
   end)
   p.filterBox:SetScript("OnEnterPressed", function(self) if self.ClearFocus then self:ClearFocus() end UI.RefreshRide() end)
 
-  p.clearFilterBtn = MakeBtn(p, "X", 22, 22, function()
-    p.filterBox:SetText("")
-    UI.driverScrollOffset = 0
-    UI.RefreshRide()
+  p.clearFilterBtn = MakeBtn(fc, "X", 22, 22, function()
+    p.filterBox:SetText(""); UI.driverScrollOffset = 0; UI.RefreshRide()
   end, "subtle", "Clear Filter", "Reset destination search.")
   p.clearFilterBtn:SetPoint("LEFT", p.filterBox, "RIGHT", 2, 0)
 
-  MakeLabel(p, "Max:", "GameFontHighlightSmall", 216, -13)
-  p.maxPriceBox = MakeBox(p, 64, 22, function(self)
-    OS.EnsureDB()
-    OS.db.rider.maxPrice = OS.ParseMoney(self:GetText())
-    UI.driverScrollOffset = 0
-    UI.RefreshRide()
+  MakeLabel(fc, "Max:", "GameFontHighlightSmall", 208, -13)
+  p.maxPriceBox = MakeBox(fc, 62, 22, function(self)
+    OS.EnsureDB(); OS.db.rider.maxPrice = OS.ParseMoney(self:GetText())
+    UI.driverScrollOffset = 0; UI.RefreshRide()
   end)
-  p.maxPriceBox:SetPoint("TOPLEFT", p, "TOPLEFT", 246, -8)
+  p.maxPriceBox:SetPoint("TOPLEFT", fc, "TOPLEFT", 238, -8)
 
-  p.openOnlyBtn = MakeBtn(p, "Open now", 74, 22, function()
-    UI.openOnly = not UI.openOnly
-    UI.driverScrollOffset = 0
-    UI.RefreshRide()
+  p.openOnlyBtn = MakeBtn(fc, "Open now", 78, 22, function()
+    UI.openOnly = not UI.openOnly; UI.driverScrollOffset = 0; UI.RefreshRide()
   end, "default", "Open Now", "Show only open drivers with seats.")
-  p.openOnlyBtn:SetPoint("TOPLEFT", p, "TOPLEFT", 316, -8)
+  p.openOnlyBtn:SetPoint("TOPLEFT", fc, "TOPLEFT", 306, -8)
 
-  p.pingBtn = MakeBtn(p, "Ping", 74, 22, function()
+  p.pingBtn = MakeBtn(fc, "Ping", 68, 22, function()
     local sent, rem = OS.AdapterHost.PingAll()
     if sent > 0 then OS.Print("Pinged active networks for drivers.")
     elseif rem and rem > 0 then OS.Print("Ping cooldown: " .. rem .. "s.") end
     UI.RefreshRide()
   end, "default", "Ping Networks", "Request beacons (20s cooldown).")
-  p.pingBtn:SetPoint("TOPLEFT", p, "TOPLEFT", 394, -8)
+  p.pingBtn:SetPoint("TOPLEFT", fc, "TOPLEFT", 388, -8)
 
-  p.quickBookBtn = MakeBtn(p, "Quick Book", 104, 24, function()
+  p.quickBookBtn = MakeBtn(fc, "Quick Book", 102, 24, function()
     local ok, res = OS.Rider.QuickBook(p.filterBox:GetText())
     if not ok then OS.Print("Quick Book failed: " .. OS.Str(res, "none")) end
   end, "primary", "Quick Book", "Book top fairly-sorted open driver (up to 3 fallbacks).")
-  p.quickBookBtn:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -34)
+  p.quickBookBtn:SetPoint("TOPLEFT", fc, "TOPLEFT", 8, -36)
 
-  p.watchBtn = MakeBtn(p, "Watch", 72, 24, function()
+  p.watchBtn = MakeBtn(fc, "Watch", 68, 24, function()
     local q = p.filterBox:GetText()
     if OS.Sanitize(q, 40) ~= "" then
-      local on = OS.Rider.ToggleWatch(q)
-      OS.Print((on and "Watching " or "Unwatched ") .. q)
+      OS.Print((OS.Rider.ToggleWatch(q) and "Watching " or "Unwatched ") .. q)
     end
   end, "default", "Watch Place", "Track destination in Demand Gaps.")
   p.watchBtn:SetPoint("LEFT", p.quickBookBtn, "RIGHT", 6, 0)
-  p.countLabel = MakeClip(p, "", "GameFontDisableSmall", 200, -40, nil, nil, -12)
+  p.countLabel = MakeClip(fc, "", "GameFontDisableSmall", 196, -42, nil, nil, -8)
 
-  local b = CreateFrame("Frame", nil, p, "BackdropTemplate")
-  b:SetSize(456, 46)
-  b:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -62)
-  PaintBox(b, Theme.PALETTE.bannerBg, Theme.PALETTE.voidPurpleLight)
-  b.text = MakeClip(b, "No active ride.", "GameFontHighlightSmall", 8, -6, nil, nil, -8)
+  local b = MakeCard(p, 464, 46, 8, -78, Theme.PALETTE.bannerBg, Theme.PALETTE.voidPurpleLight)
+  b.text = MakeClip(b, "No active ride.", "GameFontHighlightSmall", 10, -7, nil, nil, -10)
   b.actionBtn = MakeBtn(b, "Cancel", 66, 20, function()
     local a = OS.Rider.active
     if a and OS.Rider.STAGE_RANK and (OS.Rider.STAGE_RANK[a.stage] or 0) >= OS.Rider.STAGE_RANK.arrived then OS.Rider.EndRide()
@@ -362,8 +356,8 @@ local function BuildRideTab(p)
   p.banner = b
 
   local lf = CreateFrame("Frame", nil, p)
-  lf:SetSize(456, 290)
-  lf:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -112)
+  lf:SetSize(464, 270)
+  lf:SetPoint("TOPLEFT", p, "TOPLEFT", 8, -132)
   if lf.EnableMouseWheel then
     lf:EnableMouseWheel(true)
     lf:SetScript("OnMouseWheel", function(_, d) UI.driverScrollOffset = math.max(0, UI.driverScrollOffset - (d or 0)); UI.RefreshRide() end)
@@ -371,16 +365,12 @@ local function BuildRideTab(p)
   p.listFrame, p.rows = lf, {}
 
   for i = 1, MAX_DRIVER_ROWS do
-    local row = CreateFrame("Frame", nil, lf, "BackdropTemplate")
-    row:SetSize(456, 27)
-    row:SetPoint("TOPLEFT", lf, "TOPLEFT", 0, -(i - 1) * 29)
-    PaintBox(row, Theme.PALETTE.cardBg, Theme.PALETTE.stoneBorder)
-
-    row.blockBtn = MakeBtn(row, "Block", 44, 20, function(self) if self.driver then OS.Block.Add(self.driver.name, "driver", "", "ride_row") end end, "subtle", "Block Driver", "Hide driver locally.")
+    local row = MakeCard(lf, 464, 27, 0, -(i - 1) * 30)
+    row.blockBtn = MakeBtn(row, "Block", 42, 20, function(self) if self.driver then OS.Block.Add(self.driver.name, "driver", "", "ride_row") end end, "subtle", "Block Driver", "Hide driver locally.")
     row.blockBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
-    row.favBtn = MakeBtn(row, "Fav", 40, 20, function(self) if self.driver then OS.Rider.ToggleFav(self.driver.name) end end, "default", "Favorite", "Pin driver locally.")
+    row.favBtn = MakeBtn(row, "Fav", 42, 20, function(self) if self.driver then OS.Rider.ToggleFav(self.driver.name) end end, "default", "Favorite", "Pin driver locally.")
     row.favBtn:SetPoint("RIGHT", row.blockBtn, "LEFT", -4, 0)
-    row.actBtn = MakeBtn(row, "Book", 54, 20, function(self)
+    row.actBtn = MakeBtn(row, "Book", 56, 20, function(self)
       local d = self.driver
       if not d then return end
       if d.readOnly then
@@ -397,55 +387,54 @@ local function BuildRideTab(p)
     p.rows[i] = row
   end
 
-  p.emptyLabel = MakeClip(p, "No drivers heard yet. Click Ping or wait for beacons.", "GameFontDisableSmall", 16, -124, nil, nil, -16)
-  p.moreLabel = MakeClip(p, "", "GameFontDisableSmall", 12, -405, nil, nil, -12)
-  p.gapsLabel = MakeClip(p, "", "GameFontNormalSmall", 12, -422, nil, nil, -12)
+  p.emptyLabel = MakeClip(p, "No drivers heard yet. Click Ping or wait for beacons.", "GameFontDisableSmall", 16, -142, nil, nil, -16)
+  p.moreLabel = MakeClip(p, "", "GameFontDisableSmall", 22, -402, nil, nil, -22)
+  local gc = MakeCard(p, 436, 28, 22, -418)
+  p.gapsLabel = MakeClip(gc, "", "GameFontNormalSmall", 10, nil, nil, nil, -10)
 end
 
--- Build Drive Tab -------------------------------------------------------------
-
+-- Drive Tab (Mockup B layout) -------------------------------------------------
 local function BuildDriveTab(p)
-  MakeLabel(p, "Dest:", "GameFontHighlightSmall", 12, -13)
-  p.destBox = MakeBox(p, 140, 22, function(self) local t = OS.Sanitize(self:GetText(), 40); if t ~= "" then OS.Driver.SetDest(t) end end)
-  p.destBox:SetPoint("TOPLEFT", p, "TOPLEFT", 48, -8)
+  local sc = MakeCard(p, 464, 96, 8, -6)
+  MakeLabel(sc, "Dest:", "GameFontHighlightSmall", 8, -13)
+  p.destBox = MakeBox(sc, 140, 22, function(self) local t = OS.Sanitize(self:GetText(), 40); if t ~= "" then OS.Driver.SetDest(t) end end)
+  p.destBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 42, -8)
 
-  MakeLabel(p, "Price:", "GameFontHighlightSmall", 194, -13)
-  p.priceBox = MakeBox(p, 66, 22, function(self) OS.Driver.SetPrice(OS.ParseMoney(self:GetText())) end)
-  p.priceBox:SetPoint("TOPLEFT", p, "TOPLEFT", 232, -8)
+  MakeLabel(sc, "Price:", "GameFontHighlightSmall", 190, -13)
+  p.priceBox = MakeBox(sc, 62, 22, function(self) OS.Driver.SetPrice(OS.ParseMoney(self:GetText())) end)
+  p.priceBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 226, -8)
 
-  MakeLabel(p, "Seats:", "GameFontHighlightSmall", 304, -13)
-  p.seatsBox = MakeBox(p, 34, 22, function(self) local n = math.floor(OS.Num(self:GetText(), -1)); if n >= 0 then OS.Driver.SetSeats(n) end end)
-  p.seatsBox:SetPoint("TOPLEFT", p, "TOPLEFT", 344, -8)
+  MakeLabel(sc, "Seats:", "GameFontHighlightSmall", 296, -13)
+  p.seatsBox = MakeBox(sc, 34, 22, function(self) local n = math.floor(OS.Num(self:GetText(), -1)); if n >= 0 then OS.Driver.SetSeats(n) end end)
+  p.seatsBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 334, -8)
 
-  p.seatsModeBtn = MakeBtn(p, "Auto", 84, 22, function()
+  p.seatsModeBtn = MakeBtn(sc, "Mode: Auto", 80, 22, function()
     OS.EnsureDB()
     local cur, nxt = OS.Str(OS.db.driver.seatsMode, "auto"):lower(), SEATS_MODES[1]
     for i = 1, #SEATS_MODES do if SEATS_MODES[i] == cur then nxt = SEATS_MODES[(i % #SEATS_MODES) + 1]; break end end
     OS.Driver.SetSeatsMode(nxt)
   end, "default", "Seats Mode", "Cycle Auto / Raid / Manual seats.")
-  p.seatsModeBtn:SetPoint("TOPLEFT", p, "TOPLEFT", 384, -8)
+  p.seatsModeBtn:SetPoint("TOPLEFT", sc, "TOPLEFT", 376, -8)
 
-  MakeLabel(p, "Note:", "GameFontHighlightSmall", 12, -39)
-  p.noteBox = MakeBox(p, 250, 22, function(self) OS.Driver.SetNote(self:GetText()) end)
-  p.noteBox:SetPoint("TOPLEFT", p, "TOPLEFT", 48, -34)
-  p.wuberHint = MakeClip(p, "|cfffbbf24Wuber skips <50s|r", "GameFontHighlightSmall", 306, -39, nil, nil, -12)
+  MakeLabel(sc, "Note:", "GameFontHighlightSmall", 8, -42)
+  p.noteBox = MakeBox(sc, 286, 22, function(self) OS.Driver.SetNote(self:GetText()) end)
+  p.noteBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 42, -37)
+  p.wuberHint = MakeClip(sc, "|cfffbbf24Wuber skips <50s|r", "GameFontHighlightSmall", 336, -42, nil, nil, -6)
   p.wuberHint:Hide()
 
-  p.openBtn = MakeBtn(p, "Open", 50, 24, function()
+  p.openBtn = MakeBtn(sc, "Open", 52, 24, function()
     OS.Driver.Open(p.destBox:GetText(), OS.ParseMoney(p.priceBox:GetText()), tonumber(p.seatsBox:GetText()), p.noteBox:GetText())
-  end, "primary", "Open Shift", "Broadcast shift across active networks.")
-  p.openBtn:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -62)
+  end, "success", "Open Shift", "Broadcast shift across active networks.")
+  p.openBtn:SetPoint("TOPLEFT", sc, "TOPLEFT", 8, -66)
 
-  p.pauseBtn = MakeBtn(p, "Pause", 52, 24, function() OS.Driver.Pause("manual", true) end, "default", "Pause Shift", "Manual pause (persists until Resume).")
+  p.pauseBtn = MakeBtn(sc, "Pause", 52, 24, function() OS.Driver.Pause("manual", true) end, "default", "Pause Shift", "Manual pause (persists until Resume).")
   p.pauseBtn:SetPoint("LEFT", p.openBtn, "RIGHT", 4, 0)
-
-  p.resumeBtn = MakeBtn(p, "Resume", 58, 24, function() OS.Driver.Resume() end, "default", "Resume Shift", "Clear manual pause.")
+  p.resumeBtn = MakeBtn(sc, "Resume", 58, 24, function() OS.Driver.Resume() end, "default", "Resume Shift", "Clear manual pause.")
   p.resumeBtn:SetPoint("LEFT", p.pauseBtn, "RIGHT", 4, 0)
-
-  p.closeBtn = MakeBtn(p, "Close", 50, 24, function() OS.Driver.Close() end, "danger", "Close Shift", "Stop shift, decline queue, hide Summon button.")
+  p.closeBtn = MakeBtn(sc, "Close", 50, 24, function() OS.Driver.Close() end, "danger", "Close Shift", "Stop shift, decline queue, hide Summon button.")
   p.closeBtn:SetPoint("LEFT", p.resumeBtn, "RIGHT", 4, 0)
 
-  p.postAdBtn = MakeBtn(p, "Post /Services", 112, 24, function()
+  p.postAdBtn = MakeBtn(sc, "Post /Services", 114, 24, function()
     local c = OS.AdapterHost.Get("chat")
     if c and c.PostServicesAd then
       local ok, err, rem = c.PostServicesAd()
@@ -457,52 +446,52 @@ local function BuildDriveTab(p)
   end, "default", "Post /Services", "Post ad template to /Services only (cooldown enforced).")
   p.postAdBtn:SetPoint("LEFT", p.closeBtn, "RIGHT", 6, 0)
 
-  p.inviteCrewBtn = MakeBtn(p, "Invite Crew", 112, 24, function()
+  p.inviteCrewBtn = MakeBtn(sc, "Invite Crew", 100, 24, function()
     local n, err = OS.Driver.InviteCrew()
     if n and n > 0 then OS.Print("Invited " .. n .. " crew member(s).")
     elseif err then OS.Print("Invite Crew failed: " .. err) end
   end, "default", "Invite Crew", "Invite listed clicker crew to party/raid.")
   p.inviteCrewBtn:SetPoint("LEFT", p.postAdBtn, "RIGHT", 4, 0)
 
-  p.statusLabel = MakeClip(p, "", "GameFontNormalSmall", 12, -92, nil, nil, -12)
+  local stc = MakeCard(p, 464, 28, 8, -108)
+  p.statusLabel = stc:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  p.statusLabel:SetPoint("CENTER", 0, 0)
 
-  MakeLabel(p, "Crew (max 3):", "GameFontNormalSmall", 12, -114)
-  p.crewBox = MakeBox(p, 152, 20)
-  p.crewBox:SetPoint("TOPLEFT", p, "TOPLEFT", 102, -110)
-  p.addCrewBtn = MakeBtn(p, "Add", 44, 20, function()
+  local cc = MakeCard(p, 464, 60, 8, -142)
+  MakeLabel(cc, "Crew (max 3):", "GameFontHighlightSmall", 8, -10)
+  p.crewBox = MakeBox(cc, 144, 20)
+  p.crewBox:SetPoint("TOPLEFT", cc, "TOPLEFT", 92, -6)
+  p.addCrewBtn = MakeBtn(cc, "Add", 42, 20, function()
     local ok, err = OS.Driver.AddCrew(p.crewBox:GetText())
     if ok then p.crewBox:SetText("") else OS.Print("Crew add failed: " .. OS.Str(err, "error")) end
   end, "default", "Add Crew", "Add clicker name (max 3).")
   p.addCrewBtn:SetPoint("LEFT", p.crewBox, "RIGHT", 4, 0)
-  p.targetHint = MakeClip(p, "", "GameFontDisableSmall", 310, -114, nil, nil, -12)
+  p.targetHint = MakeClip(cc, "", "GameFontNormalSmall", 296, -10, nil, nil, -8)
 
   p.crewRows = {}
   for i = 1, MAX_CREW_ROWS do
-    local row = CreateFrame("Frame", nil, p, "BackdropTemplate")
-    row:SetSize(456, 22)
-    row:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -134 - (i - 1) * 24)
-    PaintBox(row, Theme.PALETTE.cardBg, Theme.PALETTE.stoneBorder)
-    row.rmBtn = MakeBtn(row, "X", 24, 18, function(self) if self.crewName then OS.Driver.RemoveCrew(self.crewName) end end, "subtle", "Remove Crew", "Remove clicker.")
-    row.rmBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
-    row.togBtn = MakeBtn(row, "Toggle", 54, 18, function(self) if self.crewName then OS.Driver.ToggleMyWindow(self.crewName) end end, "default", "Toggle Online", "Toggle clicker status.")
-    row.togBtn:SetPoint("RIGHT", row.rmBtn, "LEFT", -4, 0)
-    row.text = MakeClip(row, "", "GameFontHighlightSmall", 8, nil, row.togBtn, "LEFT", -6)
-    row:Hide()
-    p.crewRows[i] = row
+    local chip = MakeCard(cc, 146, 22, 8 + (i - 1) * 151, -32, Theme.PALETTE.cardSubBg, Theme.PALETTE.btnBorder)
+    chip.rmBtn = MakeBtn(chip, "x", 18, 16, function(self) if self.crewName then OS.Driver.RemoveCrew(self.crewName) end end, "danger", "Remove Crew", "Remove clicker.")
+    chip.rmBtn:SetPoint("RIGHT", chip, "RIGHT", -3, 0)
+    chip.togBtn = MakeBtn(chip, "Tog", 28, 16, function(self) if self.crewName then OS.Driver.ToggleMyWindow(self.crewName) end end, "default", "Toggle Online", "Toggle clicker status.")
+    chip.togBtn:SetPoint("RIGHT", chip.rmBtn, "LEFT", -3, 0)
+    chip.text = MakeClip(chip, "", "GameFontHighlightSmall", 6, nil, chip.togBtn, "LEFT", -3)
+    chip:Hide()
+    p.crewRows[i] = chip
   end
 
-  MakeClip(p, "Unified Queue (click row to select summon target):", "GameFontNormalSmall", 12, -210, nil, nil, -12)
-  p.queueEmptyLabel = MakeClip(p, "No riders in queue.", "GameFontDisableSmall", 16, -234, nil, nil, -16)
+  MakeClip(p, "Unified Queue (click row to select summon target):", "GameFontNormalSmall", 10, -210, nil, nil, -10)
+  p.queueEmptyLabel = MakeClip(p, "No riders in queue.", "GameFontDisableSmall", 16, -236, nil, nil, -16)
   p.queueRows = {}
   for i = 1, MAX_QUEUE_ROWS do
     local row = CreateFrame("Button", nil, p, "BackdropTemplate")
-    row:SetSize(456, 30)
-    row:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -228 - (i - 1) * 32)
+    row:SetSize(464, 30)
+    row:SetPoint("TOPLEFT", p, "TOPLEFT", 8, -228 - (i - 1) * 34)
     Theme.ApplyCard(row, false)
     row:SetScript("OnClick", function(self)
       if self.reqId then UI.selectedReqId = self.reqId; UI.RefreshDrive(); UI.SyncCastButton() end
     end)
-    row.btn3 = MakeBtn(row, "Block", 50, 22, function(self) if self.actionFn then self.actionFn() end end, "subtle", "Action", "Contextual queue action.")
+    row.btn3 = MakeBtn(row, "Block", 54, 22, function(self) if self.actionFn then self.actionFn() end end, "subtle", "Action", "Contextual queue action.")
     row.btn3:SetPoint("RIGHT", row, "RIGHT", -6, 0)
     row.btn2 = MakeBtn(row, "Decline", 56, 22, function(self) if self.actionFn then self.actionFn() end end, "default", "Action", "Contextual queue action.")
     row.btn2:SetPoint("RIGHT", row.btn3, "LEFT", -4, 0)
@@ -512,19 +501,20 @@ local function BuildDriveTab(p)
     row:Hide()
     p.queueRows[i] = row
   end
-  p.summonBayHint = MakeClip(p, "Click Open to activate the Summon Portal button (bindable in Key Bindings).", "GameFontDisableSmall", 14, -412, nil, nil, -14)
+
+  local bay = MakeCard(p, 436, 46, 22, -412, Theme.PALETTE.inputBg, Theme.PALETTE.stoneBorder)
+  local hint = bay:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  hint:SetPoint("CENTER", 0, 0)
+  hint:SetText("Click Open to activate the Summon Portal button.")
+  p.summonBayHint = bay
 end
 
--- Build Networks Tab ----------------------------------------------------------
-
+-- Networks Tab ----------------------------------------------------------------
 local function BuildNetworksTab(p)
-  MakeClip(p, "Pluggable Networks (\"They are the app, we are the phone\"):", "GameFontNormalSmall", 12, -10, nil, nil, -12)
+  MakeClip(p, "Pluggable Networks (\"They are the app, we are the phone\"):", "GameFontNormalSmall", 10, -10, nil, nil, -10)
   p.rows = {}
   for i = 1, MAX_NET_ROWS do
-    local row = CreateFrame("Frame", nil, p, "BackdropTemplate")
-    row:SetSize(456, 48)
-    row:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -32 - (i - 1) * 52)
-    PaintBox(row, Theme.PALETTE.cardBg, Theme.PALETTE.stoneBorder)
+    local row = MakeCard(p, 464, 48, 8, -30 - (i - 1) * 53)
     row.toggleBtn = MakeBtn(row, "Toggle", 72, 24, function(self)
       if self.adapterId then OS.AdapterHost.SetEnabled(self.adapterId, not OS.AdapterHost.IsEnabled(self.adapterId)) end
     end, "default", "Toggle Adapter", "Enable or disable network adapter.")
@@ -534,77 +524,69 @@ local function BuildNetworksTab(p)
     row:Hide()
     p.rows[i] = row
   end
-  local ft = CreateFrame("Frame", nil, p, "BackdropTemplate")
-  ft:SetSize(456, 56)
-  ft:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -352)
-  PaintBox(ft, Theme.PALETTE.bannerBg, Theme.PALETTE.voidPurple)
+  local ft = MakeCard(p, 436, 56, 22, -388, Theme.PALETTE.bannerBg, Theme.PALETTE.voidPurple)
   p.fairnessFooter = MakeClip(ft, "", "GameFontHighlightSmall", 10, -10, nil, nil, -10)
   p.fairnessMeta = MakeClip(ft, "", "GameFontDisableSmall", 10, -30, nil, nil, -10)
 end
 
--- Build Blocklist Sub-view ----------------------------------------------------
-
+-- Blocklist Sub-view ----------------------------------------------------------
 local function BuildBlocklistTab(p)
-  MakeLabel(p, "Name:", "GameFontHighlightSmall", 12, -13)
-  p.nameBox = MakeBox(p, 160, 22)
-  p.nameBox:SetPoint("TOPLEFT", p, "TOPLEFT", 54, -8)
+  local fc = MakeCard(p, 464, 62, 8, -6)
+  MakeLabel(fc, "Name:", "GameFontHighlightSmall", 8, -13)
+  p.nameBox = MakeBox(fc, 156, 22)
+  p.nameBox:SetPoint("TOPLEFT", fc, "TOPLEFT", 50, -8)
 
-  MakeLabel(p, "Role:", "GameFontHighlightSmall", 222, -13)
-  p.roleBtn = MakeBtn(p, "both", 68, 22, function()
+  MakeLabel(fc, "Role:", "GameFontHighlightSmall", 214, -13)
+  p.roleBtn = MakeBtn(fc, "both", 68, 22, function()
     UI.blockRoleIdx = (UI.blockRoleIdx % #BLOCK_ROLES) + 1
     p.roleBtn.text:SetText(BLOCK_ROLES[UI.blockRoleIdx])
   end, "default", "Block Role", "Cycle both / driver / rider.")
-  p.roleBtn:SetPoint("TOPLEFT", p, "TOPLEFT", 258, -8)
+  p.roleBtn:SetPoint("TOPLEFT", fc, "TOPLEFT", 248, -8)
 
-  p.addBtn = MakeBtn(p, "Add Block", 120, 22, function()
+  p.addBtn = MakeBtn(fc, "Add Block", 132, 22, function()
     local ok, err = OS.Block.Add(p.nameBox:GetText(), BLOCK_ROLES[UI.blockRoleIdx] or "both", p.noteBox:GetText(), "manual")
     if ok then p.nameBox:SetText(""); p.noteBox:SetText("") else OS.Print("Block failed: " .. OS.Str(err, "invalid")) end
   end, "primary", "Add Block", "Add player to local blocklist (silent drop).")
-  p.addBtn:SetPoint("TOPLEFT", p, "TOPLEFT", 348, -8)
+  p.addBtn:SetPoint("TOPLEFT", fc, "TOPLEFT", 324, -8)
 
-  MakeLabel(p, "Note:", "GameFontHighlightSmall", 12, -41)
-  p.noteBox = MakeBox(p, 286, 22)
-  p.noteBox:SetPoint("TOPLEFT", p, "TOPLEFT", 54, -36)
+  MakeLabel(fc, "Note:", "GameFontHighlightSmall", 8, -39)
+  p.noteBox = MakeBox(fc, 266, 22)
+  p.noteBox:SetPoint("TOPLEFT", fc, "TOPLEFT", 50, -34)
 
-  p.clearLetDownBtn = MakeBtn(p, "Clear Let-Downs", 120, 22, function()
-    OS.Rider.ClearLetDown()
-    OS.Print("Cleared local let-down penalties.")
-    UI.RefreshBlocklist()
+  p.clearLetDownBtn = MakeBtn(fc, "Clear Let-Downs", 132, 22, function()
+    OS.Rider.ClearLetDown(); OS.Print("Cleared local let-down penalties."); UI.RefreshBlocklist()
   end, "subtle", "Clear Let-Downs", "Clear active 24h let-down penalties.")
-  p.clearLetDownBtn:SetPoint("TOPLEFT", p, "TOPLEFT", 348, -36)
-  p.letDownLabel = MakeClip(p, "", "GameFontDisableSmall", 12, -66, nil, nil, -12)
+  p.clearLetDownBtn:SetPoint("TOPLEFT", fc, "TOPLEFT", 324, -34)
+  p.letDownLabel = MakeClip(p, "", "GameFontDisableSmall", 10, -76, nil, nil, -10)
 
   local lf = CreateFrame("Frame", nil, p)
-  lf:SetSize(456, 290)
-  lf:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -88)
+  lf:SetSize(464, 290)
+  lf:SetPoint("TOPLEFT", p, "TOPLEFT", 8, -96)
   if lf.EnableMouseWheel then
     lf:EnableMouseWheel(true)
     lf:SetScript("OnMouseWheel", function(_, d) UI.blockScrollOffset = math.max(0, UI.blockScrollOffset - (d or 0)); UI.RefreshBlocklist() end)
   end
   p.rows = {}
   for i = 1, MAX_BLOCK_ROWS do
-    local row = CreateFrame("Frame", nil, lf, "BackdropTemplate")
-    row:SetSize(456, 28)
-    row:SetPoint("TOPLEFT", lf, "TOPLEFT", 0, -(i - 1) * 31)
-    PaintBox(row, Theme.PALETTE.cardBg, Theme.PALETTE.stoneBorder)
+    local row = MakeCard(lf, 464, 28, 0, -(i - 1) * 32)
     row.unblockBtn = MakeBtn(row, "Unblock", 66, 20, function(self) if self.entryName then OS.Block.Remove(self.entryName) end end, "default", "Unblock", "Remove from blocklist.")
     row.unblockBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
     row.text = MakeClip(row, "", "GameFontHighlightSmall", 8, nil, row.unblockBtn, "LEFT", -6)
     row:Hide()
     p.rows[i] = row
   end
-  p.emptyLabel = MakeClip(p, "Blocklist is empty.", "GameFontDisableSmall", 16, -104, nil, nil, -16)
-  p.moreLabel = MakeClip(p, "", "GameFontDisableSmall", 12, -388, nil, nil, -12)
+  p.emptyLabel = MakeClip(p, "Blocklist is empty.", "GameFontDisableSmall", 16, -110, nil, nil, -16)
+  p.moreLabel = MakeClip(p, "", "GameFontDisableSmall", 24, -418, nil, nil, -24)
 end
 
--- Build Settings Sub-view -----------------------------------------------------
-
+-- Settings Sub-view -----------------------------------------------------------
 local function BuildSettingsTab(p)
-  MakeClip(p, "OpenSummons Settings (saved per account):", "GameFontNormal", 12, -10, nil, nil, -12)
+  local sc = MakeCard(p, 464, 412, 8, -8)
+  MakeClip(sc, "OpenSummons Settings (saved per account):", "GameFontNormal", 12, -10, nil, nil, -12)
   local function AddToggle(y, lbl, tip, getFn, setFn)
-    MakeClip(p, lbl, "GameFontHighlightSmall", 14, y - 5, nil, nil, -110)
-    local btn = MakeBtn(p, "ON", 84, 22, function() setFn(not getFn()); UI.RefreshSettings() end, "default", lbl, tip)
-    btn:SetPoint("TOPRIGHT", p, "TOPRIGHT", -14, y)
+    MakeClip(sc, lbl, "GameFontHighlightSmall", 12, y - 5, nil, nil, -108)
+    local btn = MakeBtn(sc, "ON", 84, 22, function() setFn(not getFn()); UI.RefreshSettings() end, "default", lbl, tip)
+    btn:SetPoint("TOPRIGHT", sc, "TOPRIGHT", -12, y)
     return btn
   end
 
@@ -620,8 +602,8 @@ local function BuildSettingsTab(p)
     function() return OS.db.ui.showMinimap ~= false end,
     function(v) if OS.MinimapButton then OS.MinimapButton.SetShown(v) else OS.db.ui.showMinimap = v end end)
 
-  MakeClip(p, "Realm Ruleset (Wuber f29)", "GameFontHighlightSmall", 14, -181, nil, nil, -110)
-  p.rulesetBtn = MakeBtn(p, "EU-PvE", 84, 22, function()
+  MakeClip(sc, "Realm Ruleset (Wuber f29)", "GameFontHighlightSmall", 12, -181, nil, nil, -108)
+  p.rulesetBtn = MakeBtn(sc, "EU-PvE", 84, 22, function()
     OS.EnsureDB()
     local cur, nxt = OS.Str(OS.db.driver.ruleset, "EU-PvE"), RULESETS[1]
     for i = 1, #RULESETS do if RULESETS[i]:lower() == cur:lower() then nxt = RULESETS[(i % #RULESETS) + 1]; break end end
@@ -629,55 +611,37 @@ local function BuildSettingsTab(p)
     if OS.Driver.IsBroadcasting() then OS.AdapterHost.BroadcastShift(OS.Driver.GetShift()) end
     UI.RefreshSettings()
   end, "default", "Realm Ruleset", "Cycle EU-PvE..US-HC ruleset code.")
-  p.rulesetBtn:SetPoint("TOPRIGHT", p, "TOPRIGHT", -14, -176)
+  p.rulesetBtn:SetPoint("TOPRIGHT", sc, "TOPRIGHT", -12, -176)
 
-  local function SaveShards()
-    OS.EnsureDB()
-    OS.db.driver.minShards = math.max(0, math.floor(OS.Num(p.minShardsBox:GetText(), 1)))
-    OS.Driver.EvaluateAutoPause()
-  end
-  local function SaveCd()
-    OS.EnsureDB()
-    OS.db.driver.adCooldown = math.max(300, math.min(1800, math.floor(OS.Num(p.adCooldownBox:GetText(), 900))))
-  end
-  local function SaveAd()
-    OS.EnsureDB()
-    local s = OS.Sanitize(p.adTextBox:GetText(), 180)
-    if s ~= "" then OS.db.driver.adText = s end
-  end
-  local function SaveParty()
-    OS.EnsureDB()
-    OS.db.driver.partyText = OS.Sanitize(p.partyTextBox:GetText(), 160)
-    UI.SyncCastButton()
-  end
+  local function SaveShards() OS.EnsureDB(); OS.db.driver.minShards = math.max(0, math.floor(OS.Num(p.minShardsBox:GetText(), 1))); OS.Driver.EvaluateAutoPause() end
+  local function SaveCd() OS.EnsureDB(); OS.db.driver.adCooldown = math.max(300, math.min(1800, math.floor(OS.Num(p.adCooldownBox:GetText(), 900)))) end
+  local function SaveAd() OS.EnsureDB(); local s = OS.Sanitize(p.adTextBox:GetText(), 180); if s ~= "" then OS.db.driver.adText = s end end
+  local function SaveParty() OS.EnsureDB(); OS.db.driver.partyText = OS.Sanitize(p.partyTextBox:GetText(), 160); UI.SyncCastButton() end
 
-  MakeLabel(p, "Min Soul Shards:", "GameFontHighlightSmall", 14, -213)
-  p.minShardsBox = MakeBox(p, 54, 22, function() SaveShards(); UI.RefreshSettings() end)
-  p.minShardsBox:SetPoint("TOPLEFT", p, "TOPLEFT", 124, -208)
+  MakeLabel(sc, "Min Soul Shards:", "GameFontHighlightSmall", 12, -213)
+  p.minShardsBox = MakeBox(sc, 54, 22, function() SaveShards(); UI.RefreshSettings() end)
+  p.minShardsBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 118, -208)
 
-  MakeLabel(p, "/Services Cooldown (s):", "GameFontHighlightSmall", 204, -213)
-  p.adCooldownBox = MakeBox(p, 64, 22, function() SaveCd(); UI.RefreshSettings() end)
-  p.adCooldownBox:SetPoint("TOPRIGHT", p, "TOPRIGHT", -14, -208)
+  MakeLabel(sc, "/Services Cooldown (s):", "GameFontHighlightSmall", 198, -213)
+  p.adCooldownBox = MakeBox(sc, 64, 22, function() SaveCd(); UI.RefreshSettings() end)
+  p.adCooldownBox:SetPoint("TOPRIGHT", sc, "TOPRIGHT", -12, -208)
 
-  MakeClip(p, "/Services Ad Template ({dest}, {price}):", "GameFontHighlightSmall", 14, -244, nil, nil, -14)
-  p.adTextBox = MakeBox(p, 452, 24, SaveAd)
-  p.adTextBox:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -264)
+  MakeClip(sc, "/Services Ad Template ({dest}, {price}):", "GameFontHighlightSmall", 12, -244, nil, nil, -12)
+  p.adTextBox = MakeBox(sc, 440, 24, SaveAd)
+  p.adTextBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 12, -264)
 
-  MakeClip(p, "Party Callout Template ({rider}, {dest}, {price}):", "GameFontHighlightSmall", 14, -298, nil, nil, -14)
-  p.partyTextBox = MakeBox(p, 452, 24, SaveParty)
-  p.partyTextBox:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -318)
+  MakeClip(sc, "Party Callout Template ({rider}, {dest}, {price}):", "GameFontHighlightSmall", 12, -298, nil, nil, -12)
+  p.partyTextBox = MakeBox(sc, 440, 24, SaveParty)
+  p.partyTextBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 12, -318)
 
-  p.saveBtn = MakeBtn(p, "Save Settings", 110, 24, function()
-    SaveShards(); SaveCd(); SaveAd(); SaveParty()
-    OS.Print("Settings saved.")
-    UI.RefreshAll()
+  p.saveBtn = MakeBtn(sc, "Save Settings", 112, 24, function()
+    SaveShards(); SaveCd(); SaveAd(); SaveParty(); OS.Print("Settings saved."); UI.RefreshAll()
   end, "primary", "Save Settings", "Apply numeric and template settings.")
-  p.saveBtn:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -354)
-  MakeClip(p, "Keybindings: ESC -> Key Bindings -> AddOns -> OpenSummons", "GameFontDisableSmall", 14, -394, nil, nil, -14)
+  p.saveBtn:SetPoint("TOPLEFT", sc, "TOPLEFT", 12, -354)
+  MakeClip(sc, "Keybindings: ESC -> Key Bindings -> AddOns -> OpenSummons", "GameFontDisableSmall", 12, -388, nil, nil, -12)
 end
 
 -- Refresh routines ------------------------------------------------------------
-
 local function UpdateNavStyles()
   if not UI.tabs then return end
   local cnt = (OS.Block and OS.Block.Count) and OS.Block.Count() or 0
@@ -720,11 +684,8 @@ function UI.RefreshRide()
         b:ClearAllPoints()
         if not prev then b:SetPoint("BOTTOMRIGHT", p.banner, "BOTTOMRIGHT", -6, 4)
         else b:SetPoint("RIGHT", prev, "LEFT", -4, 0) end
-        b:Show()
-        prev = b
-      else
-        b:Hide()
-      end
+        b:Show(); prev = b
+      else b:Hide() end
     end
   else
     p.banner.text:SetText("No active ride. Pick a driver below or click Quick Book.")
@@ -736,16 +697,14 @@ function UI.RefreshRide()
   local drivers = {}
   for i = 1, #raw do
     local d = raw[i]
-    if not UI.openOnly or (d.state == "open" and (d.seats == nil or OS.Num(d.seats, 1) > 0)) then
-      drivers[#drivers + 1] = d
-    end
+    if not UI.openOnly or (d.state == "open" and (d.seats == nil or OS.Num(d.seats, 1) > 0)) then drivers[#drivers + 1] = d end
   end
 
   local maxOff = math.max(0, #drivers - MAX_DRIVER_ROWS)
   if UI.driverScrollOffset > maxOff then UI.driverScrollOffset = maxOff end
   local favs = (OS.db and OS.db.rider and OS.db.rider.favs) or {}
   if #drivers == 0 then p.emptyLabel:Show() else p.emptyLabel:Hide() end
-  p.countLabel:SetText(#drivers .. (#drivers == 1 and " driver" or " drivers"))
+  p.countLabel:SetText(#drivers .. (#drivers == 1 and " driver" or " drivers") .. " (Zero-VIP sort)")
 
   for i = 1, MAX_DRIVER_ROWS do
     local row, d = p.rows[i], drivers[UI.driverScrollOffset + i]
@@ -760,9 +719,7 @@ function UI.RefreshRide()
       row.favBtn.text:SetText(favs[d.key] and "Unfav" or "Fav")
       row.blockBtn.driver = d
       row:Show()
-    else
-      row:Hide()
-    end
+    else row:Hide() end
   end
 
   local rem = #drivers - (UI.driverScrollOffset + MAX_DRIVER_ROWS)
@@ -774,7 +731,7 @@ function UI.RefreshRide()
   if #gaps > 0 then
     local parts = {}
     for i = 1, math.min(4, #gaps) do parts[i] = gaps[i].name .. " (" .. gaps[i].demand .. ")" end
-    p.gapsLabel:SetText("Demand Gaps (0 open): " .. table.concat(parts, ", "))
+    p.gapsLabel:SetText("|cff38bdf8Demand Gaps (0 open):|r " .. table.concat(parts, ", "))
   else
     p.gapsLabel:SetText("Demand Gaps: none right now.")
   end
@@ -793,7 +750,7 @@ function UI.RefreshDrive()
   OS.EnsureDB()
   local s = OS.Driver.GetShift()
   local reason = OS.Driver.pauseReason and (" [" .. OS.Driver.pauseReason .. "]") or ""
-  p.statusLabel:SetText("State: " .. StateColor(OS.Driver.state) .. reason .. " | Shards: " .. OS.ShardCount() .. " | Seats: " .. tostring(s.seats) .. " | Crew: " .. OS.Driver.CrewOnlineCount() .. "/3")
+  p.statusLabel:SetText(StateColor(OS.Driver.state):upper() .. reason .. "   |   Shards: " .. OS.ShardCount() .. "   |   Seats: " .. tostring(s.seats) .. "   |   Crew: " .. OS.Driver.CrewOnlineCount() .. "/3")
 
   if not HasFocusSafe(p.destBox) then p.destBox:SetText(OS.db.driver.dest or "Orgrimmar") end
   if not HasFocusSafe(p.priceBox) then
@@ -815,24 +772,21 @@ function UI.RefreshDrive()
   for i = 1, MAX_CREW_ROWS do
     local row, c = p.crewRows[i], crew[i]
     if c then
-      row.text:SetText(c.name .. "  [" .. (c.online and "|cff34d399online|r" or "|cff94a3b8off|r") .. "]")
+      row.text:SetText(OS.TruncUtf8(c.name, 10) .. " " .. (c.online and "|cff34d399[on]|r" or "|cff94a3b8[off]|r"))
       row.rmBtn.crewName, row.togBtn.crewName = c.name, c.name
       row:Show()
-    else
-      row:Hide()
-    end
+    else row:Hide() end
   end
 
   local sel = PickTargetEntry()
-  p.targetHint:SetText(sel and ("Target: " .. sel.rider) or "Target: none")
+  p.targetHint:SetText(sel and ("|cffc084fcTarget: " .. OS.TruncUtf8(sel.rider, 16) .. "|r") or "Target: none")
   local q = OS.Driver.queue
   if #q == 0 then p.queueEmptyLabel:Show() else p.queueEmptyLabel:Hide() end
 
   for i = 1, MAX_QUEUE_ROWS do
     local row, e = p.queueRows[i], q[i]
     if e then
-      local isSel = (e.id == UI.selectedReqId)
-      PaintBox(row, isSel and Theme.PALETTE.cardSelected or Theme.PALETTE.cardBg, isSel and Theme.PALETTE.voidPurpleLight or Theme.PALETTE.stoneBorder)
+      Theme.ApplyCard(row, e.id == UI.selectedReqId)
       row.reqId = e.id
       local stg, rid, rawR, dest = OS.Str(e.stage, e.status), e.id, e.rawRider or e.rider, e.dest
       row.text:SetText("#" .. i .. " " .. e.rider .. " [" .. (e.adapterId or "?") .. "] " .. OS.FormatMoney(e.price) .. " - " .. stg)
@@ -850,10 +804,7 @@ function UI.RefreshDrive()
         SetQBtn(row.btn3, "Kick", "danger", "Remove from group.", function() OS.Driver.KickRider(rid) end)
       end
       row:Show()
-    else
-      row.reqId = nil
-      row:Hide()
-    end
+    else row.reqId = nil; row:Hide() end
   end
   if p.summonBayHint then
     if OS.Driver.state == "closed" then p.summonBayHint:Show() else p.summonBayHint:Hide() end
@@ -879,10 +830,7 @@ function UI.RefreshNetworks()
       elseif a.id == "wuber" then
         local chName = type(a.ActiveChannelName) == "function" and a.ActiveChannelName() or nil
         local manual = type(a.NeedsManualJoin) == "function" and a.NeedsManualJoin() or false
-        local chStr = ""
-        if chName and chName ~= "" then
-          chStr = manual and ("  |cfffbbf24Fix: /join " .. chName .. "|r") or ("  Ch: " .. chName)
-        end
+        local chStr = (chName and chName ~= "") and (manual and ("  |cfffbbf24Fix: /join " .. chName .. "|r") or ("  Ch: " .. chName)) or ""
         row.meta:SetText("RX:" .. (st.rx or 0) .. " TX:" .. (st.tx or 0) .. " Seen:" .. (st.seen or 0) .. chStr)
       else
         row.meta:SetText("RX: " .. (st.rx or 0) .. "  TX: " .. (st.tx or 0) .. "  Seen: " .. (st.seen or 0) .. "  Dropped: " .. (st.dropped or 0))
@@ -890,9 +838,7 @@ function UI.RefreshNetworks()
       row.toggleBtn.adapterId = a.id
       row.toggleBtn.text:SetText(on and "Disable" or "Enable")
       row:Show()
-    else
-      row:Hide()
-    end
+    else row:Hide() end
   end
   p.fairnessFooter:SetText("Ignored VIP: " .. (stDB.ignoredVigFlags or 0) .. " flags / " .. (stDB.ignoredVigProofs or 0) .. " proofs | Tie hour: " .. OS.CurrentHour())
   p.fairnessMeta:SetText("Zero-VIP fair sort | Silent blocklist drops: " .. (stDB.blockedDrops or 0) .. " | /os fairness")
@@ -905,7 +851,6 @@ function UI.RefreshBlocklist()
   local entries = OS.Block.List()
   local maxOff = math.max(0, #entries - MAX_BLOCK_ROWS)
   if UI.blockScrollOffset > maxOff then UI.blockScrollOffset = maxOff end
-
   local nowE, ld = OS.Epoch(), {}
   for k, v in pairs(OS.db.rider.letDown or {}) do
     if v == true or (type(v) == "number" and (nowE - v) <= LETDOWN_TTL) then ld[#ld + 1] = k end
@@ -913,16 +858,13 @@ function UI.RefreshBlocklist()
   table.sort(ld)
   p.letDownLabel:SetText(#ld > 0 and ("Active let-downs (" .. #ld .. "): " .. table.concat(ld, ", ")) or "Active let-downs (24h local penalty): none.")
   if #entries == 0 then p.emptyLabel:Show() else p.emptyLabel:Hide() end
-
   for i = 1, MAX_BLOCK_ROWS do
     local row, e = p.rows[i], entries[UI.blockScrollOffset + i]
     if e then
       row.text:SetText(e.name .. " |cffa855f7[" .. e.role .. "]|r" .. ((e.note and e.note ~= "") and (" - " .. e.note) or ""))
       row.unblockBtn.entryName = e.name
       row:Show()
-    else
-      row:Hide()
-    end
+    else row:Hide() end
   end
   local rem = #entries - (UI.blockScrollOffset + MAX_BLOCK_ROWS)
   p.moreLabel:SetText(rem > 0 and ("+" .. rem .. " more blocked (scroll wheel)") or ("Total blocked: " .. #entries))
@@ -948,27 +890,17 @@ function UI.RefreshSettings()
 end
 
 function UI.RefreshAll()
-  UpdateNavStyles()
-  UI.RefreshRide()
-  UI.RefreshDrive()
-  UI.RefreshNetworks()
-  UI.RefreshBlocklist()
-  UI.RefreshSettings()
+  UpdateNavStyles(); UI.RefreshRide(); UI.RefreshDrive(); UI.RefreshNetworks(); UI.RefreshBlocklist(); UI.RefreshSettings()
 end
-
--- Main Frame Creation ---------------------------------------------------------
 
 function UI.ShowTab(name)
   if not UI.frame then UI.Create() end
   if not UI.frame then return end
   local target = OS.Str(name, "ride"):lower()
   if not UI.panels[target] then target = "ride" end
-  UI.activeTab = target
-  OS.EnsureDB()
-  OS.db.ui.activeTab = target
+  UI.activeTab = target; OS.EnsureDB(); OS.db.ui.activeTab = target
   for k, p in pairs(UI.panels) do if k == target then p:Show() else p:Hide() end end
-  UI.frame:Show()
-  UI.RefreshAll()
+  UI.frame:Show(); UI.RefreshAll()
 end
 
 function UI.Toggle()
@@ -981,7 +913,7 @@ end
 function UI.Create()
   if UI.frame or type(CreateFrame) ~= "function" then return UI.frame end
   local f = CreateFrame("Frame", "OpenSummonMainFrame", UIParent, "BackdropTemplate")
-  f:SetSize(480, 520)
+  f:SetSize(520, 580)
   f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
   f:SetFrameStrata("DIALOG")
   f:SetMovable(true)
@@ -991,24 +923,36 @@ function UI.Create()
   f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
   Theme.ApplyWindowChrome(f)
   Theme.ApplyHeader(f)
-  MakeBtn(f, "X", 24, 22, function() f:Hide(); UI.SyncCastButton() end, "subtle", "Close", "Hide OpenSummons."):SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -9)
+  MakeBtn(f, "X", 24, 24, function() f:Hide(); UI.SyncCastButton() end, "danger", "Close", "Hide OpenSummons."):SetPoint("TOPRIGHT", f, "TOPRIGHT", -44, -27)
+
+  local strip = f:CreateTexture(nil, "BACKGROUND", nil, -3)
+  Theme.SetSolid(strip, Theme.PALETTE.tabStripBg)
+  strip:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -61)
+  strip:SetPoint("TOPRIGHT", f, "TOPRIGHT", -18, -61)
+  strip:SetHeight(34)
+  local sdiv = f:CreateTexture(nil, "BORDER", nil, 1)
+  Theme.SetSolid(sdiv, Theme.PALETTE.divider)
+  sdiv:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -95)
+  sdiv:SetPoint("TOPRIGHT", f, "TOPRIGHT", -18, -95)
+  sdiv:SetHeight(1)
 
   UI.tabs, UI.panels = {}, {}
   local navDefs = {
-    { "ride", "Ride", 12, 72, "Browse drivers and book summons." },
-    { "drive", "Drive", 88, 72, "Run a Warlock shift, crew, and queue." },
-    { "networks", "Networks", 164, 84, "Toggle adapters and Zero-VIP counters." },
-    { "blocklist", "Blocklist (0)", 290, 104, "Manage local blocklist and let-downs." },
-    { "settings", "Settings", 398, 70, "Configure alerts, ruleset, and templates." },
+    { "ride", "Ride", 26, 54, "Browse drivers and book summons." },
+    { "drive", "Drive", 86, 58, "Run a Warlock shift, crew, and queue." },
+    { "networks", "Networks", 150, 78, "Toggle adapters and Zero-VIP counters." },
+    { "blocklist", "Blocklist (0)", 322, 96, "Manage local blocklist and let-downs." },
+    { "settings", "Settings", 424, 68, "Configure alerts, ruleset, and templates." },
   }
   for i = 1, #navDefs do
     local nd = navDefs[i]
-    local tb = MakeBtn(f, nd[2], nd[4], 24, function() UI.ShowTab(nd[1]) end, "default", nd[2], nd[5])
-    tb:SetPoint("TOPLEFT", f, "TOPLEFT", nd[3], -40)
+    local tb = MakeBtn(f, nd[2], nd[4], 32, function() UI.ShowTab(nd[1]) end, "default", nd[2], nd[5])
+    tb:SetPoint("TOPLEFT", f, "TOPLEFT", nd[3], -62)
+    Theme.ApplyTab(tb, false)
     UI.tabs[nd[1]] = tb
     local pan = CreateFrame("Frame", nil, f)
-    pan:SetSize(480, 444)
-    pan:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -70)
+    pan:SetSize(480, 462)
+    pan:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -98)
     pan:Hide()
     UI.panels[nd[1]] = pan
   end
@@ -1026,7 +970,6 @@ function UI.Create()
   return f
 end
 
--- Live UI refresh & combat-safe cast-button sync.
 OS.On("DRIVERS_CHANGED", function() if UI.frame and UI.frame:IsShown() then UI.RefreshRide() end end)
 OS.On("DEMAND_CHANGED", function() if UI.frame and UI.frame:IsShown() then UI.RefreshRide() end end)
 OS.On("RIDER_CHANGED", function() if UI.frame and UI.frame:IsShown() then UI.RefreshRide() end end)
@@ -1037,11 +980,9 @@ OS.On("BLOCKLIST_CHANGED", function()
   if UI.frame and UI.frame:IsShown() then UI.RefreshBlocklist(); UI.RefreshRide() end
 end)
 OS.On("DB_READY", function()
-  UpdateNavStyles()
-  UI.SyncCastButton()
+  UpdateNavStyles(); UI.SyncCastButton()
   if UI.frame and UI.frame:IsShown() then UI.RefreshAll() end
 end)
-
 OS.RegisterEvent("PLAYER_REGEN_DISABLED", function()
   if UI.castBtn and Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(UI.castBtn, true) end
 end)
@@ -1064,7 +1005,6 @@ OS.Every(1, function()
   end
 end)
 
--- Slash commands: /os and /opensummon
 function UI.HandleSlash(raw)
   local cmd = OS.Str(raw, ""):lower():match("^%s*(.-)%s*$") or ""
   if cmd == "" or cmd == "show" or cmd == "toggle" then UI.Toggle()
@@ -1073,8 +1013,7 @@ function UI.HandleSlash(raw)
   elseif cmd == "resume" then OS.Driver.Resume(); OS.Print("Driver shift RESUMED (" .. OS.Driver.state .. ").")
   elseif cmd == "close" then OS.Driver.Close(); OS.Print("Driver shift CLOSED.")
   elseif cmd == "fairness" then
-    OS.EnsureDB()
-    local st = OS.db.stats or {}
+    OS.EnsureDB(); local st = OS.db.stats or {}
     OS.Print("Zero-VIP Guarantee: every driver sorts strictly by local prefs, availability, price, queue, and hourly TieHash (ignored VIP: "
       .. (st.ignoredVigFlags or 0) .. " flags / " .. (st.ignoredVigProofs or 0) .. " proofs). See FAIRNESS.md.")
   elseif cmd == "networks" or cmd == "drive" or cmd == "ride" then UI.ShowTab(cmd)
@@ -1082,8 +1021,7 @@ function UI.HandleSlash(raw)
   elseif cmd == "settings" or cmd == "config" then UI.ShowTab("settings")
   elseif cmd == "minimap" then
     if OS.MinimapButton and OS.MinimapButton.Toggle then
-      local on = OS.MinimapButton.Toggle()
-      OS.Print("Minimap button " .. (on and "shown." or "hidden."))
+      OS.Print("Minimap button " .. (OS.MinimapButton.Toggle() and "shown." or "hidden."))
     end
   elseif cmd == "status" then
     OS.EnsureDB()
@@ -1101,5 +1039,4 @@ _G.SLASH_OPENSUMMON2 = "/opensummon"
 _G.SLASH_OPENSUMMON3 = "/opensummons"
 if type(_G.SlashCmdList) ~= "table" then _G.SlashCmdList = {} end
 _G.SlashCmdList["OPENSUMMON"] = UI.HandleSlash
-
 OS.RegisterEvent("PLAYER_LOGIN", function() UI.Create() end)
