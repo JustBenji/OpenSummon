@@ -32,6 +32,8 @@ function createLuaState(initOverridesLua = "") {
       time = 1000,
       epoch = 1735500000,
       playerName = "Test Warlock",
+      playerClass = "WARLOCK",
+      playerLevel = 60,
       faction = "Horde",
       realm = "EU-PvE",
       guid = "Player-4454-00001234",
@@ -124,6 +126,14 @@ function createLuaState(initOverridesLua = "") {
 
     function GetTime() return MockState.time end
     function time() return MockState.epoch end
+    function UnitClass(u)
+      if u == "player" then return MockState.playerClass, MockState.playerClass end
+      return "WARRIOR", "WARRIOR"
+    end
+    function UnitLevel(u)
+      if u == "player" then return MockState.playerLevel or 60 end
+      return 60
+    end
     function UnitName(u)
       if u == "player" then return MockState.playerName end
       if u == "NPC" then return MockState.npcName, MockState.npcRealm end
@@ -135,7 +145,6 @@ function createLuaState(initOverridesLua = "") {
     end
     function UnitGUID(u) if u == "player" then return MockState.guid end return nil end
     function UnitFactionGroup(u) return MockState.faction, MockState.faction end
-    function UnitClass(u) return "Warlock", "WARLOCK" end
     function UnitIsDeadOrGhost(u) return MockState.dead end
     function UnitIsConnected(u)
       for i = 1, #MockState.groupMembers do
@@ -342,6 +351,8 @@ function createLuaState(initOverridesLua = "") {
         _h = 0,
       }
       function w:SetSize(a, b) self._w, self._h = a, b end
+      function w:SetWidth(a) self._w = a end
+      function w:SetHeight(b) self._h = b end
       function w:GetWidth() return self._w end
       function w:GetHeight() return self._h end
       function w:SetPoint(...) end
@@ -1660,6 +1671,120 @@ const suites = [
         OS.WorldMapPins.HideAll()
       `,
         "Suite 12 Reachability, WuberBridge, WorldMapPins & Audit Regressions"
+      );
+    },
+  },
+  {
+    name: "13. 4-Tier Golden Quick Ride Pool, Quick Book Locations & Mini-Azeroth Clustering",
+    run() {
+      const L = createLuaState();
+      runLua(
+        L,
+        `
+        local OS = OpenSummon
+        OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+        OS.FireWowEvent("PLAYER_LOGIN")
+
+        -- 1. 4-tier pricing helper (2g -> 1.5g -> 1g -> 50s)
+        local FS = OS.FairSort
+        assert(FS.QuickRidePrice(0) == nil, "0 drivers -> nil")
+        assert(FS.QuickRidePrice(1) == 20000 and FS.QuickRidePrice(2) == 20000, "1-2 -> 2g")
+        assert(FS.QuickRidePrice(3) == 15000 and FS.QuickRidePrice(5) == 15000, "3-5 -> 1g 50s")
+        assert(FS.QuickRidePrice(6) == 10000 and FS.QuickRidePrice(9) == 10000, "6-9 -> 1g")
+        assert(FS.QuickRidePrice(10) == 5000 and FS.QuickRidePrice(25) == 5000, "10+ -> 50s")
+
+        -- 2. Level 20+ Warlock opt-in gate
+        MockState.playerClass = "MAGE"; MockState.playerLevel = 60
+        assert(OS.IsQuickRideEligible() == false, "Mage must not be QR eligible")
+        local okM, errM = OS.Driver.SetAcceptQuickRides(true)
+        assert(not okM and errM == "not_eligible", "Mage cannot opt into Quick Rides")
+        MockState.playerClass = "WARLOCK"; MockState.playerLevel = 19
+        assert(OS.IsQuickRideEligible() == false, "Lvl 19 Warlock must not be QR eligible")
+        MockState.playerLevel = 60
+        assert(OS.IsQuickRideEligible() == true and OS.Driver.SetAcceptQuickRides(true) == true)
+
+        -- 3. Native wire rejects lvl 1/19 alt Quick Ride flags and accepts lvl 20+
+        OS.AdapterHost.ClearSightings()
+        local na = OS.AdapterHost.Get("native")
+        na.HandleMessage("D~1~Orgrimmar~1454~452~638~40000~open~3~0~H~0.2.0~hi~~EU-PvE~1~WL:19", "CHANNEL", "Fake Alt")
+        na.HandleMessage("D~1~Orgrimmar~1454~452~638~40000~open~3~0~H~0.2.0~hi~~EU-PvE~1~WL:20", "CHANNEL", "Legit Lock")
+        local listOrg = OS.AdapterHost.GetDrivers("Orgrimmar", true, 0)
+        assert(#listOrg == 2)
+        for i = 1, #listOrg do
+          if listOrg[i].key == "fake alt" then assert(listOrg[i].quickRide == false, "WL:19 must NOT count in QR pool") end
+          if listOrg[i].key == "legit lock" then assert(listOrg[i].quickRide == true, "WL:20 MUST count in QR pool") end
+        end
+
+        -- 4. Driver rejects Quick Ride when opted out or bogus price
+        OS.Driver.Open("Orgrimmar", 40000, 3, "")
+        OS.Driver.SetAcceptQuickRides(false)
+        MockState.sentAddon = {}
+        OS.Emit("RIDE_REQUEST", { id = "QrOffA", rider = "Buy A", rawRider = "Buy A", adapterId = "native", dest = "Orgrimmar", price = 20000, isQuickRide = true })
+        assert(#OS.Driver.queue == 0, "Opted-out driver must decline Quick Ride")
+        OS.Driver.SetAcceptQuickRides(true)
+        OS.Emit("RIDE_REQUEST", { id = "QrBadP", rider = "Buy B", rawRider = "Buy B", adapterId = "native", dest = "Orgrimmar", price = 1234, isQuickRide = true })
+        assert(#OS.Driver.queue == 0, "Driver must reject non-tier Quick Ride price")
+        OS.Emit("RIDE_REQUEST", { id = "QrGood", rider = "Buy C", rawRider = "Buy C", adapterId = "native", dest = "Orgrimmar", price = 15000, isQuickRide = true })
+        assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].isQuickRide == true and OS.Driver.queue[1].price == 15000, "Opted-in driver must accept valid QR tier locked at 1g50s")
+        OS.Driver.Close()
+
+        -- 5. GetQuickBookLocations: Golden QR tier on top, Blue Normal fallback ("No QR"), Wuber excluded from QR pool
+        OS.AdapterHost.ClearSightings()
+        for i = 1, 3 do
+          na.HandleMessage("D~1~Orgrimmar~1454~452~638~30000~open~3~0~H~0.2.0~~~EU-PvE~1~WL:60", "CHANNEL", "OrgLock" .. i)
+        end
+        OS.AdapterHost.ReportDriver("wuber", { name = "WubOnly", dest = "Everlook", price = 15000, state = "open", seats = 3, faction = "H", quickRide = true, driverClass = "WARLOCK", driverLevel = 60 })
+        local locs, meta = OS.Rider.GetQuickBookLocations({})
+        assert(#locs == 2 and meta.qrLocations == 1, "Expected 1 QR hub (Org) + 1 normal hub (Everlook)")
+        assert(locs[1].key == "orgrimmar" and locs[1].qrAvailable == true and locs[1].qrPrice == 15000, "3 lvl 60 WL -> 1g 50s Golden QR")
+        assert(locs[2].key == "everlook" and locs[2].qrAvailable == false and locs[2].canBookNormal == true, "Wuber-only hub must show No QR / Blue Normal")
+
+        -- 6. QuickRideLocation TOCTOU abort + exact-key booking + sequential fallback
+        local okStale, errStale, newP = OS.Rider.QuickRideLocation("orgrimmar", 10000)
+        assert(not okStale and errStale == "price_changed" and newP == 15000, "Must abort if QR price rose above clicked")
+        local okQr = OS.Rider.QuickRideLocation("orgrimmar", 15000)
+        assert(okQr == true and OS.Rider.active.isQuickRide == true and OS.Rider.active.price == 15000, "Golden QR must lock 1g 50s")
+        OS.Rider.Cancel()
+        local okNoQr, errNoQr = OS.Rider.QuickRideLocation("everlook", 20000)
+        assert(not okNoQr and errNoQr == "no_quickride", "Must return no_quickride for normal-only hub")
+
+        -- 7. Places.MiniMapPos covers all 106 catalog entries (0 missing!)
+        local allP = OS.Places.All()
+        assert(#allP >= 100)
+        for i = 1, #allP do
+          local ax, ay, ct = OS.Places.MiniMapPos(allP[i])
+          assert(ax and ax >= 0 and ax <= 1 and ay and ay >= 0 and ay <= 1 and ct, "Missing MiniMapPos for " .. allP[i].key)
+        end
+        assert(OS.Places.MiniMapPos("completely unknown zzz") == nil, "Unknown string must return nil coords")
+
+        -- 8. QuickBookMenu.ComputeClusters: BRM merges into 1 cluster, Org & Ratchet stay separate
+        local function MockLoc(k, n)
+          local ax, ay, ct = OS.Places.MiniMapPos(k)
+          return { key = k, name = n, ax = ax, ay = ay, continent = ct, displayPrice = 15000, freeCount = 1 }
+        end
+        local cl, unm = OS.QuickBookMenu.ComputeClusters({
+          MockLoc("blackrock spire", "Blackrock Spire"),
+          MockLoc("blackrock depths", "Blackrock Depths"),
+          MockLoc("molten core", "Molten Core"),
+          MockLoc("thorium point", "Thorium Point"),
+          MockLoc("flame crest", "Flame Crest"),
+          MockLoc("orgrimmar", "Orgrimmar"),
+          MockLoc("ratchet", "Ratchet"),
+          { key = "customx", name = "CustomX", ax = nil, ay = nil, displayPrice = 0, freeCount = 0 },
+        }, 462, 231)
+        assert(#unm == 1 and unm[1].key == "customx", "Unmapped must route to unmapped list")
+        assert(#cl == 3, "Expected 3 clusters (BRM + Org + Ratchet), got " .. #cl)
+
+        -- 9. Ride tab 3-mode UI & WorldMapPins reset
+        OS.MainWindow.Create()
+        OS.MainWindow.SetRideMode("qb_list")
+        assert(OS.MainWindow.rideMode == "qb_list" and OS.QuickBookMenu.listWrap:IsShown())
+        OS.MainWindow.SetRideMode("qb_map")
+        assert(OS.MainWindow.rideMode == "qb_map" and OS.QuickBookMenu.mapWrap:IsShown())
+        OS.MainWindow.OpenDriversFiltered("Orgrimmar")
+        assert(OS.MainWindow.rideMode == "drivers" and not OS.QuickBookMenu.listWrap:IsShown() and not OS.QuickBookMenu.mapWrap:IsShown())
+      `,
+        "Suite 13 4-Tier Golden Quick Ride Pool, Quick Book & Mini-Azeroth"
       );
     },
   },

@@ -100,6 +100,10 @@ local function PreserveSparse(dst, src)
     and src.team ~= nil and OS.Num(src.team, 0) > 0 then
     dst.team = math.floor(OS.Num(src.team, 0))
   end
+  if not dst.quickRide and src.quickRide == true and OS.Num(src.driverLevel, 0) >= 20 then
+    dst.quickRide = true
+    dst.driverLevel = math.floor(OS.Num(src.driverLevel, 0))
+  end
   if OS.Num(dst.mapID, 0) <= 0 and OS.Num(src.mapID, 0) > 0 then
     dst.mapID = math.floor(OS.Num(src.mapID, 0))
     dst.x = OS.Num(src.x, 0)
@@ -135,6 +139,39 @@ local function IsLetDownActive(val, nowEpoch)
     return (nowEpoch - val) <= LETDOWN_TTL
   end
   return false
+end
+FairSort.IsLetDownActive = IsLetDownActive
+
+-- 4-tier Golden Quick Ride pool pricing based on open lvl 20+ Warlock supply.
+function FairSort.QuickRidePrice(openQrCount)
+  local n = math.floor(OS.Num(openQrCount, 0))
+  if n <= 0 then return nil end
+  if n <= 2 then return 20000 end  -- 2g
+  if n <= 5 then return 15000 end  -- 1g 50s
+  if n <= 9 then return 10000 end  -- 1g
+  return 5000                      -- 50s
+end
+
+function FairSort.SortLocations(list)
+  local out = {}
+  if type(list) ~= "table" then return out end
+  for i = 1, #list do out[i] = list[i] end
+  table.sort(out, function(a, b)
+    local pa, pb = a.allPenalized and true or false, b.allPenalized and true or false
+    if pa ~= pb then return not pa end
+    if a.availTier ~= b.availTier then return a.availTier < b.availTier end
+    local ap, bp = math.max(0, math.floor(OS.Num(a.displayPrice, 0))), math.max(0, math.floor(OS.Num(b.displayPrice, 0)))
+    if (ap > 0) ~= (bp > 0) then return ap > 0 end
+    if ap ~= bp then return ap < bp end
+    local af, bf = OS.Num(a.freeCount, 0), OS.Num(b.freeCount, 0)
+    if af ~= bf then return af > bf end
+    local ao, bo = OS.Num(a.openBookableCount, 0), OS.Num(b.openBookableCount, 0)
+    if ao ~= bo then return ao > bo end
+    local aq, bq = OS.Num(a.minQueue, 0), OS.Num(b.minQueue, 0)
+    if aq ~= bq then return aq < bq end
+    return OS.Str(a.key, "") < OS.Str(b.key, "")
+  end)
+  return out
 end
 
 -- Merge sightings grouped by adapterId into one deduplicated array.

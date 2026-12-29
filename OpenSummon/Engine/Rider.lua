@@ -167,6 +167,7 @@ local function CopyActiveForDB(a)
     stars = a.stars,
     rated = a.rated and true or false,
     thanked = a.thanked and true or false,
+    isQuickRide = a.isQuickRide and true or false,
     _recorded = a._recorded and true or false,
     crewKeys = crewCopy,
   }
@@ -320,10 +321,11 @@ local function ArmRequestTimers(reqId, driverRef, req)
   end)
 end
 
-function Rider.BookDriver(driver, internalFallback)
+function Rider.BookDriver(driver, internalFallback, opts)
   if type(driver) ~= "table" or not driver.name then
     return false, "invalid"
   end
+  opts = type(opts) == "table" and opts or {}
   if driver.readOnly then
     OS.Print(driver.name .. " is a [Chat] listing. Use Whisper to contact manually.")
     return false, "readonly"
@@ -367,10 +369,13 @@ function Rider.BookDriver(driver, internalFallback)
     CancelActiveInternal(false)
   end
 
+  local isQr = opts.isQuickRide and true or false
+  local reqPrice = (isQr and opts.overridePrice ~= nil) and math.max(0, math.floor(OS.Num(opts.overridePrice, 0))) or math.max(0, math.floor(OS.Num(driver.price, 0)))
   local req = {
     id = OS.NewId(),
     dest = driver.dest or "",
-    price = math.max(0, math.floor(OS.Num(driver.price, 0))),
+    price = reqPrice,
+    isQuickRide = isQr,
     note = "",
     ver = OS.VERSION,
   }
@@ -391,6 +396,7 @@ function Rider.BookDriver(driver, internalFallback)
     dest = req.dest,
     price = req.price,
     requestedPrice = req.price,
+    isQuickRide = isQr,
     status = "requested",
     stage = "queued",
     queuePos = 0,
@@ -417,21 +423,56 @@ function Rider.BookDriver(driver, internalFallback)
   return true, Rider.active
 end
 
+local function StartSequentialBooking(candidates, opts)
+  opts = type(opts) == "table" and opts or {}
+  local top = {}
+  for i = 1, math.min(QUICKBOOK_MAX_TRIES, #candidates) do top[i] = candidates[i] end
+  if #top == 0 then quickBookState = nil; return false, "none" end
+  quickBookState = {
+    candidates = top,
+    index = 0,
+    opts = opts,
+    exactDestKey = opts.exactDestKey,
+    maxAcceptedPrice = opts.maxAcceptedPrice,
+  }
+  for i = 1, #top do
+    quickBookState.index = i
+    local ok, res = Rider.BookDriver(top[i], true, opts)
+    if ok then return true, res end
+    if res == "dead" or res == "combat" or res == "in_group" then
+      quickBookState = nil
+      return false, res
+    end
+  end
+  quickBookState = nil
+  return false, "send_failed"
+end
+
 TryNextQuickBookCandidate = function()
   if not quickBookState or type(quickBookState.candidates) ~= "table" then
     return false
   end
+  local opts = quickBookState.opts or {}
+  local maxP = quickBookState.maxAcceptedPrice
+  local exactKey = quickBookState.exactDestKey
   while quickBookState.index < #quickBookState.candidates do
     quickBookState.index = quickBookState.index + 1
     local cand = quickBookState.candidates[quickBookState.index]
-    local ok, res = Rider.BookDriver(cand, true)
-    if ok then
-      OS.Print("Trying next driver: " .. cand.name .. ".")
-      return true, res
-    end
-    if res == "dead" or res == "combat" or res == "in_group" then
-      quickBookState = nil
-      return false, res
+    local candPrice = opts.isQuickRide and OS.Num(opts.overridePrice, cand.price) or OS.Num(cand.price, 0)
+    local candKey = cand.destKey
+    if not candKey or candKey == "" then _, candKey = OS.Places.Normalize(cand.dest) end
+    local keyOk = (not exactKey) or (candKey == exactKey)
+    local priceOk = (maxP == nil) or (candPrice <= maxP)
+    if keyOk and priceOk then
+      local ok, res = Rider.BookDriver(cand, true, opts)
+      if ok then
+        OS.Print("Trying next driver: " .. cand.name .. ".")
+        return true, res
+      end
+      if res == "dead" or res == "combat" or res == "in_group" then
+        quickBookState = nil
+        return false, res
+      end
     end
   end
   quickBookState = nil
@@ -444,38 +485,212 @@ function Rider.QuickBook(dest)
   local list = OS.AdapterHost.GetDrivers(dest, false, maxPrice)
   local selfKey = OS.Key(OS.PlayerName())
   local candidates = {}
-
   for i = 1, #list do
     local d = list[i]
     local seatsOk = (d.seats == nil) or (OS.Num(d.seats, 1) > 0)
     local affordable = (maxPrice == 0) or (d.price > 0 and d.price <= maxPrice)
     if not d.readOnly and d.state == "open" and seatsOk and affordable and d.key ~= selfKey then
       candidates[#candidates + 1] = d
-      if #candidates >= QUICKBOOK_MAX_TRIES then
-        break
+      if #candidates >= QUICKBOOK_MAX_TRIES then break end
+    end
+  end
+  return StartSequentialBooking(candidates, {})
+end
+
+-- Grouped location summaries for Quick Book List + Mini-Azeroth Map (4-tier Golden Quick Ride pool).
+function Rider.GetQuickBookLocations(opts)
+  OS.EnsureDB()
+  opts = type(opts) == "table" and opts or {}
+  local raw = OS.AdapterHost.GetDrivers("", false, 0)
+  local selfKey = OS.Key(OS.PlayerName())
+  local cap = math.max(0, math.floor(OS.Num(opts.maxPrice ~= nil and opts.maxPrice or OS.db.rider.maxPrice, 0)))
+  local flt = OS.Str(opts.filter, ""):lower():match("^%s*(.-)%s*$") or ""
+  local letDown = (OS.db.rider and OS.db.rider.letDown) or {}
+  local nowE, hour = OS.Epoch(), OS.CurrentHour()
+  local isLd = OS.FairSort.IsLetDownActive
+  local buckets, orderKeys = {}, {}
+  local filteredByPrice = 0
+
+  for i = 1, #raw do
+    local d = raw[i]
+    if selfKey == "" or d.key ~= selfKey then
+      local dk = d.destKey
+      local dname = d.dest
+      if not dk or dk == "" then dname, dk = OS.Places.Normalize(d.dest) end
+      if dk and dk ~= "" then
+        local b = buckets[dk]
+        if not b then
+          local p = OS.Places.ByKey(dk)
+          local ax, ay, cont = OS.Places.MiniMapPos(p or dk)
+          b = {
+            key = dk, name = (p and p.name) or dname or dk, zone = (p and p.zone) or "",
+            ax = ax, ay = ay, continent = cont or "?",
+            qrDrivers = {}, normal = { {}, {}, {}, {}, {} }, -- 1=free,2=queued,3=busy,4=chat,5=paused
+            totalDrivers = 0, droppedByCap = 0,
+          }
+          buckets[dk] = b
+          orderKeys[#orderKeys + 1] = dk
+        end
+        b.totalDrivers = b.totalDrivers + 1
+        local seatsOk = (d.seats == nil) or (OS.Num(d.seats, 1) > 0)
+        if d.quickRide == true and not d.readOnly and d.state == "open" and seatsOk and d.queue == 0 then
+          b.qrDrivers[#b.qrDrivers + 1] = d
+        end
+        local passCap = (cap == 0) or (d.price > 0 and d.price <= cap)
+        if not passCap then
+          b.droppedByCap = b.droppedByCap + 1
+        elseif d.readOnly then
+          b.normal[4][#b.normal[4] + 1] = d
+        elseif d.state == "open" and seatsOk and d.queue == 0 then
+          b.normal[1][#b.normal[1] + 1] = d
+        elseif d.state == "open" and seatsOk and d.queue > 0 then
+          b.normal[2][#b.normal[2] + 1] = d
+        elseif (d.state == "open" and not seatsOk) or d.state == "busy" then
+          b.normal[3][#b.normal[3] + 1] = d
+        else
+          b.normal[5][#b.normal[5] + 1] = d
+        end
       end
     end
   end
 
-  if #candidates == 0 then
-    quickBookState = nil
+  local list = {}
+  local qrHubs, totalDrivers, unmapped = 0, 0, 0
+  for i = 1, #orderKeys do
+    local b = buckets[orderKeys[i]]
+    -- Zero-VIP hourly rotation for Golden Quick Ride pool (letDown last, no fav bias).
+    table.sort(b.qrDrivers, function(x, y)
+      local lx, ly = isLd(letDown[x.key], nowE), isLd(letDown[y.key], nowE)
+      if lx ~= ly then return not lx end
+      local hx = OS.FairSort.TieHash(x.key, b.key, hour)
+      local hy = OS.FairSort.TieHash(y.key, b.key, hour)
+      if hx ~= hy then return hx < hy end
+      return x.key < y.key
+    end)
+    local qrCount = #b.qrDrivers
+    local qrPrice = OS.FairSort.QuickRidePrice(qrCount)
+    local qrAvail = (qrCount > 0 and (cap == 0 or qrPrice <= cap))
+    local nWinTier, nWin = nil, nil
+    for t = 1, 5 do
+      if #b.normal[t] > 0 then nWinTier = t; nWin = b.normal[t]; break end
+    end
+    if not qrAvail and not nWin then
+      filteredByPrice = filteredByPrice + 1
+    else
+      local matchFlt = (flt == "")
+        or b.name:lower():find(flt, 1, true) ~= nil
+        or b.key:lower():find(flt, 1, true) ~= nil
+        or b.zone:lower():find(flt, 1, true) ~= nil
+      if matchFlt then
+        local availTier = qrAvail and 1 or (nWinTier + 1)
+        local nTop = nWin and nWin[1] or nil
+        local nBookPrice = nTop and nTop.price or 0
+        local nMinPrice = 0
+        if nWin then
+          for j = 1, #nWin do
+            local pr = nWin[j].price
+            if pr > 0 and (nMinPrice == 0 or pr < nMinPrice) then nMinPrice = pr end
+          end
+        end
+        local openBook = #b.normal[1] + #b.normal[2]
+        local minQ = 0
+        if openBook > 0 then
+          minQ = 999
+          for t = 1, 2 do
+            for j = 1, #b.normal[t] do
+              local qv = OS.Num(b.normal[t][j].queue, 0)
+              if qv < minQ then minQ = qv end
+            end
+          end
+        end
+        local winList = qrAvail and b.qrDrivers or nWin
+        local allPen = true
+        for j = 1, #winList do
+          if not isLd(letDown[winList[j].key], nowE) then allPen = false; break end
+        end
+        if qrAvail then qrHubs = qrHubs + 1 end
+        if b.ax == nil then unmapped = unmapped + 1 end
+        totalDrivers = totalDrivers + b.totalDrivers
+        list[#list + 1] = {
+          key = b.key, name = b.name, zone = b.zone, continent = b.continent,
+          ax = b.ax, ay = b.ay,
+          availTier = availTier,
+          qrAvailable = qrAvail, qrCount = qrCount, qrPrice = qrPrice, qrDrivers = b.qrDrivers,
+          normalWinTier = nWinTier, normalTopDriver = nTop,
+          normalBookPrice = nBookPrice, normalMinPrice = nMinPrice,
+          freeCount = qrAvail and qrCount or #b.normal[1],
+          queuedCount = #b.normal[2], busyCount = #b.normal[3],
+          chatCount = #b.normal[4], pausedCount = #b.normal[5],
+          openBookableCount = openBook, minQueue = minQ,
+          displayPrice = qrAvail and qrPrice or nBookPrice,
+          allPenalized = allPen,
+          canQuickRide = qrAvail,
+          canBookNormal = (nWinTier == 1 or nWinTier == 2),
+          drivers = winList,
+        }
+      end
+    end
+  end
+  local sorted = OS.FairSort.SortLocations(list)
+  return sorted, {
+    totalDrivers = totalDrivers, totalLocations = #sorted, qrLocations = qrHubs,
+    filteredByPriceCount = filteredByPrice, unmappedCount = unmapped,
+  }
+end
+
+function Rider.QuickRideLocation(destKey, shownQrPrice)
+  local list = Rider.GetQuickBookLocations({ maxPrice = 0 })
+  local loc = nil
+  for i = 1, #list do if list[i].key == destKey then loc = list[i]; break end end
+  if not loc or not loc.qrAvailable then
+    OS.Print("No Quick Ride available for " .. OS.Str(destKey, "location") .. ".")
+    OS.Emit("DRIVERS_CHANGED")
+    return false, "no_quickride"
+  end
+  if shownQrPrice ~= nil and loc.qrPrice > shownQrPrice then
+    OS.Print("Quick Ride price changed to " .. OS.FormatMoney(loc.qrPrice) .. " — click again to confirm.")
+    OS.Emit("DRIVERS_CHANGED")
+    return false, "price_changed", loc.qrPrice
+  end
+  return StartSequentialBooking(loc.qrDrivers, {
+    exactDestKey = destKey,
+    overridePrice = loc.qrPrice,
+    maxAcceptedPrice = loc.qrPrice,
+    isQuickRide = true,
+  })
+end
+
+function Rider.QuickBookLocation(destKey, shownPrice)
+  OS.EnsureDB()
+  local maxPrice = math.max(0, math.floor(OS.Num(OS.db.rider.maxPrice, 0)))
+  local raw = OS.AdapterHost.GetDrivers("", false, 0)
+  local selfKey = OS.Key(OS.PlayerName())
+  local cands = {}
+  for i = 1, #raw do
+    local d = raw[i]
+    local dk = d.destKey
+    if not dk or dk == "" then _, dk = OS.Places.Normalize(d.dest) end
+    local seatsOk = (d.seats == nil) or (OS.Num(d.seats, 1) > 0)
+    local affordable = (maxPrice == 0) or (d.price > 0 and d.price <= maxPrice)
+    if dk == destKey and not d.readOnly and d.state == "open" and seatsOk and affordable and d.key ~= selfKey then
+      cands[#cands + 1] = d
+    end
+  end
+  if #cands == 0 then
+    OS.Emit("DRIVERS_CHANGED")
     return false, "none"
   end
-
-  quickBookState = { candidates = candidates, index = 0 }
-  for i = 1, #candidates do
-    quickBookState.index = i
-    local ok, res = Rider.BookDriver(candidates[i], true)
-    if ok then
-      return true, res
-    end
-    if res == "dead" or res == "combat" or res == "in_group" then
-      quickBookState = nil
-      return false, res
-    end
+  local top = cands[1]
+  if shownPrice ~= nil and top.price > shownPrice then
+    OS.Print("Price changed to " .. OS.FormatMoney(top.price) .. " — click again to confirm.")
+    OS.Emit("DRIVERS_CHANGED")
+    return false, "price_changed", top.price
   end
-  quickBookState = nil
-  return false, "send_failed"
+  return StartSequentialBooking(cands, {
+    exactDestKey = destKey,
+    maxAcceptedPrice = top.price,
+    isQuickRide = false,
+  })
 end
 
 function Rider.Cancel()

@@ -129,12 +129,16 @@ local function EnsurePin(idx, canvas)
       end
       if not top then top = c.drivers[1] end
     end
-    if top then OS.MainWindow.selectedDriverKey = top.key end
-    if type(OS.MainWindow.ShowTab) == "function" then OS.MainWindow.ShowTab("ride") end
-    local rp = OS.MainWindow.panels and OS.MainWindow.panels.ride
-    if rp and rp.filterBox and c.dest and c.dest ~= "" then
-      rp.filterBox:SetText(c.dest)
-      if type(OS.MainWindow.RefreshRide) == "function" then OS.MainWindow.RefreshRide() end
+    if type(OS.MainWindow.OpenDriversFiltered) == "function" then
+      OS.MainWindow.OpenDriversFiltered(c.dest, top and top.key or nil)
+    else
+      if top then OS.MainWindow.selectedDriverKey = top.key end
+      if type(OS.MainWindow.ShowTab) == "function" then OS.MainWindow.ShowTab("ride") end
+      local rp = OS.MainWindow.panels and OS.MainWindow.panels.ride
+      if rp and rp.filterBox and c.dest and c.dest ~= "" then
+        rp.filterBox:SetText(c.dest)
+        if type(OS.MainWindow.RefreshRide) == "function" then OS.MainWindow.RefreshRide() end
+      end
     end
   end)
 

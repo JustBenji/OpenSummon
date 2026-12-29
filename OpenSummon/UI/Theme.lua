@@ -14,6 +14,7 @@ Theme.ASSETS = {
   header_bg = MEDIA .. "header_bg.tga",
   summon_btn = MEDIA .. "summon_btn.tga",
   logo64 = MEDIA .. "logo64.tga",
+  mini_azeroth = MEDIA .. "mini_azeroth.tga",
 }
 
 Theme.SKIN_ART = {
@@ -41,6 +42,12 @@ Theme.PALETTE = {
   successBorder = { 0.204, 0.827, 0.600, 1.0 },
   dangerBg = { 0.220, 0.086, 0.125, 0.98 },
   dangerBorder = { 0.780, 0.240, 0.340, 1.0 },
+  goldBg = { 0.290, 0.210, 0.055, 0.98 },
+  goldBorder = { 0.984, 0.749, 0.141, 1.0 },
+  blueBg = { 0.065, 0.180, 0.275, 0.98 },
+  blueBorder = { 0.220, 0.741, 0.973, 1.0 },
+  amberBorder = { 0.961, 0.620, 0.043, 1.0 },
+  slateBorder = { 0.392, 0.455, 0.545, 1.0 },
   bannerBg = { 0.094, 0.082, 0.165, 0.98 },
   voidPurple = { 0.486, 0.227, 0.929, 1.0 },
   voidPurpleLight = { 0.659, 0.333, 0.969, 1.0 },
@@ -310,6 +317,8 @@ function Theme.ApplyActionButton(btn, variant)
   local bg, bd = p.btnBg, p.btnBorder
   if v == "primary" or v == "cta" then bg, bd = p.primaryBg, p.primaryBorder
   elseif v == "success" then bg, bd = p.successBg, p.successBorder
+  elseif v == "gold" then bg, bd = p.goldBg, p.goldBorder
+  elseif v == "blue" then bg, bd = p.blueBg, p.blueBorder
   elseif v == "danger" then bg, bd = p.dangerBg, p.dangerBorder
   elseif v == "tabActive" then bg, bd = p.cardSelected, p.runeLavender
   elseif v == "subtle" then bg, bd = p.cardBg, p.stoneBorder end

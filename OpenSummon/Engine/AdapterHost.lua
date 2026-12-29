@@ -259,6 +259,8 @@ function Host.ReportDriver(adapterId, s)
     danger = danger,
     guildHouse = guildHouse,
     team = team,
+    quickRide = (a.id == "native" and s.quickRide == true and OS.Str(s.driverClass, "") == "WARLOCK" and OS.Num(s.driverLevel, 0) >= 20) and true or false,
+    driverLevel = (a.id == "native" and OS.Str(s.driverClass, "") == "WARLOCK") and math.floor(OS.Num(s.driverLevel, 0)) or 0,
     readOnly = (s.readOnly or a.readOnly) and true or false,
     ts = ts,
   }

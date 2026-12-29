@@ -22,3 +22,4 @@ UI\Theme.lua
 UI\MinimapButton.lua
 UI\WorldMapPins.lua
 UI\MainWindow.lua
+UI\QuickBookMenu.lua

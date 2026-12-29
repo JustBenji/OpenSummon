@@ -344,3 +344,88 @@ function Places.Current()
   end
   return zone, NormToken(zone)
 end
+
+-- Stylized Mini-Azeroth coordinates (0..1000 top-left origin, zero C_Map calls).
+local ZONE_COORDS = {
+  ["teldrassil"] = { 145, 115, "K" }, ["darkshore"] = { 195, 235, "K" },
+  ["moonglade"] = { 265, 165, "K" }, ["winterspring"] = { 335, 205, "K" },
+  ["felwood"] = { 250, 275, "K" }, ["mount hyjal"] = { 295, 285, "K" },
+  ["ashenvale"] = { 235, 375, "K" }, ["azshara"] = { 355, 355, "K" },
+  ["stonetalon mountains"] = { 170, 445, "K" }, ["orgrimmar"] = { 340, 455, "K" },
+  ["durotar"] = { 345, 500, "K" }, ["the barrens"] = { 265, 545, "K" },
+  ["mulgore"] = { 195, 585, "K" }, ["desolace"] = { 130, 565, "K" },
+  ["dustwallow marsh"] = { 315, 655, "K" }, ["feralas"] = { 155, 705, "K" },
+  ["thousand needles"] = { 260, 745, "K" }, ["silithus"] = { 145, 855, "K" },
+  ["un'goro crater"] = { 235, 840, "K" }, ["tanaris"] = { 320, 845, "K" },
+  ["rog'mar"] = { 415, 440, "WF" }, ["tidegear coast"] = { 445, 555, "WF" },
+  ["powderfuse port"] = { 485, 675, "WF" }, ["krol'dok stronghold"] = { 425, 775, "WF" },
+  ["zephras isle"] = { 500, 365, "WF" }, ["riverglades"] = { 565, 335, "WF" },
+  ["farholde keep"] = { 560, 495, "WF" },
+  ["tirisfal glades"] = { 695, 215, "EK" }, ["western plaguelands"] = { 760, 225, "EK" },
+  ["eastern plaguelands"] = { 845, 215, "EK" }, ["silverpine forest"] = { 665, 305, "EK" },
+  ["alterac mountains"] = { 745, 305, "EK" }, ["hillsbrad foothills"] = { 745, 365, "EK" },
+  ["the hinterlands"] = { 835, 335, "EK" }, ["arathi highlands"] = { 815, 415, "EK" },
+  ["wetlands"] = { 780, 495, "EK" }, ["dun morogh"] = { 740, 575, "EK" },
+  ["ironforge"] = { 745, 560, "EK" }, ["loch modan"] = { 830, 585, "EK" },
+  ["searing gorge"] = { 755, 640, "EK" }, ["badlands"] = { 840, 655, "EK" },
+  ["burning steppes"] = { 770, 695, "EK" }, ["stormwind"] = { 665, 700, "EK" },
+  ["elwynn forest"] = { 685, 720, "EK" }, ["redridge mountains"] = { 785, 755, "EK" },
+  ["westfall"] = { 645, 785, "EK" }, ["duskwood"] = { 720, 795, "EK" },
+  ["swamp of sorrows"] = { 845, 790, "EK" }, ["blasted lands"] = { 825, 865, "EK" },
+  ["stranglethorn vale"] = { 705, 895, "EK" },
+}
+
+local HUB_COORDS = {
+  ["blackrock spire"] = { 755, 675, "EK" }, ["blackrock depths"] = { 755, 675, "EK" },
+  ["molten core"] = { 755, 675, "EK" }, ["blackwing lair"] = { 755, 675, "EK" },
+  ["thorium point"] = { 745, 630, "EK" }, ["flame crest"] = { 775, 695, "EK" },
+  ["morgan's vigil"] = { 800, 715, "EK" }, ["orgrimmar"] = { 340, 455, "K" },
+  ["ragefire chasm"] = { 340, 455, "K" }, ["crossroads"] = { 265, 515, "K" },
+  ["wailing caverns"] = { 250, 525, "K" }, ["ratchet"] = { 305, 540, "K" },
+  ["camp taurajo"] = { 255, 585, "K" }, ["razorfen kraul"] = { 245, 630, "K" },
+  ["razorfen downs"] = { 270, 640, "K" }, ["darnassus"] = { 130, 110, "K" },
+  ["rut'theran village"] = { 155, 145, "K" }, ["blackfathom deeps"] = { 180, 355, "K" },
+  ["astranaar"] = { 225, 375, "K" }, ["splintertree post"] = { 285, 385, "K" },
+  ["valormok"] = { 330, 365, "K" }, ["blackmaw hold"] = { 375, 345, "K" },
+  ["nijel's point"] = { 155, 535, "K" }, ["maraudon"] = { 125, 565, "K" },
+  ["shadowprey village"] = { 110, 590, "K" }, ["brackenwall village"] = { 295, 640, "K" },
+  ["alcaz prison"] = { 360, 635, "K" }, ["theramore"] = { 345, 670, "K" },
+  ["onyxia's lair"] = { 315, 695, "K" }, ["feathermoon stronghold"] = { 115, 700, "K" },
+  ["dire maul"] = { 165, 675, "K" }, ["shen'dralas"] = { 165, 675, "K" },
+  ["camp mojache"] = { 195, 710, "K" }, ["cenarion hold"] = { 155, 835, "K" },
+  ["aq20"] = { 135, 885, "K" }, ["aq40"] = { 135, 885, "K" },
+  ["zulfarrak"] = { 305, 815, "K" }, ["gadgetzan"] = { 325, 840, "K" },
+  ["the shaper's terrace"] = { 220, 830, "K" }, ["rog'mar"] = { 415, 440, "WF" },
+  ["powderfuse port"] = { 485, 675, "WF" }, ["farholde keep"] = { 560, 495, "WF" },
+  ["krol'dok stronghold"] = { 425, 775, "WF" }, ["tidegear coast"] = { 445, 555, "WF" },
+  ["zephras isle"] = { 500, 365, "WF" }, ["riverglades"] = { 565, 335, "WF" },
+  ["undercity"] = { 695, 225, "EK" }, ["ruins of lordaeron"] = { 695, 225, "EK" },
+  ["scarlet monastery"] = { 730, 195, "EK" }, ["chillwind camp"] = { 755, 260, "EK" },
+  ["scholomance"] = { 785, 255, "EK" }, ["stratholme"] = { 825, 185, "EK" },
+  ["naxxramas"] = { 860, 195, "EK" }, ["light's hope chapel"] = { 865, 225, "EK" },
+  ["the sepulcher"] = { 665, 290, "EK" }, ["shadowfang keep"] = { 665, 325, "EK" },
+  ["city of dalaran"] = { 725, 325, "EK" }, ["tarren mill"] = { 755, 350, "EK" },
+  ["southshore"] = { 745, 385, "EK" }, ["aerie peak"] = { 805, 325, "EK" },
+  ["revantusk village"] = { 865, 355, "EK" }, ["refuge pointe"] = { 800, 410, "EK" },
+  ["hammerfall"] = { 840, 415, "EK" }, ["menethil harbor"] = { 740, 495, "EK" },
+  ["excavation site wetlands"] = { 790, 510, "EK" }, ["gnomeregan"] = { 705, 570, "EK" },
+  ["ironforge"] = { 745, 560, "EK" }, ["the hall of thanes"] = { 765, 575, "EK" },
+  ["kargath"] = { 810, 655, "EK" }, ["uldaman"] = { 855, 640, "EK" },
+  ["stormwind"] = { 665, 700, "EK" }, ["stockade"] = { 665, 700, "EK" },
+  ["sentinel hill"] = { 650, 775, "EK" }, ["deadmines"] = { 640, 805, "EK" },
+  ["stonard"] = { 830, 790, "EK" }, ["sunken temple"] = { 860, 790, "EK" },
+  ["zul'gurub"] = { 730, 855, "EK" }, ["grom'gol"] = { 685, 875, "EK" },
+  ["booty bay"] = { 695, 930, "EK" }, ["the drowned city"] = { 720, 905, "EK" },
+}
+
+function Places.MiniMapPos(placeOrKey)
+  local p = type(placeOrKey) == "table" and placeOrKey or (Places.ByKey(placeOrKey) or Places.Match(placeOrKey))
+  if not p then
+    local zc = ZONE_COORDS[NormToken(placeOrKey)]
+    if zc then return zc[1] / 1000, zc[2] / 1000, zc[3] end
+    return nil, nil, nil
+  end
+  local c = HUB_COORDS[p.key] or ZONE_COORDS[(p.zone or ""):lower()] or ZONE_COORDS[(p.key or ""):lower()]
+  if not c then return nil, nil, nil end
+  return c[1] / 1000, c[2] / 1000, c[3]
+end

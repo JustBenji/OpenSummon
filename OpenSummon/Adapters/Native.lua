@@ -110,12 +110,16 @@ local function BuildShiftFields(shift)
   end
   local avg = math.floor(OS.Num(shift.avgSummon, 0))
   local avgField = (avg >= 20 and avg <= 900) and tostring(avg) or ""
+  local cls, lvl = OS.PlayerClassAndLevel()
+  local qrOk = (shift.quickRide == true and cls == "WARLOCK" and lvl >= 20)
   return {
     shift.dest or "", fMap, fX, fY,
     math.max(0, math.floor(OS.Num(shift.price, 0))),
     state, seatsField, math.max(0, math.floor(OS.Num(shift.queue, 0))),
     shift.faction or OS.PlayerFaction(), OS.VERSION, shift.note or "", avgField,
     OS.Sanitize(shift.realm or OS.PlayerRealm(), 32),
+    qrOk and "1" or "",
+    (cls == "WARLOCK" and lvl >= 20) and ("WL:" .. tostring(lvl)) or "",
   }
 end
 
@@ -132,7 +136,9 @@ function Native:CloseShift(shift)
 end
 
 function Native:Ping() return SendChannel("Q", { OS.PlayerFaction(), OS.VERSION }) end
-function Native:SendRequest(target, req) return SendWhisper(target, "R", { req.id, req.dest or "", req.price or 0, req.note or "", OS.VERSION }) end
+function Native:SendRequest(target, req)
+  return SendWhisper(target, "R", { req.id, req.dest or "", req.price or 0, req.note or "", OS.VERSION, req.isQuickRide and "qr" or "" })
+end
 function Native:SendAccept(target, reqId, price, eta) return SendWhisper(target, "A", { reqId, price or 0, eta or 0 }) end
 function Native:SendDecline(target, reqId, reason)
   if reqId then lastQueuePos[OS.Str(reqId, "")] = nil end
@@ -231,12 +237,19 @@ function Native.HandleMessage(message, dist, sender, chanName)
     end
     local avgRaw = math.floor(OS.Num(parts[14], 0))
     local avgSummon = (avgRaw >= 20 and avgRaw <= 900) and avgRaw or 0
+    local wlLvl = nil
+    if type(parts[17]) == "string" then
+      local lstr = parts[17]:match("^WL:(%d+)$")
+      if lstr then wlLvl = math.floor(OS.Num(lstr, 0)) end
+    end
+    local isQr = (parts[16] == "1" and wlLvl ~= nil and wlLvl >= 20)
     hostRef.ReportDriver(Native.id, {
       name = who, rawName = rawSender, dest = parts[3] or "",
       mapID = mapID, x = x, y = y, price = OS.Num(parts[7], 0), state = state,
       seats = seats, queue = OS.Num(parts[10], 0), faction = parts[11] or "",
       version = parts[12] or "", note = parts[13] or "", avgSummon = avgSummon,
-      realm = parts[15] or "", readOnly = false,
+      realm = parts[15] or "", quickRide = isQr, driverClass = wlLvl and "WARLOCK" or "", driverLevel = wlLvl or 0,
+      readOnly = false,
     })
   elseif kind == "X" then
     Native.stats.rx = Native.stats.rx + 1
@@ -277,6 +290,7 @@ function Native.HandleMessage(message, dist, sender, chanName)
       hostRef.OnIncomingRequest(Native.id, {
         id = reqId, rider = who, rawRider = rawSender, dest = parts[4] or "",
         price = OS.Num(parts[5], 0), note = parts[6] or "", version = parts[7] or "",
+        isQuickRide = (parts[8] == "qr"),
       })
     elseif kind == "A" then
       Native.stats.rx = Native.stats.rx + 1

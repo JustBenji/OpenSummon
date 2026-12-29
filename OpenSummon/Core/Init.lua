@@ -232,6 +232,24 @@ function OS.InCombat()
   return false
 end
 
+function OS.PlayerClassAndLevel()
+  local cls, lvl = "", 0
+  if type(UnitClass) == "function" then
+    local ok, _, cfile = pcall(UnitClass, "player")
+    if ok and not OS.IsSecret(cfile) and type(cfile) == "string" then cls = cfile:upper() end
+  end
+  if type(UnitLevel) == "function" then
+    local ok, l = pcall(UnitLevel, "player")
+    if ok and not OS.IsSecret(l) and type(l) == "number" and l == l then lvl = math.max(0, math.floor(l)) end
+  end
+  return cls, lvl
+end
+
+function OS.IsQuickRideEligible()
+  local cls, lvl = OS.PlayerClassAndLevel()
+  return cls == "WARLOCK" and lvl >= 20
+end
+
 function OS.IsRestricted()
   if OS.InCombat() then return true, "combat" end
   if type(C_RestrictedActions) == "table" and type(C_RestrictedActions.IsAddOnRestrictionActive) == "function" then
@@ -536,6 +554,7 @@ OS.DEFAULTS = {
     sounds = true,
     crew = {},
     autoInvite = true,
+    acceptQuickRides = false,
     whisperKeyword = "summon",
     whisperBack = false,
     thanksText = "Thanks for riding with OpenSummons! Safe travels.",

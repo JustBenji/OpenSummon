@@ -405,22 +405,19 @@ local function BuildRideTab(p)
   end, "default", "Ping Networks", "Request beacons (20s cooldown).")
   p.pingBtn:SetPoint("TOPLEFT", fc, "TOPLEFT", 388, -8)
 
-  p.quickBookBtn = MakeBtn(fc, "Quick Book", 102, 24, function()
-    local ok, res = OS.Rider.QuickBook(p.filterBox:GetText())
-    if not ok then OS.Print("Quick Book failed: " .. OS.Str(res, "none")) end
-  end, "primary", "Quick Book", "Book top fairly-sorted open driver (up to 3 fallbacks).")
+  p.quickBookBtn = MakeBtn(fc, "Quick Ride", 102, 24, function()
+    if UI.rideMode == "qb_list" then UI.SetRideMode("qb_map")
+    elseif UI.rideMode == "qb_map" then UI.SetRideMode("qb_list")
+    else UI.SetRideMode("qb_list") end
+  end, "gold", "Quick Ride Pool", "Open Golden Quick Ride & Locations menu (2g/1.5g/1g/50s).")
   p.quickBookBtn:SetPoint("TOPLEFT", fc, "TOPLEFT", 8, -36)
 
-  p.watchBtn = MakeBtn(fc, "Watch", 68, 24, function()
-    local q = OS.Sanitize(p.filterBox:GetText(), 40)
-    if q ~= "" and (OS.Places.Match(q) or #q >= 3) then
-      OS.Print((OS.Rider.ToggleWatch(q) and "Watching " or "Unwatched ") .. q)
-    else
-      OS.Print("Enter a place name (3+ letters) to watch.")
-    end
-  end, "default", "Watch Place", "Track destination in Demand Gaps.")
-  p.watchBtn:SetPoint("LEFT", p.quickBookBtn, "RIGHT", 6, 0)
-  p.countLabel = MakeClip(fc, "", "GameFontDisableSmall", 196, -42, nil, nil, -8)
+  p.watchBtn = MakeBtn(fc, "Map", 48, 24, function()
+    if UI.rideMode == "qb_list" or UI.rideMode == "qb_map" then UI.SetRideMode("drivers")
+    else UI.SetRideMode("qb_map") end
+  end, "default", "Mini-Azeroth Map", "Toggle Mini-Azeroth map or return to driver list.")
+  p.watchBtn:SetPoint("LEFT", p.quickBookBtn, "RIGHT", 4, 0)
+  p.countLabel = MakeClip(fc, "", "GameFontDisableSmall", 170, -42, nil, nil, -8)
 
   local b = MakeCard(p, 464, 46, 8, -78, Theme.PALETTE.bannerBg, Theme.PALETTE.voidPurpleLight)
   b.text = MakeClip(b, "No active ride.", "GameFontHighlightSmall", 10, -7, nil, nil, -10)
@@ -490,18 +487,31 @@ local function BuildRideTab(p)
   rb.text = MakeLabel(rb, "Quick Book Summon", "GameFontNormalLarge", 0, 0, "CENTER")
   Theme.ApplySummonButton(rb)
   rb:SetScript("OnClick", function()
+    if OS.Rider.active then
+      local plan = OS.Rider.NextButtonPlan(nil)
+      if plan.kind == "summon" then OS.Rider.AcceptPendingSummon()
+      elseif plan.kind == "invite" then OS.Rider.AcceptPendingInvite()
+      elseif plan.kind == "trade" then OS.Rider.OpenTradeWithDriver()
+      elseif plan.kind == "thanks" then OS.Rider.ThankAndLeave() end
+      return
+    end
+    if UI.rideMode == "qb_list" or UI.rideMode == "qb_map" then
+      local loc = OS.QuickBookMenu and OS.QuickBookMenu.lastLoc
+      if loc and loc.qrAvailable then OS.Rider.QuickRideLocation(loc.key, loc.qrPrice)
+      elseif loc and loc.canBookNormal then OS.Rider.QuickBookLocation(loc.key, loc.normalBookPrice)
+      else UI.SetRideMode("qb_list") end
+      return
+    end
     local sel = FindSelectedDriver()
     local plan = OS.Rider.NextButtonPlan(sel)
-    if plan.kind == "summon" then OS.Rider.AcceptPendingSummon()
-    elseif plan.kind == "invite" then OS.Rider.AcceptPendingInvite()
-    elseif plan.kind == "trade" then OS.Rider.OpenTradeWithDriver()
-    elseif plan.kind == "thanks" then OS.Rider.ThankAndLeave()
-    elseif plan.kind == "book" and sel then
+    if plan.kind == "book" and sel then
       local ok, err = OS.Rider.BookDriver(sel)
       if not ok then OS.Print("Book failed: " .. OS.Str(err, "error")) end
-    elseif plan.kind == "quickbook" then
+    elseif (p.filterBox:GetText() or "") ~= "" then
       local ok, res = OS.Rider.QuickBook(p.filterBox:GetText())
       if not ok then OS.Print("Quick Book failed: " .. OS.Str(res, "none")) end
+    else
+      UI.SetRideMode("qb_list")
     end
   end)
   AttachTip(rb, function() return (UI.lastRidePlan and UI.lastRidePlan.title) or "Ride Action" end,
@@ -543,12 +553,12 @@ local function BuildDriveTab(p)
   end, "default", "Whisper Back", "Opt-in auto-whisper to matching /Services demand (1x/player/hr, >=8s gap).")
   p.whisperBackBtn:SetPoint("TOPLEFT", sc, "TOPLEFT", 260, -37)
 
-  p.miniHudBtn = MakeBtn(sc, "Mini HUD", 70, 22, function()
-    UI.forceMiniHud = true
-    if UI.frame then UI.frame:Hide() end
-    UI.SyncCastButton()
-  end, "default", "Floating Mini-HUD", "Collapse into compact floating driver HUD.")
-  p.miniHudBtn:SetPoint("TOPLEFT", sc, "TOPLEFT", 386, -37)
+  p.qrOptInBtn = MakeBtn(sc, "QR: OFF", 68, 22, function()
+    OS.EnsureDB()
+    OS.Driver.SetAcceptQuickRides(not (OS.db.driver.acceptQuickRides == true))
+    UI.RefreshDrive(); UI.RefreshSettings()
+  end, "default", "Quick Rides (Golden)", "Opt in (lvl 20+ Warlocks only) to Golden Quick Ride pool (2g/1.5g/1g/50s).")
+  p.qrOptInBtn:SetPoint("TOPLEFT", sc, "TOPLEFT", 388, -37)
 
   p.openBtn = MakeBtn(sc, "Available", 74, 24, function()
     OS.Driver.Open(p.destBox:GetText(), OS.ParseMoney(p.priceBox:GetText()), tonumber(p.seatsBox:GetText()), p.noteBox:GetText())
@@ -814,7 +824,8 @@ function UI.RefreshRide()
     local invRank = (OS.Rider.STAGE_RANK and OS.Rider.STAGE_RANK.invited) or 3
     local qInfo = (OS.Num(a.queuePos, 0) > 0 and (" Q#" .. math.floor(a.queuePos)) or "")
       .. (OS.Num(a.eta, 0) > 0 and (" ~" .. math.floor(a.eta) .. "s") or "")
-    p.banner.text:SetText("Active: " .. a.driver .. " -> " .. a.dest .. " (" .. OS.FormatMoney(a.price) .. ") [" .. OS.Str(a.stage, a.status) .. "]" .. qInfo)
+    local modeTag = a.isQuickRide and "|cfffbbf24[QUICK]|r " or "|cff38bdf8[NORMAL]|r "
+    p.banner.text:SetText(modeTag .. a.driver .. " -> " .. a.dest .. " (" .. OS.FormatMoney(a.price) .. ") [" .. OS.Str(a.stage, a.status) .. "]" .. qInfo)
     p.banner.actionBtn.text:SetText(rank >= arrRank and "Finish" or "Cancel")
     local btns = {
       { p.banner.actionBtn, true },
@@ -847,7 +858,52 @@ function UI.RefreshRide()
     for s = 1, 5 do p.banner.starBtns[s]:Hide() end
   end
 
-  local raw = OS.AdapterHost.GetDrivers(p.filterBox and p.filterBox:GetText() or "", false, math.floor(OS.Num(OS.db.rider.maxPrice, 0)))
+  local mode = UI.rideMode or "drivers"
+  local fltTxt = p.filterBox and p.filterBox:GetText() or ""
+  local maxCap = math.floor(OS.Num(OS.db.rider.maxPrice, 0))
+  if mode == "qb_list" or mode == "qb_map" then
+    p.quickBookBtn.text:SetText(mode == "qb_list" and "Show on map" or "Show as list")
+    Theme.ApplyButtonStyle(p.quickBookBtn, "tabActive")
+    p.watchBtn.text:SetText("List")
+    p.listFrame:Hide(); p.emptyLabel:Hide(); p.moreLabel:Hide(); p.gapsLabel:Hide()
+    local selLoc, meta = nil, nil
+    if OS.QuickBookMenu and OS.QuickBookMenu.Refresh then
+      selLoc, meta = OS.QuickBookMenu.Refresh(mode, fltTxt, maxCap)
+    end
+    local qrCnt = meta and meta.qrLocations or 0
+    local totCnt = meta and meta.totalLocations or 0
+    p.countLabel:SetText(totCnt .. " hubs · |cfffbbf24" .. qrCnt .. " Quick|r")
+    if p.rideActionBtn then
+      if OS.Rider.active then
+        local rp = OS.Rider.NextButtonPlan(nil)
+        UI.lastRidePlan = rp
+        p.rideActionBtn.text:SetText(rp.title or "Ride")
+        if p.rideActionBtn.sub then p.rideActionBtn.sub:SetText(rp.sub or "") end
+        if Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(p.rideActionBtn, not rp.enabled) end
+      elseif selLoc and selLoc.qrAvailable then
+        p.rideActionBtn.text:SetText("Quick Ride: " .. OS.TruncUtf8(selLoc.name, 16) .. " (" .. OS.FormatMoney(selLoc.qrPrice) .. ")")
+        if p.rideActionBtn.sub then p.rideActionBtn.sub:SetText("Golden pool · " .. selLoc.qrCount .. " lvl 20+ Warlocks") end
+        if Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(p.rideActionBtn, OS.InCombat()) end
+      elseif selLoc and selLoc.canBookNormal then
+        p.rideActionBtn.text:SetText("Book Normal: " .. OS.TruncUtf8(selLoc.name, 14) .. " (" .. OS.FormatMoney(selLoc.normalBookPrice) .. ")")
+        if p.rideActionBtn.sub then p.rideActionBtn.sub:SetText("No Quick Ride available · normal list") end
+        if Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(p.rideActionBtn, OS.InCombat()) end
+      else
+        p.rideActionBtn.text:SetText("Select a location above")
+        if p.rideActionBtn.sub then p.rideActionBtn.sub:SetText("Gold = Quick Ride · Blue = Normal") end
+        if Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(p.rideActionBtn, true) end
+      end
+    end
+    return
+  end
+
+  if OS.QuickBookMenu and OS.QuickBookMenu.HideAll then OS.QuickBookMenu.HideAll() end
+  p.quickBookBtn.text:SetText("Quick Ride")
+  Theme.ApplyButtonStyle(p.quickBookBtn, "gold")
+  p.watchBtn.text:SetText("Map")
+  p.listFrame:Show(); p.moreLabel:Show(); p.gapsLabel:Show()
+
+  local raw = OS.AdapterHost.GetDrivers(fltTxt, false, maxCap)
   local drivers = {}
   for i = 1, #raw do
     local d = raw[i]
@@ -930,6 +986,11 @@ function UI.RefreshDrive()
   local wbOn = OS.db.driver.whisperBack and true or false
   p.whisperBackBtn.text:SetText("Whisper back: " .. (wbOn and "ON" or "OFF"))
   Theme.ApplyButtonStyle(p.whisperBackBtn, wbOn and "primary" or "default")
+  if p.qrOptInBtn then
+    local qrOn = (OS.db.driver.acceptQuickRides == true and OS.IsQuickRideEligible())
+    p.qrOptInBtn.text:SetText(qrOn and "QR: ON" or "QR: OFF")
+    Theme.ApplyButtonStyle(p.qrOptInBtn, qrOn and "gold" or "default")
+  end
   p.pauseBtn.text:SetText(OS.Driver.state == "paused" and "Resume" or "Pause")
 
   local mode = OS.Str(OS.db.driver.seatsMode, "auto")
@@ -958,9 +1019,15 @@ function UI.RefreshDrive()
     local row, e = p.queueRows[i], q[i]
     if e then
       Theme.ApplyCard(row, e.id == UI.selectedReqId)
+      if e.isQuickRide and row.SetBackdropBorderColor then
+        row:SetBackdropBorderColor(Theme.PALETTE.goldBorder[1], Theme.PALETTE.goldBorder[2], Theme.PALETTE.goldBorder[3], 1)
+      elseif row.SetBackdropBorderColor and e.id ~= UI.selectedReqId then
+        row:SetBackdropBorderColor(Theme.PALETTE.blueBorder[1], Theme.PALETTE.blueBorder[2], Theme.PALETTE.blueBorder[3], 0.7)
+      end
       row.reqId = e.id
       local stg, rid, rawR, dest = OS.Str(e.stage, e.status), e.id, e.rawRider or e.rider, e.dest
-      row.text:SetText("#" .. i .. " " .. e.rider .. " [" .. (e.adapterId or "?") .. "] " .. OS.FormatMoney(e.price) .. " - " .. stg)
+      local qTag = e.isQuickRide and "|cfffbbf24[QUICK]|r " or "|cff38bdf8[NORMAL]|r "
+      row.text:SetText("#" .. i .. " " .. qTag .. e.rider .. " " .. OS.FormatMoney(e.price) .. " - " .. stg)
       if stg == "queued" or e.status == "pending" then
         SetQBtn(row.btn1, "Accept", "primary", "Accept request.", function() OS.Driver.AcceptById(rid) end)
         SetQBtn(row.btn2, "Decline", "default", "Decline request.", function() OS.Driver.Decline(rid, "busy") end)
@@ -1145,6 +1212,21 @@ function UI.RefreshAll()
   UpdateNavStyles(); UI.RefreshRide(); UI.RefreshDrive(); UI.RefreshNetworks(); UI.RefreshBlocklist(); UI.RefreshSettings()
 end
 
+function UI.SetRideMode(mode)
+  UI.rideMode = (mode == "qb_list" or mode == "qb_map") and mode or "drivers"
+  UI.qbScrollOffset = 0
+  if UI.panels and UI.panels.ride then UI.ShowTab("ride") end
+end
+
+function UI.OpenDriversFiltered(dest, driverKey)
+  UI.rideMode = "drivers"
+  UI.selectedDriverKey = driverKey
+  if UI.ShowTab then UI.ShowTab("ride") end
+  local rp = UI.panels and UI.panels.ride
+  if rp and rp.filterBox and dest ~= nil then rp.filterBox:SetText(OS.Str(dest, "")) end
+  UI.RefreshRide()
+end
+
 function UI.ShowTab(name)
   if not UI.frame then UI.Create() end
   if not UI.frame then return end
@@ -1211,6 +1293,7 @@ function UI.Create()
   end
 
   BuildRideTab(UI.panels.ride)
+  if OS.QuickBookMenu and OS.QuickBookMenu.Build then OS.QuickBookMenu.Build(UI.panels.ride) end
   BuildDriveTab(UI.panels.drive)
   BuildNetworksTab(UI.panels.networks)
   BuildBlocklistTab(UI.panels.blocklist)
@@ -1276,6 +1359,8 @@ function UI.HandleSlash(raw)
     else local st = OS.Driver.Resume(); OS.Print("Driver shift " .. st:upper() .. (OS.Driver.pauseReason and (" (" .. OS.Driver.pauseReason .. ")") or "") .. ".") end
   elseif cmd == "close" or cmd == "unavailable" then OS.Driver.Close(); OS.Print("Now UNAVAILABLE.")
   elseif cmd == "mini" then UI.forceMiniHud = true; if UI.frame then UI.frame:Hide() end UI.SyncCastButton()
+  elseif cmd == "qb" or cmd == "locations" then UI.SetRideMode("qb_list")
+  elseif cmd == "map" then UI.SetRideMode("qb_map")
   elseif cmd == "reach" then UI.ToggleReachModal()
   elseif cmd == "mappins" then
     OS.EnsureDB(); OS.db.ui.showMapPins = not (OS.db.ui.showMapPins ~= false)
@@ -1299,9 +1384,15 @@ function UI.HandleSlash(raw)
     local ds, drivers = OS.Driver.GetShift(), OS.AdapterHost.GetDrivers("")
     OS.Print("Shift=" .. OS.Driver.state .. " Dest=" .. ds.dest .. " Shards=" .. OS.ShardCount() .. " Drivers=" .. #drivers .. " IgnoredProofs=" .. (OS.db.stats.ignoredVigProofs or 0))
   else
-    OS.Print("Commands: /os [toggle|ride|drive|mini|reach|mappins|networks|blocklist|settings|minimap|fairness|available|pause|resume|unavailable|status]")
+    OS.Print("Commands: /os [toggle|ride|qb|map|drive|mini|reach|mappins|networks|blocklist|settings|minimap|fairness|available|pause|resume|unavailable|status]")
   end
 end
+
+UI.Helpers = {
+  MakeLabel = MakeLabel, MakeClip = MakeClip, MakeCard = MakeCard,
+  AttachTip = AttachTip, MakeBtn = MakeBtn, MakeBox = MakeBox,
+  StateColor = StateColor, SourceBadge = SourceBadge,
+}
 
 _G.BINDING_HEADER_OPENSUMMON = "OpenSummons"
 _G.BINDING_NAME_OPENSUMMON_TOGGLE = "Toggle OpenSummons Window"

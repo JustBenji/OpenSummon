@@ -301,7 +301,23 @@ function Driver.GetShift()
     realm = OS.PlayerRealm(),
     version = OS.VERSION,
     avgSummon = 0,
+    quickRide = (d.acceptQuickRides == true and OS.IsQuickRideEligible()) and true or false,
   }
+end
+
+function Driver.SetAcceptQuickRides(on)
+  OS.EnsureDB()
+  local want = on and true or false
+  if want and not OS.IsQuickRideEligible() then
+    OS.db.driver.acceptQuickRides = false
+    OS.Print("Quick Rides require a level 20+ Warlock.")
+    OS.Emit("DRIVER_CHANGED")
+    return false, "not_eligible"
+  end
+  OS.db.driver.acceptQuickRides = want
+  if Driver.IsBroadcasting() then OS.AdapterHost.BroadcastShift(Driver.GetShift()) end
+  OS.Emit("DRIVER_CHANGED")
+  return true
 end
 
 function Driver.IsBroadcasting()
@@ -704,7 +720,7 @@ function Driver.AcceptById(reqId)
   end
   entry.status = "accepted"
   entry.stage = "accepted"
-  local price = OS.db and OS.db.driver and OS.db.driver.price or entry.price
+  local price = entry.isQuickRide and entry.price or (OS.db and OS.db.driver and OS.db.driver.price or entry.price)
   entry.price = math.max(0, math.floor(OS.Num(price, entry.price)))
   OS.AdapterHost.SendAccept(entry.adapterId, entry.rawRider or entry.rider, entry.id, entry.price, 45)
   BroadcastQueuePositions()
@@ -1112,12 +1128,14 @@ function Driver.NextButtonPlan(macroBuilder, selectedReqId)
     return { mode = "wait", title = "Paused" .. reason, sub = "No new invites - click Resume", macro = "", reqId = nil }
   end
   if queuedE then
+    local qTag = queuedE.isQuickRide and "[QUICK] " or ""
     return {
       mode = "invite",
-      title = "Invite " .. OS.TruncUtf8(queuedE.rider, 22),
-      sub = "Click to invite rider into group",
+      title = "Invite " .. qTag .. OS.TruncUtf8(queuedE.rider, 20),
+      sub = (queuedE.isQuickRide and ("Golden Quick Ride · " .. OS.FormatMoney(queuedE.price)) or "Click to invite rider into group"),
       macro = "",
       reqId = queuedE.id,
+      isQuickRide = queuedE.isQuickRide and true or false,
     }
   end
 
@@ -1129,6 +1147,8 @@ function Driver.NextButtonPlan(macroBuilder, selectedReqId)
     reqId = nil,
   }
 end
+
+local VALID_QR_PRICES = { [5000] = true, [10000] = true, [15000] = true, [20000] = true }
 
 local function EnqueueAndMaybeAutoInvite(req)
   local rawRider = OS.FullName(req.rawRider or req.rider)
@@ -1156,6 +1176,24 @@ local function EnqueueAndMaybeAutoInvite(req)
   -- Dedupe requests from riders already in queue across all adapters.
   for i = 1, #Driver.queue do if Driver.queue[i].key == riderKey then return false end end
 
+  local isQr = req.isQuickRide and true or false
+  local reqPrice = math.max(0, math.floor(OS.Num(req.price, 0)))
+  if isQr then
+    OS.EnsureDB()
+    if not (OS.db.driver and OS.db.driver.acceptQuickRides == true and OS.IsQuickRideEligible()) then
+      if req.adapterId and req.adapterId ~= "whisper" then
+        OS.AdapterHost.SendDecline(req.adapterId, rawRider, req.id, "no_quickride")
+      end
+      return false
+    end
+    if not VALID_QR_PRICES[reqPrice] then
+      if req.adapterId and req.adapterId ~= "whisper" then
+        OS.AdapterHost.SendDecline(req.adapterId, rawRider, req.id, "price")
+      end
+      return false
+    end
+  end
+
   Driver.cancelledKeys[riderKey] = nil
   local entry = {
     id = req.id,
@@ -1164,7 +1202,8 @@ local function EnqueueAndMaybeAutoInvite(req)
     key = riderKey,
     adapterId = req.adapterId,
     dest = OS.Sanitize(req.dest or "", 40),
-    price = math.max(0, math.floor(OS.Num(req.price, 0))),
+    price = reqPrice,
+    isQuickRide = isQr,
     note = OS.Sanitize(req.note or "", 48),
     status = "pending",
     stage = "queued",
@@ -1175,7 +1214,8 @@ local function EnqueueAndMaybeAutoInvite(req)
   if req.adapterId and req.adapterId ~= "whisper" then BroadcastQueuePositions() end
   OS.Emit("DRIVER_CHANGED")
   OS.PlayAlert("request")
-  OS.Print("New request from " .. entry.rider .. " (" .. (req.adapterId or "net") .. ")")
+  local tag = isQr and "|cfffbbf24QUICK RIDE|r" or "|cff38bdf8normal ride|r"
+  OS.Print("New " .. tag .. " from " .. entry.rider .. " (" .. OS.FormatMoney(entry.price) .. ")")
 
   OS.EnsureDB()
   local recentInv = inviteCooldown[riderKey] and (OS.Now() - inviteCooldown[riderKey]) < 60
