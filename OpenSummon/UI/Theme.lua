@@ -18,8 +18,8 @@ Theme.ASSETS = {
 
 Theme.SKIN_ART = {
   corner = { 44, 44, -4 },
-  railH = { 256, 32, 18, 5.32 },
-  railV = { 32, 256, 18, 2.87 },
+  railH = { 512, 32, 18, 25.12 }, -- 1 unbroken bar across 452px span (zero seams)
+  railV = { 32, 512, 18, 28.45 }, -- 1 unbroken bar across 512px span (zero seams)
   railInset = 34,
 }
 
@@ -180,10 +180,11 @@ function Theme.ApplyWindowChrome(panel, opts)
 
       local art = Theme.SKIN_ART
       local cs, off, ca = art.corner[1], art.corner[3], Theme.ASSETS.corner
-      PlaceCorner(self.corners, "tl", host, panel, ca, cs, "TOPLEFT", off, -off, 0, 1, 0, 1)
-      PlaceCorner(self.corners, "tr", host, panel, ca, cs, "TOPRIGHT", -off, -off, 1, 0, 0, 1)
-      PlaceCorner(self.corners, "bl", host, panel, ca, cs, "BOTTOMLEFT", off, off, 0, 1, 1, 0)
-      PlaceCorner(self.corners, "br", host, panel, ca, cs, "BOTTOMRIGHT", -off, off, 1, 0, 1, 0)
+      -- Swapped horizontal UVs so all 4 Concept A spiral runes point INWARD toward the window center.
+      PlaceCorner(self.corners, "tl", host, panel, ca, cs, "TOPLEFT", off, -off, 1, 0, 0, 1)
+      PlaceCorner(self.corners, "tr", host, panel, ca, cs, "TOPRIGHT", -off, -off, 0, 1, 0, 1)
+      PlaceCorner(self.corners, "bl", host, panel, ca, cs, "BOTTOMLEFT", off, off, 1, 0, 1, 0)
+      PlaceCorner(self.corners, "br", host, panel, ca, cs, "BOTTOMRIGHT", -off, off, 0, 1, 1, 0)
 
       local inset = art.railInset
       local rhThick, rvThick = art.railH[3], art.railV[3]
@@ -251,8 +252,17 @@ function Theme.ApplySummonButton(btn)
     btn._osSummonTex = tex
   end
   if btn.text then
+    btn.text:ClearAllPoints()
+    btn.text:SetPoint("CENTER", btn, "CENTER", 0, 6)
     if btn.text.SetFontObject then btn.text:SetFontObject("GameFontNormalLarge") end
     if btn.text.SetTextColor then btn.text:SetTextColor(1, 1, 1, 1) end
+  end
+  if not btn.sub and btn.CreateFontString then
+    local sub = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    sub:SetPoint("CENTER", btn, "CENTER", 0, -10)
+    if sub.SetTextColor then sub:SetTextColor(0.886, 0.831, 0.980, 0.95) end
+    sub:SetText("")
+    btn.sub = sub
   end
   return tex
 end
@@ -266,6 +276,10 @@ function Theme.SetSummonButtonDim(btn, dimmed)
   if btn.text and btn.text.SetTextColor then
     if dimmed then btn.text:SetTextColor(0.68, 0.68, 0.74, 1)
     else btn.text:SetTextColor(1, 1, 1, 1) end
+  end
+  if btn.sub and btn.sub.SetTextColor then
+    if dimmed then btn.sub:SetTextColor(0.55, 0.55, 0.62, 0.85)
+    else btn.sub:SetTextColor(0.886, 0.831, 0.980, 0.95) end
   end
 end
 

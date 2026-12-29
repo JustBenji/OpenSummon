@@ -529,6 +529,11 @@ OS.DEFAULTS = {
     partyText = "Summoning {rider} to {dest} - click the portal!",
     sounds = true,
     crew = {},
+    autoInvite = true,
+    whisperKeyword = "summon",
+    whisperBack = false,
+    thanksText = "Thanks for riding with OpenSummons! Safe travels.",
+    autoKickAfterThanks = true,
   },
   rider = {
     favs = {},
@@ -537,8 +542,16 @@ OS.DEFAULTS = {
     watched = {},
     activeByChar = {},
     autoLeaveOnCancel = false,
+    autoThank = true,
+    thanksText = "Thanks for the summon!",
     maxPrice = 0,
     lastDest = "",
+  },
+  history = {
+    rides = 0,
+    summons = 0,
+    ratings = {},
+    trips = {},
   },
   stats = {
     ignoredVigProofs = 0,
@@ -615,6 +628,52 @@ function OS.EnsureDB()
   DeepCopyDefaults(_G.OpenSummonDB, OS.DEFAULTS)
   OS.db = _G.OpenSummonDB
   return OS.db
+end
+
+function OS.RecordRide(entry)
+  if type(entry) ~= "table" then return false end
+  OS.EnsureDB()
+  local h = OS.db.history
+  if type(h) ~= "table" then h = { rides = 0, summons = 0, ratings = {}, trips = {} }; OS.db.history = h end
+  if type(h.trips) ~= "table" then h.trips = {} end
+  h.rides = math.floor(OS.Num(h.rides, 0)) + 1
+  h.trips[#h.trips + 1] = {
+    id = OS.Str(entry.id, ""),
+    driver = OS.CleanName(entry.driver or ""),
+    dest = OS.Sanitize(entry.dest or "", 40),
+    price = math.max(0, math.floor(OS.Num(entry.price, 0))),
+    stars = entry.stars and math.floor(OS.Num(entry.stars, 0)) or nil,
+    at = OS.Epoch(),
+  }
+  while #h.trips > 100 do table.remove(h.trips, 1) end
+  return true
+end
+
+function OS.RecordSummon(entry)
+  OS.EnsureDB()
+  local h = OS.db.history
+  if type(h) ~= "table" then h = { rides = 0, summons = 0, ratings = {}, trips = {} }; OS.db.history = h end
+  h.summons = math.floor(OS.Num(h.summons, 0)) + 1
+  return h.summons
+end
+
+function OS.RecordRating(driverOrRiderName, stars, role)
+  local k = OS.Key(driverOrRiderName)
+  local st = math.floor(OS.Num(stars, 0))
+  if k == "" or st < 1 or st > 5 then return false end
+  OS.EnsureDB()
+  local h = OS.db.history
+  if type(h) ~= "table" then h = { rides = 0, summons = 0, ratings = {}, trips = {} }; OS.db.history = h end
+  if type(h.ratings) ~= "table" then h.ratings = {} end
+  local bucketKey = (role == "received" and "rx:" or "") .. k
+  local r = h.ratings[bucketKey]
+  if type(r) ~= "table" then r = { count = 0, sum = 0, last = 0, at = 0 } end
+  r.count = math.floor(OS.Num(r.count, 0)) + 1
+  r.sum = math.floor(OS.Num(r.sum, 0)) + st
+  r.last = st
+  r.at = OS.Epoch()
+  h.ratings[bucketKey] = r
+  return true
 end
 
 function OS.Print(msg)

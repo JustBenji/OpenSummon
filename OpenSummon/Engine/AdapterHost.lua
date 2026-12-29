@@ -603,6 +603,15 @@ function Host.SendSummonAccepted(adapterId, target, reqId)
   return false, "no_adapter"
 end
 
+function Host.SendRating(adapterId, target, reqId, stars)
+  local a = PickSendAdapter(adapterId)
+  if a and type(a.SendRating) == "function" then
+    local ok, res, err = pcall(a.SendRating, a, target, reqId, stars)
+    return ok and res and true or false, err
+  end
+  return false, "no_adapter"
+end
+
 -- Inbound ride event routing.
 function Host.OnIncomingRequest(adapterId, req)
   if type(req) ~= "table" then

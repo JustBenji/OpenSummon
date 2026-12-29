@@ -466,6 +466,10 @@ end
 
 function Bridge:SendLanded(target, reqId) return SendWhisper(target, "L", { reqId }) end
 function Bridge:SendSummonAccepted(target, reqId) return SendWhisper(target, "Y", { reqId }) end
+function Bridge:SendRating(target, reqId, stars)
+  local st = math.max(1, math.min(5, math.floor(OS.Num(stars, 0))))
+  return SendWhisper(target, "T", { reqId, tostring(st) })
+end
 
 function Bridge:Stats()
   return {
@@ -615,6 +619,8 @@ function Bridge.HandleMessage(message, dist, sender, chanName)
       hostRef.OnRideEvent(Bridge.id, { kind = "L", id = reqId, from = who })
     elseif kind == "Y" then
       hostRef.OnRideEvent(Bridge.id, { kind = "Y", id = reqId, from = who })
+    elseif kind == "T" then
+      hostRef.OnRideEvent(Bridge.id, { kind = "T", id = reqId, from = who, stars = math.floor(OS.Num(f[2], 0)) })
     else
       Bridge.stats.dropped = Bridge.stats.dropped + 1
     end

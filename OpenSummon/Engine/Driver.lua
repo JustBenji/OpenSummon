@@ -23,6 +23,7 @@ Driver.pendingSummonReqId = nil
 Driver.pendingSummonAt = 0
 Driver.castingReqId = nil
 Driver.lastSummonCastAt = 0
+Driver.tradeState = { open = false, reqId = nil, rider = nil, riderKey = "", expected = 0, offered = 0 }
 
 -- Secret-safe group/roster wrappers.
 local function SafeBoolCall(fn, ...)
@@ -216,6 +217,14 @@ function Driver.ScanRoster()
 
   Driver.rosterKeys = roster
   PrunePendingInvites()
+
+  -- Advance invited/accepted riders to "joined" once present in our group roster.
+  for i = 1, #Driver.queue do
+    local e = Driver.queue[i]
+    if roster[e.key] and (e.stage == "invited" or e.stage == "accepted" or e.stage == "queued") then
+      e.stage = "joined"
+    end
+  end
 
   if OS.db and OS.db.driver and type(OS.db.driver.crew) == "table" then
     local crew = OS.db.driver.crew
@@ -792,6 +801,7 @@ function Driver.MarkDone(reqId)
   if Driver.castingReqId == entry.id then
     Driver.castingReqId = nil
   end
+  if OS.RecordSummon then OS.RecordSummon(entry) end
   table.remove(Driver.queue, idx)
   BroadcastQueuePositions()
   if Driver.IsBroadcasting() then
@@ -801,35 +811,170 @@ function Driver.MarkDone(reqId)
   return true
 end
 
--- Incoming request & event wiring.
-OS.On("RIDE_REQUEST", function(req)
-  if type(req) ~= "table" or not req.id or not req.rider then
-    return
+function Driver.OnThanksClicked(reqId)
+  local entry = ResolveEntry(reqId)
+  if not entry then return false, "no_entry" end
+  return Driver.MarkDone(entry.id)
+end
+
+-- Unified 1-button state machine for OpenSummonCastButton (docked in Drive & floating Mini-HUD).
+function Driver.NextButtonPlan(macroBuilder)
+  OS.EnsureDB()
+  local dCfg = OS.db.driver or {}
+  local kw = OS.Sanitize(dCfg.whisperKeyword or "summon", 20)
+  if kw == "" then kw = "summon" end
+  local sh = Driver.GetShift()
+
+  if Driver.state == "closed" then
+    return { mode = "idle", title = "Unavailable", sub = "Click Available to start taking riders", macro = "", reqId = nil }
   end
-  local rawRider = OS.FullName(req.rawRider or req.rider)
-  local riderKey = OS.Key(rawRider)
-  if riderKey == "" then
-    return
+  if Driver.state == "paused" then
+    local reason = Driver.pauseReason and (" (" .. Driver.pauseReason .. ")") or ""
+    return { mode = "wait", title = "Paused" .. reason, sub = "No new invites - click Resume", macro = "", reqId = nil }
   end
 
-  -- Check blocklist FIRST and drop silently (zero reply).
+  local q = Driver.queue
+  local paidE, joinedE, summonE, portalE, arrivedE, invitedE, queuedE
+  for i = 1, #q do
+    local e = q[i]
+    local st = OS.Str(e.stage, e.status)
+    if st == "paid" and not paidE then paidE = e
+    elseif (st == "joined" or (Driver.rosterKeys[e.key] and (st == "invited" or st == "accepted" or st == "queued"))) and not joinedE then joinedE = e
+    elseif st == "summoning" and not summonE then summonE = e
+    elseif (st == "portal" or st == "summon_accepted") and not portalE then portalE = e
+    elseif st == "arrived" and not arrivedE then arrivedE = e
+    elseif st == "invited" and not invitedE then invitedE = e
+    elseif (st == "queued" or st == "accepted" or e.status == "pending") and not queuedE then queuedE = e end
+  end
+
+  if paidE then
+    local thanks = OS.FormatTemplate(OS.Str(dCfg.thanksText, "Thanks for riding with OpenSummons!"), {
+      rider = paidE.rider, driver = OS.PlayerName(), dest = sh.dest or "", price = paidE.price or 0,
+    }, 180)
+    local lines = {}
+    if thanks ~= "" then lines[#lines + 1] = "/w " .. (paidE.rawRider or paidE.rider) .. " " .. thanks end
+    if dCfg.autoKickAfterThanks ~= false and IsInGroupSafe() and CanInviteOrManage(true) and Driver.FindUnitToken(paidE.rawRider or paidE.rider) then
+      lines[#lines + 1] = "/uninvite " .. (paidE.rawRider or paidE.rider)
+    end
+    local macro = table.concat(lines, "\n")
+    if #macro > 255 then macro = OS.TruncUtf8(macro, 255) end
+    return {
+      mode = "thanks",
+      title = "Thank " .. OS.TruncUtf8(paidE.rider, 20) .. " & Finish",
+      sub = "Click: whispers thanks & finishes ride",
+      macro = macro,
+      reqId = paidE.id,
+    }
+  end
+
+  if Driver.tradeState and Driver.tradeState.open and Driver.tradeState.reqId then
+    local te = FindEntry(Driver.tradeState.reqId)
+    if te then
+      local offStr = OS.FormatMoney(Driver.tradeState.offered, "0c")
+      local expStr = OS.FormatMoney(te.price, "0c")
+      return {
+        mode = "wait",
+        title = OS.TruncUtf8(te.rider, 18) .. " is trading",
+        sub = "Offered " .. offStr .. " / " .. expStr .. " - click Trade in game window",
+        macro = "",
+        reqId = te.id,
+      }
+    end
+  end
+
+  if joinedE then
+    local mac = type(macroBuilder) == "function" and macroBuilder(joinedE) or ""
+    return {
+      mode = "summon",
+      title = "Summon: " .. OS.TruncUtf8(joinedE.rider, 22),
+      sub = "Click: dismounts, targets & casts Ritual of Summoning",
+      macro = mac,
+      reqId = joinedE.id,
+    }
+  end
+  if summonE then
+    return {
+      mode = "wait",
+      title = "Summoning " .. OS.TruncUtf8(summonE.rider, 22),
+      sub = "Your crew clicks the portal",
+      macro = "",
+      reqId = summonE.id,
+    }
+  end
+  if portalE then
+    return {
+      mode = "wait",
+      title = "Summon sent to " .. OS.TruncUtf8(portalE.rider, 20),
+      sub = "Waiting for rider to accept summon",
+      macro = "",
+      reqId = portalE.id,
+    }
+  end
+  if arrivedE then
+    return {
+      mode = "wait",
+      title = "Waiting for " .. OS.TruncUtf8(arrivedE.rider, 18) .. "'s " .. OS.FormatMoney(arrivedE.price),
+      sub = "Rider will trade you",
+      macro = "",
+      reqId = arrivedE.id,
+    }
+  end
+  if invitedE then
+    -- Keep cast macro armed while invited so roster-lagged clicks still summon smoothly.
+    local mac = type(macroBuilder) == "function" and macroBuilder(invitedE) or ""
+    return {
+      mode = "summon",
+      title = "Invited " .. OS.TruncUtf8(invitedE.rider, 22),
+      sub = "Waiting to join group (click once joined to summon)",
+      macro = mac,
+      reqId = invitedE.id,
+    }
+  end
+  if queuedE then
+    return {
+      mode = "invite",
+      title = "Invite " .. OS.TruncUtf8(queuedE.rider, 22),
+      sub = "Click to invite rider into group",
+      macro = "",
+      reqId = queuedE.id,
+    }
+  end
+
+  return {
+    mode = "idle",
+    title = "Available - waiting for riders",
+    sub = OS.FormatMoney(sh.price) .. " to " .. OS.Str(sh.dest, "") .. " - whisper word: " .. kw,
+    macro = "",
+    reqId = nil,
+  }
+end
+
+local function EnqueueAndMaybeAutoInvite(req)
+  local rawRider = OS.FullName(req.rawRider or req.rider)
+  local riderKey = OS.Key(rawRider)
+  if riderKey == "" then return false end
   if OS.Block and OS.Block.IsBlocked(rawRider, "rider") then
     OS.EnsureDB()
     OS.db.stats.blockedDrops = (OS.db.stats.blockedDrops or 0) + 1
-    return
+    return false
   end
-
   if Driver.state == "closed" then
-    OS.AdapterHost.SendDecline(req.adapterId, rawRider, req.id, "closed")
-    return
+    if req.adapterId and req.adapterId ~= "whisper" then
+      OS.AdapterHost.SendDecline(req.adapterId, rawRider, req.id, "closed")
+    end
+    return false
   end
   Driver.EvaluateAutoPause()
   if Driver.state == "paused" then
-    OS.AdapterHost.SendDecline(req.adapterId, rawRider, req.id, Driver.pauseReason or "busy")
-    return
+    if req.adapterId and req.adapterId ~= "whisper" then
+      OS.AdapterHost.SendDecline(req.adapterId, rawRider, req.id, Driver.pauseReason or "busy")
+    end
+    return false
   end
-  if FindEntry(req.id) then
-    return
+  if FindEntry(req.id) then return false end
+  -- Dedupe whisper requests from riders already in queue.
+  if req.adapterId == "whisper" then
+    for i = 1, #Driver.queue do if Driver.queue[i].key == riderKey then return false end end
   end
 
   Driver.cancelledKeys[riderKey] = nil
@@ -847,10 +992,47 @@ OS.On("RIDE_REQUEST", function(req)
     ts = OS.Now(),
   }
   Driver.queue[#Driver.queue + 1] = entry
-  BroadcastQueuePositions()
+  if req.adapterId and req.adapterId ~= "whisper" then BroadcastQueuePositions() end
   OS.Emit("DRIVER_CHANGED")
   OS.PlayAlert("request")
   OS.Print("New request from " .. entry.rider .. " (" .. (req.adapterId or "net") .. ")")
+
+  OS.EnsureDB()
+  if OS.db.driver and OS.db.driver.autoInvite ~= false and not OS.InCombat() and not OS.IsRestricted()
+    and CanInviteOrManage(false) and Driver.ComputeSeats() > 0 then
+    Driver.OnInviteClicked(entry.id)
+  end
+  return true
+end
+
+-- Incoming request & event wiring.
+OS.On("RIDE_REQUEST", function(req)
+  if type(req) ~= "table" or not req.id or not req.rider then return end
+  EnqueueAndMaybeAutoInvite(req)
+end)
+
+-- Whisper keyword trigger (e.g., player whispers "summon" while driver is Available).
+OS.RegisterEvent("CHAT_MSG_WHISPER", function(_, text, sender)
+  if Driver.state ~= "open" or OS.IsSecret(text) or OS.IsSecret(sender) then return end
+  OS.EnsureDB()
+  local kw = OS.Sanitize((OS.db.driver and OS.db.driver.whisperKeyword) or "summon", 20):lower()
+  if kw == "" then return end
+  local rawSender = OS.FullName(sender)
+  if rawSender == "" or OS.Key(rawSender) == OS.Key(OS.PlayerName()) then return end
+  local clean = OS.Str(text, ""):lower():gsub("[%c%p]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
+  if clean == "" then return end
+  local padded = " " .. clean .. " "
+  if not padded:find(" " .. kw .. " ", 1, true) then return end
+  local sh = Driver.GetShift()
+  EnqueueAndMaybeAutoInvite({
+    id = OS.NewId(),
+    rider = OS.CleanName(rawSender),
+    rawRider = rawSender,
+    adapterId = "whisper",
+    dest = sh.dest or "",
+    price = sh.price or 0,
+    note = "whisper",
+  })
 end)
 
 OS.On("RIDE_EVENT", function(evt)
@@ -892,6 +1074,13 @@ OS.On("RIDE_EVENT", function(evt)
   elseif evt.kind == "L" then
     entry.stage = "arrived"
     OS.Emit("DRIVER_CHANGED")
+  elseif evt.kind == "T" then
+    local st = math.floor(OS.Num(evt.stars, 0))
+    if st >= 1 and st <= 5 and OS.RecordRating then
+      OS.RecordRating(entry.rawRider or entry.rider, st, "received")
+      OS.Print(entry.rider .. " rated your summon " .. st .. "/5 stars.")
+      OS.Emit("DRIVER_CHANGED")
+    end
   end
 end)
 
@@ -1032,7 +1221,19 @@ OS.RegisterEvent("GROUP_ROSTER_UPDATE", function()
 end)
 
 -- Trade safety: NEVER call automatic trade or money APIs. Match NPC name to queued rider price.
+local function UpdateDriverTradeMoney()
+  if not Driver.tradeState.open then return end
+  if type(GetTargetTradeMoney) == "function" then
+    local ok, copper = pcall(GetTargetTradeMoney)
+    if ok and not OS.IsSecret(copper) then
+      Driver.tradeState.offered = math.max(0, math.floor(OS.Num(copper, 0)))
+      OS.Emit("DRIVER_CHANGED")
+    end
+  end
+end
+
 OS.RegisterEvent("TRADE_SHOW", function()
+  Driver.tradeState = { open = false, reqId = nil, rider = nil, riderKey = "", expected = 0, offered = 0 }
   if not Driver.IsBroadcasting() and #Driver.queue == 0 then
     return
   end
@@ -1060,10 +1261,40 @@ OS.RegisterEvent("TRADE_SHOW", function()
     end
   end
   if matched then
+    Driver.tradeState = { open = true, reqId = matched.id, rider = matched.rider, riderKey = matched.key, expected = matched.price, offered = 0 }
     OS.Print("Trade opened with " .. matched.rider .. ". Verify " .. OS.FormatMoney(matched.price) .. " manually before clicking Trade.")
+    OS.Emit("DRIVER_CHANGED")
   elseif #Driver.queue > 0 then
     local price = OS.db and OS.db.driver and OS.db.driver.price or 0
     local who = npcRaw and OS.CleanName(npcRaw) or "player"
     OS.Print("Trade opened with " .. who .. ". Verify " .. OS.FormatMoney(price) .. " manually before clicking Trade.")
+  end
+end)
+
+OS.RegisterEvent("TRADE_MONEY_CHANGED", UpdateDriverTradeMoney)
+OS.RegisterEvent("TRADE_ACCEPT_UPDATE", UpdateDriverTradeMoney)
+OS.RegisterEvent("TRADE_TARGET_ITEM_CHANGED", UpdateDriverTradeMoney)
+OS.RegisterEvent("TRADE_CLOSED", function()
+  if Driver.tradeState.open then
+    Driver.tradeState.open = false
+    OS.Emit("DRIVER_CHANGED")
+  end
+end)
+
+OS.RegisterEvent("UI_INFO_MESSAGE", function(_, arg1, arg2)
+  local completeMsg = OS.Plain(_G.ERR_TRADE_COMPLETE)
+  if type(completeMsg) ~= "string" or completeMsg == "" then completeMsg = "Trade complete." end
+  local msgText = (type(arg2) == "string" and not OS.IsSecret(arg2)) and arg2 or ((type(arg1) == "string" and not OS.IsSecret(arg1)) and arg1 or nil)
+  if msgText == completeMsg and Driver.tradeState.reqId then
+    local entry = FindEntry(Driver.tradeState.reqId)
+    if entry then
+      entry.stage = "paid"
+      entry.paidAt = OS.Now()
+      entry.paidCopper = Driver.tradeState.offered
+      Driver.tradeState.open = false
+      Driver.tradeState.reqId = nil
+      OS.Print("Payment received from " .. entry.rider .. " — click Thank & Finish!")
+      OS.Emit("DRIVER_CHANGED")
+    end
   end
 end)

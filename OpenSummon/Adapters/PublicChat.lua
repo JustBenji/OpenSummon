@@ -14,6 +14,11 @@ local Chat = {
 }
 
 local hostRef = nil
+local repliedAt = {} -- [lowerKey] = epoch
+local whisperSentTimes = {} -- list of epoch timestamps (30/hr cap, >=8s gap)
+local WHISPER_PLAYER_COOLDOWN = 3600
+local WHISPER_GLOBAL_GAP = 8
+local WHISPER_HOURLY_MAX = 30
 
 function Chat:Init(host)
   hostRef = host
@@ -152,6 +157,86 @@ function Chat.ParseLine(msg, sender)
   return nil
 end
 
+local function DispatchWhisper(target, text)
+  local cleanWho = OS.CleanName(target)
+  local cleanMsg = OS.Sanitize(text, 220)
+  if cleanWho == "" or cleanMsg == "" then return false, "invalid" end
+  if type(C_ChatInfo) == "table" and type(C_ChatInfo.SendChatMessage) == "function" then
+    local ok = pcall(C_ChatInfo.SendChatMessage, cleanMsg, "WHISPER", nil, cleanWho)
+    if ok then Chat.stats.tx = Chat.stats.tx + 1; return true end
+  end
+  if type(_G.SendChatMessage) == "function" then
+    local ok = pcall(_G.SendChatMessage, cleanMsg, "WHISPER", nil, cleanWho)
+    if ok then Chat.stats.tx = Chat.stats.tx + 1; return true end
+  end
+  return false, "send_unavailable"
+end
+
+-- Hardware-click helper for Rider/Driver manual thanks whispers.
+function Chat.SendWhisperSafe(who, text)
+  if OS.InCombat() then return false, "combat" end
+  local cleanWho = OS.CleanName(who)
+  local cleanMsg = OS.Sanitize(text, 200)
+  if cleanWho == "" or cleanMsg == "" then return false, "invalid" end
+  return DispatchWhisper(cleanWho, cleanMsg)
+end
+
+-- Opt-in, strictly rate-limited auto-whisper back for clear public /Services demand.
+function Chat.TryWhisperBack(who, dest, destKey)
+  OS.EnsureDB()
+  local dCfg = OS.db.driver or {}
+  if not dCfg.whisperBack then return false, "disabled" end
+  if not OS.Driver or OS.Driver.state ~= "open" then return false, "not_open" end
+  if OS.InCombat() or OS.IsRestricted() then return false, "combat" end
+  if type(IsInInstance) == "function" then
+    local okInst, inInst = pcall(IsInInstance)
+    if okInst and not OS.IsSecret(inInst) and inInst then return false, "instance" end
+  end
+  if type(IsInRaid) == "function" then
+    local okRaid, inRaid = pcall(IsInRaid)
+    if okRaid and not OS.IsSecret(inRaid) and inRaid then return false, "raid" end
+  end
+
+  local clean = OS.CleanName(who)
+  local key = OS.Key(who)
+  if clean == "" or key == "" or key == OS.Key(OS.PlayerName()) then return false, "self" end
+  if OS.Block and OS.Block.IsBlocked(clean, "rider") then return false, "blocked" end
+  if OS.Driver.rosterKeys and OS.Driver.rosterKeys[key] then return false, "in_group" end
+  if hostRef and hostRef.GetDrivers then
+    local known = hostRef.GetDrivers("", true)
+    for i = 1, #known do if known[i].key == key and not known[i].readOnly then return false, "driver" end end
+  end
+
+  local shift = OS.Driver.GetShift and OS.Driver.GetShift() or {}
+  local myDest, myKey = OS.Places.Normalize(shift.dest or dCfg.dest or "")
+  if myKey == "" or destKey ~= myKey then return false, "dest_mismatch" end
+
+  local nowE = OS.Epoch()
+  if repliedAt[key] and (nowE - repliedAt[key]) < WHISPER_PLAYER_COOLDOWN then return false, "player_cd" end
+  local kept = {}
+  for i = 1, #whisperSentTimes do
+    if (nowE - whisperSentTimes[i]) < WHISPER_PLAYER_COOLDOWN then kept[#kept + 1] = whisperSentTimes[i] end
+  end
+  whisperSentTimes = kept
+  if #whisperSentTimes >= WHISPER_HOURLY_MAX then return false, "hourly_cap" end
+  if #whisperSentTimes > 0 and (nowE - whisperSentTimes[#whisperSentTimes]) < WHISPER_GLOBAL_GAP then return false, "gap" end
+
+  local kw = OS.Sanitize(dCfg.whisperKeyword or "summon", 20)
+  if kw == "" then kw = "summon" end
+  local priceStr = OS.FormatMoney(shift.price ~= nil and shift.price or dCfg.price or 0)
+  local msg = myDest .. " summon (" .. priceStr .. ") - whisper \"" .. kw .. "\" for an invite!"
+  local ok, err = DispatchWhisper(clean, msg)
+  if not ok then return false, err end
+  repliedAt[key] = nowE
+  whisperSentTimes[#whisperSentTimes + 1] = nowE
+  return true, msg
+end
+
+function Chat.ResetWhisperBackLimits()
+  repliedAt = {}
+  whisperSentTimes = {}
+end
+
 function Chat.HandleChatEvent(event, text, sender)
   if not hostRef or not hostRef.IsEnabled(Chat.id) then
     return
@@ -174,6 +259,9 @@ function Chat.HandleChatEvent(event, text, sender)
 
   if parsed.kind == "demand" then
     hostRef.ReportDemand(parsed.dest, parsed.sample, OS.Key(parsed.sender))
+    if OS.Str(event, "") == "CHAT_MSG_CHANNEL" then
+      Chat.TryWhisperBack(sender, parsed.dest, parsed.destKey)
+    end
   elseif parsed.kind == "driver" then
     hostRef.ReportDriver(Chat.id, {
       name = parsed.sender,

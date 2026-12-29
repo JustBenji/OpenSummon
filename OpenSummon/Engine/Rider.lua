@@ -738,9 +738,10 @@ function Rider.DemandGaps()
     end
   end
   for key, on in pairs(OS.db.rider.watched or {}) do
-    if on and not seen[key] and (openByPlace[key] or 0) == 0 then
-      local p = OS.Places.ByKey(key)
-      gaps[#gaps + 1] = { name = p and p.name or key, key = key, demand = 0, open = 0, watched = true }
+    local p = OS.Places.ByKey(key)
+    -- Skip stale unknown/short watched tokens (e.g. "th") when demand == 0.
+    if on and p and not seen[key] and (openByPlace[key] or 0) == 0 then
+      gaps[#gaps + 1] = { name = p.name, key = key, demand = 0, open = 0, watched = true }
     end
   end
   table.sort(gaps, function(a, b)
@@ -1023,9 +1024,81 @@ OS.RegisterEvent("UI_INFO_MESSAGE", function(_, arg1, arg2)
   if msgText == completeMsg and Rider.active and tradeState.isPeer then
     if StageRank(Rider.active.stage) < Rider.STAGE_RANK.paid then
       Rider.active.stage = "paid"
+      if not Rider.active._recorded and OS.RecordRide then
+        Rider.active._recorded = true
+        OS.RecordRide(Rider.active)
+      end
       SaveActive()
       OS.Print("Payment trade completed with " .. (tradeState.partner or Rider.active.driver) .. ".")
       OS.Emit("RIDER_CHANGED")
     end
   end
 end)
+
+function Rider.RateActive(stars)
+  local a = Rider.active
+  local st = math.floor(OS.Num(stars, 0))
+  if not a or st < 1 or st > 5 then return false end
+  a.stars = st
+  if OS.RecordRating then OS.RecordRating(a.rawDriver or a.driver, st, "given") end
+  if OS.AdapterHost and OS.AdapterHost.SendRating then
+    OS.AdapterHost.SendRating(a.adapterId, a.rawDriver or a.driver, a.id, st)
+  end
+  SaveActive()
+  OS.Print("Rated " .. a.driver .. " " .. st .. "/5 stars (saved locally).")
+  OS.Emit("RIDER_CHANGED")
+  return true
+end
+
+function Rider.ThankAndLeave()
+  local a = Rider.active
+  if not a then return false end
+  OS.EnsureDB()
+  if OS.db.rider.autoThank ~= false and not a.thanked then
+    local chat = OS.AdapterHost and OS.AdapterHost.Get("chat")
+    if chat and chat.SendWhisperSafe then
+      local tpl = OS.Str(OS.db.rider.thanksText, "Thanks for the summon!")
+      local msg = OS.FormatTemplate(tpl, { driver = a.driver, dest = a.dest, price = a.price }, 180)
+      if msg ~= "" then chat.SendWhisperSafe(a.rawDriver or a.driver, msg) end
+    end
+    a.thanked = true
+  end
+  if Rider.LeavePartyClicked then Rider.LeavePartyClicked() end
+  Rider.EndRide()
+  OS.Emit("RIDER_CHANGED")
+  return true
+end
+
+function Rider.NextButtonPlan(selectedDriver)
+  local a = Rider.active
+  if a then
+    local rank = StageRank(a.stage)
+    if Rider.pendingSummon then
+      return { kind = "summon", title = "Accept Summon to " .. OS.TruncUtf8(a.dest, 22), sub = "Click to teleport now", enabled = true }
+    end
+    if Rider.pendingInviteFrom then
+      return { kind = "invite", title = "Accept Invite from " .. OS.TruncUtf8(a.driver, 22), sub = "Click to join summoning group", enabled = true }
+    end
+    if a.stage == "arrived" then
+      return { kind = "trade", title = "Open Trade with " .. OS.TruncUtf8(a.driver, 18) .. " (" .. OS.FormatMoney(a.price) .. ")", sub = "Click to open trade & pay manually", enabled = true }
+    end
+    if rank >= Rider.STAGE_RANK.paid then
+      local lbl = a.thanked and "Finish Ride" or ("Thank " .. OS.TruncUtf8(a.driver, 18) .. " & Leave")
+      return { kind = "thanks", title = lbl, sub = "Rate your ride above or click to finish", enabled = true }
+    end
+    if a.stage == "ingroup" or rank >= Rider.STAGE_RANK.summoning then
+      return { kind = "wait", title = "In group - waiting for portal...", sub = OS.Str(a.driver, "Driver") .. " is preparing your summon", enabled = false }
+    end
+    local qTxt = OS.Num(a.queuePos, 0) > 0 and ("Q#" .. math.floor(a.queuePos) .. " - ") or ""
+    return { kind = "wait", title = "Waiting for " .. OS.TruncUtf8(a.driver, 20) .. "'s invite...", sub = qTxt .. "click Cancel above to switch", enabled = false }
+  end
+  if selectedDriver and not selectedDriver.readOnly then
+    return {
+      kind = "book",
+      title = "Request Summon: " .. OS.TruncUtf8(selectedDriver.name, 22),
+      sub = selectedDriver.dest .. " - " .. OS.FormatMoney(selectedDriver.price),
+      enabled = true,
+    }
+  end
+  return { kind = "quickbook", title = "Quick Book Summon", sub = "Books top fairly-sorted open driver", enabled = true }
+end

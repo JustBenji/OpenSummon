@@ -153,6 +153,10 @@ function Native:SendStage(target, reqId, stage, payee, crew)
 end
 function Native:SendLanded(target, reqId) return SendWhisper(target, "L", { reqId }) end
 function Native:SendSummonAccepted(target, reqId) return SendWhisper(target, "Y", { reqId }) end
+function Native:SendRating(target, reqId, stars)
+  local st = math.max(1, math.min(5, math.floor(OS.Num(stars, 0))))
+  return SendWhisper(target, "T", { reqId, tostring(st) })
+end
 
 function Native:Stats()
   return {
@@ -252,6 +256,8 @@ function Native.HandleMessage(message, dist, sender)
       hostRef.OnRideEvent(Native.id, { kind = "L", id = reqId, from = who })
     elseif kind == "Y" then
       hostRef.OnRideEvent(Native.id, { kind = "Y", id = reqId, from = who })
+    elseif kind == "T" then
+      hostRef.OnRideEvent(Native.id, { kind = "T", id = reqId, from = who, stars = math.floor(OS.Num(parts[4], 0)) })
     else
       Native.stats.dropped = Native.stats.dropped + 1
     end

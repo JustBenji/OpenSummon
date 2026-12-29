@@ -56,6 +56,7 @@ function createLuaState(initOverridesLua = "") {
       groupMembers = {},
       interactInRange = true,
       playerTradeMoney = 0,
+      targetTradeMoney = 0,
       summonTimeLeft = 120,
       summonSummoner = "Test Warlock",
       sendAddonResult = 0,
@@ -170,6 +171,7 @@ function createLuaState(initOverridesLua = "") {
     function CheckInteractDistance(unit, dist) return MockState.interactInRange end
     function InitiateTrade(unit) MockState.initiatedTrade[#MockState.initiatedTrade + 1] = unit end
     function GetPlayerTradeMoney() return MockState.playerTradeMoney end
+    function GetTargetTradeMoney() return MockState.targetTradeMoney end
     function PlaySound(id, ch) MockState.soundsPlayed[#MockState.soundsPlayed + 1] = id end
     function FlashClientIcon() MockState.flashedIcon = MockState.flashedIcon + 1 end
     function GetCursorPosition() return 100, 100 end
@@ -1324,6 +1326,143 @@ const suites = [
         assert(qAfter2 == 1, "YOU_CHANGED on same slot must not double-ping Q")
       `,
         "Async YOU_JOINED Q probe"
+      );
+    },
+  },
+  {
+    name: "11. 1-Button Ride/Drive Flows, Whisper-Back, Mini-HUD, Ratings & Inward Corners",
+    run() {
+      const L = createLuaState();
+      runLua(
+        L,
+        `
+        local OS = OpenSummon
+        OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+        OS.FireWowEvent("PLAYER_LOGIN")
+
+        -- Theme geometry: single-piece 512x32/32x512 rails covering 452x512 spans
+        local art = OS.UITheme.SKIN_ART
+        assert(art.railH[3] * art.railH[4] >= 452, "railH must span 452px unbroken")
+        assert(art.railV[3] * art.railV[4] >= 512, "railV must span 512px unbroken")
+
+        -- DemandGaps ignores stale unknown 2-char watch "th"
+        OS.db.rider.watched["th"] = true
+        local gaps = OS.Rider.DemandGaps()
+        for i = 1, #gaps do
+          assert(gaps[i].key ~= "th", "DemandGaps must ignore unknown 'th' watch")
+        end
+
+        -- Driver 1-button full lifecycle: Available -> whisper keyword -> auto-invite -> join -> summon -> trade -> paid -> thanks
+        OS.Driver.Open("Riverglades", 40000, 3)
+        local castBtn = MockState.frames["OpenSummonCastButton"]
+        local miniHud = MockState.frames["OpenSummonMiniHud"]
+        assert(castBtn ~= nil and castBtn:IsShown(), "CastButton must show when Available")
+        assert(miniHud ~= nil and miniHud:IsShown(), "MiniHud must show when main window is closed & Available")
+        assert(OS.Driver.NextButtonPlan(OS.MainWindow.BuildSummonMacro).title:find("Available", 1, true))
+
+        -- Whisper keyword enqueues and auto-invites
+        OS.FireWowEvent("CHAT_MSG_WHISPER", "hey summon please", "Whisper Rider")
+        assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].stage == "invited", "Whisper keyword must enqueue & auto-invite")
+        assert(MockState.invited[#MockState.invited] == "Whisper Rider")
+
+        -- Rider joins group -> plan switches straight to Summon
+        MockState.inGroup = true
+        MockState.groupMembers = { { unit = "party1", name = "Whisper Rider", connected = true } }
+        OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+        local pJoin = OS.Driver.NextButtonPlan(OS.MainWindow.BuildSummonMacro)
+        assert(pJoin.mode == "summon" and pJoin.title == "Summon: Whisper Rider", "Joined rider must switch button to Summon")
+
+        -- Summon cast -> portal -> arrived -> trade -> paid -> thanks
+        castBtn._scripts["PostClick"](castBtn, "LeftButton", false)
+        OS.FireWowEvent("UNIT_SPELLCAST_START", "player", "Ritual of Summoning", 698)
+        OS.FireWowEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Ritual of Summoning", 698)
+        OS.Driver.queue[1].stage = "arrived"
+        local pArr = OS.Driver.NextButtonPlan(OS.MainWindow.BuildSummonMacro)
+        assert(pArr.sub == "Rider will trade you", "Arrived stage must tell driver rider will trade")
+
+        MockState.npcName = "Whisper Rider"
+        OS.FireWowEvent("TRADE_SHOW")
+        MockState.targetTradeMoney = 40000
+        OS.FireWowEvent("TRADE_MONEY_CHANGED")
+        local pTrd = OS.Driver.NextButtonPlan(OS.MainWindow.BuildSummonMacro)
+        assert(pTrd.title:find("is trading", 1, true) and pTrd.sub:find("4g", 1, true))
+
+        OS.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+        local pPaid = OS.Driver.NextButtonPlan(OS.MainWindow.BuildSummonMacro)
+        assert(pPaid.mode == "thanks" and pPaid.title:find("Thank Whisper Rider", 1, true))
+        assert(pPaid.macro:find("/w Whisper Rider", 1, true), "Thanks macro must whisper rider")
+
+        local beforeSum = OS.db.history.summons or 0
+        castBtn._scripts["PostClick"](castBtn, "LeftButton", false)
+        assert(#OS.Driver.queue == 0 and OS.db.history.summons == beforeSum + 1, "Thanks click must finish & count summon")
+
+        -- Whisper-back opt-in + rate limit (1x/player/hr, >=8s gap, never in combat)
+        local chat = OS.AdapterHost.Get("chat")
+        chat.ResetWhisperBackLimits()
+        MockState.sentChat = {}
+        OS.db.driver.whisperBack = false
+        assert(chat.TryWhisperBack("Ask One", "Riverglades", "riverglades") == false, "Must not whisper back when OFF")
+        OS.db.driver.whisperBack = true
+        assert(chat.TryWhisperBack("Ask One", "Riverglades", "riverglades") == true, "First whisper back must send")
+        assert(#MockState.sentChat == 1 and MockState.sentChat[1].chatType == "WHISPER")
+        local okDup, errDup = chat.TryWhisperBack("Ask One", "Riverglades", "riverglades")
+        assert(not okDup and errDup == "player_cd", "Must enforce 1hr per-player cooldown")
+        local okGap, errGap = chat.TryWhisperBack("Ask Two", "Riverglades", "riverglades")
+        assert(not okGap and errGap == "gap", "Must enforce 8s global gap")
+        MockState.epoch = MockState.epoch + 10
+        MockState.combat = true
+        local okCbt, errCbt = chat.TryWhisperBack("Ask Two", "Riverglades", "riverglades")
+        assert(not okCbt and errCbt == "combat", "Must refuse whisper back in combat")
+        MockState.combat = false
+
+        -- Rider 1-button lifecycle + local 5-star rating + T~ compat packet (Zero-VIP unaffected)
+        OS.Driver.Close()
+        MockState.inGroup = false
+        MockState.groupMembers = {}
+        assert(not castBtn:IsShown() and not miniHud:IsShown(), "Closing shift must hide CastButton & MiniHud")
+        OS.AdapterHost.ReportDriver("native", {
+          name = "Fair Lock", dest = "Riverglades", price = 40000, state = "open", seats = 3, queue = 0, faction = "H"
+        })
+        assert(OS.Rider.NextButtonPlan(nil).kind == "quickbook")
+        local qbOk, qbErr = OS.Rider.QuickBook("Riverglades")
+        assert(qbOk == true, "QuickBook failed: " .. tostring(qbErr))
+        assert(OS.Rider.NextButtonPlan(nil).kind == "wait")
+        MockState.popups["PARTY_INVITE"] = {}
+        OS.FireWowEvent("PARTY_INVITE_REQUEST", "Fair Lock")
+        assert(OS.Rider.NextButtonPlan(nil).kind == "invite")
+        OS.Rider.AcceptPendingInvite()
+        MockState.inGroup = true
+        MockState.groupMembers = { { unit = "party1", name = "Fair Lock", connected = true } }
+        OS.FireWowEvent("CONFIRM_SUMMON")
+        assert(OS.Rider.NextButtonPlan(nil).kind == "summon")
+        OS.Rider.AcceptPendingSummon()
+        MockState.zone = "Riverglades"
+        OS.FireWowEvent("ZONE_CHANGED_NEW_AREA")
+        assert(OS.Rider.NextButtonPlan(nil).kind == "trade")
+
+        MockState.npcName = "Fair Lock"
+        OS.FireWowEvent("TRADE_SHOW")
+        MockState.playerTradeMoney = 40000
+        OS.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+        assert(OS.Rider.active.stage == "paid")
+        assert(OS.Rider.NextButtonPlan(nil).kind == "thanks")
+        assert(OS.db.history.rides == 1, "Paid ride must increment local history.rides")
+
+        MockState.sentAddon = {}
+        assert(OS.Rider.RateActive(5) == true)
+        assert(OS.db.history.ratings["fair lock"].sum == 5 and OS.db.history.ratings["fair lock"].count == 1)
+        local sawT = false
+        for i = 1, #MockState.sentAddon do
+          if MockState.sentAddon[i].msg:sub(1, 4) == "T~1~" then sawT = true end
+        end
+        assert(sawT, "RateActive must send T~ compat packet")
+
+        MockState.sentChat = {}
+        assert(OS.Rider.ThankAndLeave() == true)
+        assert(#MockState.sentChat == 1 and MockState.sentChat[1].chatType == "WHISPER", "ThankAndLeave must whisper thanks")
+        assert(OS.Rider.active == nil, "ThankAndLeave must finish active ride")
+      `,
+        "1-Button Ride/Drive, Whisper-Back, Mini-HUD & Ratings"
       );
     },
   },
