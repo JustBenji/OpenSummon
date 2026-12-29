@@ -1,0 +1,15 @@
+package-as: OpenSummon
+
+enable-nolib-creation: no
+
+move-folders:
+  OpenSummon/OpenSummon: OpenSummon
+
+ignore:
+  - .github
+  - .gitignore
+  - docs
+  - scripts
+  - tests
+  - FAIRNESS.md
+  - README.md
