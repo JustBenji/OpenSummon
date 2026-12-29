@@ -421,9 +421,14 @@ local function EvalSendResult(ok, res)
   return false, res == false and "failed" or tostring(res)
 end
 
+function OS.IsTestMode()
+  return (OS.db and OS.db.ui and OS.db.ui.testMode == true) and true or false
+end
+
 function OS.SendAddonMsg(prefix, msg, chatType, target)
   local payload = OS.Str(msg, "")
   if #payload == 0 or #payload > 255 then return false, "length" end
+  if OS.IsTestMode() then return true, "test_mode" end
   if OS.IsRestricted() then return false, "restricted" end
   if type(C_ChatInfo) == "table" and type(C_ChatInfo.SendAddonMessage) == "function" then
     return EvalSendResult(pcall(C_ChatInfo.SendAddonMessage, prefix, payload, chatType, target))
@@ -489,6 +494,7 @@ function OS.GetChannelIdBySubstr(substr)
 end
 
 function OS.JoinChan(channelName)
+  if OS.IsTestMode() then return 99 end
   local id = OS.GetChannelIdByName(channelName)
   if id > 0 then return id end
   if type(JoinTemporaryChannel) == "function" then
@@ -500,6 +506,7 @@ function OS.JoinChan(channelName)
 end
 
 function OS.LeaveChan(channelName)
+  if OS.IsTestMode() then return true end
   local name = OS.Str(channelName, "")
   if name == "" or type(LeaveChannelByName) ~= "function" then return false end
   local ok = pcall(LeaveChannelByName, name)
@@ -571,6 +578,7 @@ OS.DEFAULTS = {
     thanksText = "Thanks for the summon!",
     maxPrice = 0,
     lastDest = "",
+    bounty = nil,
   },
   history = {
     rides = 0,
@@ -587,7 +595,7 @@ OS.DEFAULTS = {
     blockedDrops = 0,
     wuberLiveChannel = {},
   },
-  ui = { minimapAngle = 220, point = "CENTER", x = 0, y = 0, activeTab = "ride", showMinimap = true, showMapPins = true },
+  ui = { minimapAngle = 220, point = "CENTER", x = 0, y = 0, activeTab = "ride", showMinimap = true, showMapPins = true, testMode = false },
 }
 
 local function MigrateDB(db)

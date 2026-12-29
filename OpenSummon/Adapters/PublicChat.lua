@@ -158,6 +158,10 @@ local function DispatchWhisper(target, text)
   local cleanWho = OS.CleanName(target)
   local cleanMsg = OS.Sanitize(text, 220)
   if cleanWho == "" or cleanMsg == "" then return false, "invalid" end
+  if OS.IsTestMode() then
+    OS.Print("[Test Mode] Blocked whisper to " .. cleanWho .. ": " .. OS.TruncUtf8(cleanMsg, 80))
+    return true, "test_mode"
+  end
   if type(C_ChatInfo) == "table" and type(C_ChatInfo.SendChatMessage) == "function" then
     local ok, sent = pcall(C_ChatInfo.SendChatMessage, cleanMsg, "WHISPER", nil, cleanWho)
     if ok and sent ~= false then Chat.stats.tx = Chat.stats.tx + 1; return true end
@@ -190,6 +194,10 @@ end
 
 -- Opt-in, strictly rate-limited auto-whisper back for clear public /Services demand.
 function Chat.TryWhisperBack(who, dest, destKey)
+  if OS.IsTestMode() then
+    OS.Print("[Test Mode] Blocked auto-whisper back to " .. OS.CleanName(who) .. ".")
+    return false, "test_mode"
+  end
   OS.EnsureDB()
   local dCfg = OS.db.driver or {}
   if not dCfg.whisperBack then return false, "disabled" end
@@ -303,6 +311,10 @@ function Chat.OpenWhisper(name, dest)
     and ("Hi, summon to " .. destText .. "?")
     or "Hi, summon available?"
   local text = "/w " .. clean .. " " .. prompt
+  if OS.IsTestMode() then
+    OS.Print("[Test Mode] Blocked OpenWhisper: " .. text)
+    return true, text
+  end
   if type(ChatFrame_SendTell) == "function" then
     local ok = pcall(ChatFrame_SendTell, clean)
     if ok then
@@ -332,6 +344,10 @@ end
 
 -- Strict ToS/anti-spam guard: ONLY allows posting to the "Services" channel.
 function Chat.PostServicesAd(adText, channelIdOverride)
+  if OS.IsTestMode() then
+    OS.Print("[Test Mode] Blocked /Services ad post (no chat traffic sent).")
+    return false, "test_mode"
+  end
   OS.EnsureDB()
   local restricted, reason = OS.IsRestricted()
   if restricted then

@@ -99,6 +99,10 @@ local function InviteUnitSafe(target)
   if t == "" then
     return false
   end
+  if OS.IsTestMode() then
+    OS.Print("[Test Mode] Simulated invite to " .. OS.CleanName(t) .. ".")
+    return true
+  end
   if type(C_PartyInfo) == "table" and type(C_PartyInfo.InviteUnit) == "function" then
     local ok = pcall(C_PartyInfo.InviteUnit, t)
     return ok and true or false
@@ -227,7 +231,7 @@ function Driver.ScanRoster()
     if roster[e.key] and (e.stage == "invited" or e.stage == "accepted" or e.stage == "queued") then
       e.stage = "joined"
       if e.status == "pending" then e.status = "accepted" end
-    elseif not roster[e.key] and e.stage == "joined" then
+    elseif not e._testMode and not roster[e.key] and e.stage == "joined" then
       e.stage = "accepted"
     end
   end
@@ -483,6 +487,9 @@ function Driver.Open(dest, price, seats, note)
   Driver.state = "open"
   local paused = Driver.EvaluateAutoPause()
   if not paused then OS.AdapterHost.BroadcastShift(Driver.GetShift()) end
+  if OS.IsTestMode() and OS.TestMode and type(OS.TestMode.OnDriverOpen) == "function" then
+    OS.TestMode.OnDriverOpen()
+  end
   OS.Emit("DRIVER_CHANGED")
   return Driver.state
 end
@@ -517,6 +524,9 @@ function Driver.Resume()
   Driver.state = "open"
   local paused = Driver.EvaluateAutoPause()
   if not paused then OS.AdapterHost.BroadcastShift(Driver.GetShift()) end
+  if OS.IsTestMode() and OS.TestMode and type(OS.TestMode.OnDriverOpen) == "function" then
+    OS.TestMode.OnDriverOpen()
+  end
   OS.Emit("DRIVER_CHANGED")
   return Driver.state
 end
@@ -904,13 +914,16 @@ function Driver.KickRider(reqId)
   local entry = ResolveEntry(reqId)
   if not entry then return false, "no_entry" end
   if OS.IsRestricted() then return false, "restricted" end
-  if not CanInviteOrManage(true) then
+  if not OS.IsTestMode() and not CanInviteOrManage(true) then
     OS.Print("Only the party/raid leader or assistant can remove riders.")
     return false, "not_leader"
   end
   local target = entry.rawRider or entry.rider
   local kicked = false
-  if type(UninviteUnit) == "function" then
+  if OS.IsTestMode() then
+    OS.Print("[Test Mode] Simulated kick for " .. OS.CleanName(target) .. ".")
+    kicked = true
+  elseif type(UninviteUnit) == "function" then
     kicked = pcall(UninviteUnit, target) and true or false
   elseif type(C_PartyInfo) == "table" and type(C_PartyInfo.UninviteUnit) == "function" then
     kicked = pcall(C_PartyInfo.UninviteUnit, target) and true or false
@@ -927,6 +940,13 @@ function Driver.OpenTradeWith(reqId)
   if OS.InCombat() or OS.IsRestricted() then
     OS.Print("Cannot open trade during combat.")
     return false, "combat"
+  end
+  if OS.IsTestMode() then
+    if OS.TestMode and type(OS.TestMode.SimulateTrade) == "function" then
+      return OS.TestMode.SimulateTrade(entry.id)
+    end
+    OS.Print("[Test Mode] Simulated trade with " .. OS.CleanName(entry.rider) .. ".")
+    return true
   end
   local unit = Driver.FindUnitToken(entry.rawRider or entry.rider)
   if not unit then
@@ -1035,6 +1055,7 @@ function Driver.ReachabilityStatus()
   local seats = Driver.ComputeSeats()
   local priceOk = (not wf.enabled) or (math.floor(OS.Num(sh.price, 0)) >= 5000)
   local defaultWuberChan = OS.PlayerFaction() == "A" and "WuberRideA" or "WuberRideH"
+  local defaultNativeChan = OS.PlayerFaction() == "A" and "OpenSummonA" or "OpenSummonH"
 
   local echoAt = wf.enabled and OS.Num(wf.lastOwnEchoAt, 0) or OS.Num(nf.lastOwnEchoAt, 0)
   local otherAt = wf.enabled and OS.Num(wf.lastOtherHeardAt, 0) or OS.Num(nf.lastOtherHeardAt, 0)
@@ -1043,22 +1064,36 @@ function Driver.ReachabilityStatus()
   local riderAge = Driver.lastRiderAskAt > 0 and (now - Driver.lastRiderAskAt) or nil
   local chLabel = (not wf.enabled and not nf.enabled) and "No adapters"
     or (wf.enabled and ((not priceOk and "Price < 50s") or (wf.joined and OS.Str(wf.channel, "joined") or ("not on " .. OS.Str(wf.channel, defaultWuberChan)))))
-    or (nf.joined and OS.Str(nf.channel, "joined") or ("not on " .. OS.Str(nf.channel, "OpenSummonH")))
+    or (nf.joined and OS.Str(nf.channel, "joined") or ("not on " .. OS.Str(nf.channel, defaultNativeChan)))
   local chOk = (wf.enabled and priceOk and wf.joined) or ((not wf.enabled) and nf.enabled and nf.joined)
 
+  local listedFix = (not listed) and { label = "Drive", kind = "open_drive", target = "drive" } or nil
+  local seatsFix = (listed and seats <= 0) and { label = "Drive", kind = "open_drive", target = "drive" } or nil
+  local channelFix = nil
+  if not wf.enabled and not nf.enabled then
+    channelFix = { label = "Enable", kind = "enable_nets", target = "all" }
+  elseif wf.enabled and not priceOk then
+    channelFix = { label = "Set 50s", kind = "price50s", target = "5000" }
+  elseif wf.enabled and not wf.joined then
+    channelFix = { label = "Join", kind = "join", target = OS.Str(wf.channel, defaultWuberChan) }
+  elseif (not wf.enabled) and nf.enabled and not nf.joined then
+    channelFix = { label = "Join", kind = "join", target = OS.Str(nf.channel, defaultNativeChan) }
+  end
+
   local rows = {
-    { key = "listed", label = "Listed for riders", value = listed and "Available" or (Driver.state == "paused" and "Paused" or "Unavailable"), level = listed and "ok" or (Driver.state == "paused" and "warn" or "bad") },
-    { key = "seats", label = "Seats riders see", value = seats > 0 and tostring(seats) or "0 (Full)", level = (not listed and "check") or (seats > 0 and "ok" or "bad") },
-    { key = "channel", label = wf.enabled and "Wuber channel" or "OpenSummon channel", value = chLabel, level = chOk and "ok" or "bad" },
+    { key = "listed", label = "Listed for riders", value = listed and "Available" or (Driver.state == "paused" and "Paused" or "Unavailable"), level = listed and "ok" or (Driver.state == "paused" and "warn" or "bad"), fix = listedFix },
+    { key = "seats", label = "Seats riders see", value = seats > 0 and tostring(seats) or "0 (Full)", level = (not listed and "check") or (seats > 0 and "ok" or "bad"), fix = seatsFix },
+    { key = "channel", label = wf.enabled and "Wuber channel" or "OpenSummon channel", value = chLabel, level = chOk and "ok" or "bad", fix = channelFix },
     { key = "echo", label = "Your messages come back", value = (echoAge and echoAge <= 600) and (math.floor(echoAge) .. "s ago") or "no answer", level = (echoAge and echoAge <= 600) and "ok" or "check" },
     { key = "others", label = "Other peers heard", value = (otherAge and otherAge <= 300) and (math.floor(otherAge) .. "s ago") or "not yet this shift", level = (otherAge and otherAge <= 300) and "ok" or "check" },
     { key = "rider", label = "A rider asked you", value = (riderAge and riderAge <= 900) and (math.floor(riderAge) .. "s ago") or "not yet this shift", level = (riderAge and riderAge <= 900) and "ok" or "check" },
   }
 
-  local level, summary, fixText = "check", "Checking...", nil
+  local level, summary, fixText, primaryFix = "check", "Checking...", nil, nil
   if not listed then
     level = Driver.state == "paused" and "warn" or "bad"
     summary = Driver.state == "paused" and "Paused" or "Unavailable"
+    primaryFix = listedFix
     if Driver.state == "paused" then
       local pr = Driver.pauseReason and (" (" .. Driver.pauseReason .. ")") or ""
       fixText = "Paused" .. pr .. ". Click Resume when ready."
@@ -1066,24 +1101,24 @@ function Driver.ReachabilityStatus()
       fixText = "Click Available to list for riders."
     end
   elseif not wf.enabled and not nf.enabled then
-    level, summary, fixText = "bad", "No networks", "Enable Wuber Bridge or OPENSUM in Networks."
+    level, summary, fixText, primaryFix = "bad", "No networks", "Enable Wuber Bridge or OPENSUM in Networks.", channelFix
   elseif seats <= 0 then
-    level, summary, fixText = "bad", "Group full", "Free a seat or change Seats Mode in Settings."
+    level, summary, fixText, primaryFix = "bad", "Group full", "Free a seat or change Seats Mode in Settings.", seatsFix
   elseif wf.enabled and not priceOk then
-    level, summary, fixText = "bad", "Price < 50s", "Raise price to 50s+ for Wuber visibility."
+    level, summary, fixText, primaryFix = "bad", "Price < 50s", "Raise price to 50s+ for Wuber visibility.", channelFix
   elseif wf.enabled and not wf.joined then
-    level, summary = "bad", "Not on Wuber"
+    level, summary, primaryFix = "bad", "Not on Wuber", channelFix
     fixText = "Type /join " .. OS.Str(wf.channel, defaultWuberChan)
   elseif (not wf.enabled) and nf.enabled and not nf.joined then
-    level, summary = "bad", "Not on channel"
-    fixText = "Type /join " .. OS.Str(nf.channel, OS.PlayerFaction() == "A" and "OpenSummonA" or "OpenSummonH")
+    level, summary, primaryFix = "bad", "Not on channel", channelFix
+    fixText = "Type /join " .. OS.Str(nf.channel, defaultNativeChan)
   elseif (echoAge and echoAge <= 600) and ((otherAge and otherAge <= 300) or (riderAge and riderAge <= 900)) then
     level, summary = "ok", "Visible"
   else
     level, summary = "check", "Checking"
     fixText = "Waiting for channel echo & peer proof. Click Check again."
   end
-  return { level = level, summary = summary, fixText = fixText, rows = rows }
+  return { level = level, summary = summary, fixText = fixText, primaryFix = primaryFix, rows = rows }
 end
 
 function Driver.CheckReachabilityNow()
@@ -1119,6 +1154,9 @@ function Driver.NextButtonPlan(macroBuilder, selectedReqId)
     return { mode = "wait", title = "Paused during combat", sub = "Actions resume when combat ends", macro = "", reqId = nil }
   end
 
+  if OS.IsTestMode and OS.IsTestMode() then
+    macroBuilder = function() return "" end
+  end
   local q = Driver.queue
   local paidE, joinedE, summonE, portalE, arrivedE, invitedE, queuedE
   local function Consider(e)
@@ -1525,7 +1563,7 @@ local function OnSpellcastAbort(_, unit, arg2, arg3)
     local entry = FindEntry(Driver.castingReqId)
     Driver.castingReqId = nil
     if entry and entry.stage == "summoning" then
-      entry.stage = Driver.FindUnitToken(entry.rawRider or entry.rider) and "invited" or "accepted"
+      entry.stage = Driver.FindUnitToken(entry.rawRider or entry.rider) and "joined" or "accepted"
       OS.Print("Summon failed or interrupted for " .. entry.rider .. ".")
       changed = true
     end

@@ -42,11 +42,12 @@ Theme.PALETTE = {
   successBorder = { 0.204, 0.827, 0.600, 1.0 },
   dangerBg = { 0.220, 0.086, 0.125, 0.98 },
   dangerBorder = { 0.780, 0.240, 0.340, 1.0 },
+  warnBg = { 0.285, 0.165, 0.045, 0.98 },
+  warnBorder = { 0.961, 0.620, 0.043, 1.0 },
   goldBg = { 0.290, 0.210, 0.055, 0.98 },
   goldBorder = { 0.984, 0.749, 0.141, 1.0 },
   blueBg = { 0.065, 0.180, 0.275, 0.98 },
   blueBorder = { 0.220, 0.741, 0.973, 1.0 },
-  amberBorder = { 0.961, 0.620, 0.043, 1.0 },
   slateBorder = { 0.392, 0.455, 0.545, 1.0 },
   bannerBg = { 0.094, 0.082, 0.165, 0.98 },
   voidPurple = { 0.486, 0.227, 0.929, 1.0 },
@@ -67,8 +68,6 @@ local FILL_SPEC = {
   bgFile = "Interface\\Buttons\\WHITE8X8",
   insets = { left = 6, right = 6, top = 6, bottom = 6 },
 }
-
-function Theme.GetAsset(key) return Theme.ASSETS[key] end
 
 local function PaintBackdrop(f, bg, bd)
   if not f or not f.SetBackdrop then return end
@@ -247,6 +246,93 @@ function Theme.ApplyHeader(frame)
   return hdr
 end
 
+function Theme.AttachGlowHover(btn, opts)
+  if not btn or btn._osGlowReady then return btn end
+  opts = type(opts) == "table" and opts or {}
+  local isGold = (opts.accent == "gold")
+  local glowCol = isGold and { 0.984, 0.749, 0.141 } or { 0.680, 0.360, 1.000 }
+  local rimCol = isGold and { 1.000, 0.870, 0.420 } or { 0.830, 0.620, 1.000 }
+
+  local glow = MakeTex(btn, "BACKGROUND", -1)
+  if glow then
+    glow:SetTexture("Interface\\Cooldown\\star4")
+    if glow.SetBlendMode then glow:SetBlendMode("ADD") end
+    if glow.SetVertexColor then glow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], 0.10) end
+    FillRect(glow, btn, -6, 6, 6, -6)
+    btn._osHoverGlow = glow
+  end
+
+  local rim = CreateFrame and CreateFrame("Frame", nil, btn, "BackdropTemplate") or nil
+  if rim then
+    rim:SetAllPoints(btn)
+    if rim.SetFrameLevel and btn.GetFrameLevel then rim:SetFrameLevel((btn:GetFrameLevel() or 1) + 1) end
+    PaintBackdrop(rim, { 0, 0, 0, 0 }, { rimCol[1], rimCol[2], rimCol[3], 0.18 })
+    btn._osHoverRim = rim
+  end
+
+  local hoverGoal, animT = 0, 0
+  local function ApplyFrame(t)
+    local pad = t * 3
+    local tex = btn._osSummonTex
+    if tex then
+      FillRect(tex, btn, -pad, pad, pad, -pad)
+      if tex.SetVertexColor and not btn._osDimmed then
+        local b = 1 + t * 0.18
+        tex:SetVertexColor(math.min(1, b), math.min(1, 1 + t * 0.08), math.min(1, b + t * 0.08), 1)
+      end
+    end
+    if glow then
+      local gpad = 6 + t * 8
+      FillRect(glow, btn, -gpad, gpad, gpad, -gpad)
+      if glow.SetVertexColor then
+        glow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], btn._osDimmed and 0.04 or (0.10 + t * 0.52))
+      end
+    end
+    if rim and rim.SetBackdropBorderColor then
+      rim:SetBackdropBorderColor(rimCol[1], rimCol[2], rimCol[3], btn._osDimmed and 0.08 or (0.18 + t * 0.78))
+    end
+    if btn.text then
+      btn.text:ClearAllPoints()
+      btn.text:SetPoint("CENTER", btn, "CENTER", 0, 6 + t * 1.2)
+    end
+  end
+  ApplyFrame(0)
+  btn._osHoverLevel = 0
+  btn._osGlowReady = true
+
+  if btn.HookScript then
+    btn:HookScript("OnEnter", function()
+      hoverGoal = 1
+      if btn.SetScript then
+        btn:SetScript("OnUpdate", function(_, elapsed)
+          local dt = (type(elapsed) == "number" and elapsed > 0 and elapsed < 0.25) and elapsed or 0.016
+          local step = dt / 0.12
+          if hoverGoal > animT then animT = math.min(1, animT + step)
+          elseif hoverGoal < animT then animT = math.max(0, animT - step) end
+          btn._osHoverLevel = animT
+          ApplyFrame(animT)
+          if animT == hoverGoal then btn:SetScript("OnUpdate", nil) end
+        end)
+      end
+    end)
+    btn:HookScript("OnLeave", function()
+      hoverGoal = 0
+      if btn.SetScript then
+        btn:SetScript("OnUpdate", function(_, elapsed)
+          local dt = (type(elapsed) == "number" and elapsed > 0 and elapsed < 0.25) and elapsed or 0.016
+          local step = dt / 0.12
+          if hoverGoal > animT then animT = math.min(1, animT + step)
+          elseif hoverGoal < animT then animT = math.max(0, animT - step) end
+          btn._osHoverLevel = animT
+          ApplyFrame(animT)
+          if animT == hoverGoal then btn:SetScript("OnUpdate", nil) end
+        end)
+      end
+    end)
+  end
+  return btn
+end
+
 function Theme.ApplySummonButton(btn)
   if not btn then return nil end
   if btn.SetBackdrop then btn:SetBackdrop(nil) end
@@ -271,11 +357,13 @@ function Theme.ApplySummonButton(btn)
     sub:SetText("")
     btn.sub = sub
   end
+  Theme.AttachGlowHover(btn)
   return tex
 end
 
 function Theme.SetSummonButtonDim(btn, dimmed)
   if not btn then return end
+  btn._osDimmed = dimmed and true or false
   if btn._osSummonTex and btn._osSummonTex.SetVertexColor then
     if dimmed then btn._osSummonTex:SetVertexColor(0.52, 0.46, 0.62, 1)
     else btn._osSummonTex:SetVertexColor(1, 1, 1, 1) end
@@ -320,6 +408,7 @@ function Theme.ApplyActionButton(btn, variant)
   elseif v == "gold" then bg, bd = p.goldBg, p.goldBorder
   elseif v == "blue" then bg, bd = p.blueBg, p.blueBorder
   elseif v == "danger" then bg, bd = p.dangerBg, p.dangerBorder
+  elseif v == "warn" then bg, bd = p.warnBg, p.warnBorder
   elseif v == "tabActive" then bg, bd = p.cardSelected, p.runeLavender
   elseif v == "subtle" then bg, bd = p.cardBg, p.stoneBorder end
   btn._osIsTab, btn._osVariant, btn._osBg, btn._osBorder = false, v, bg, bd

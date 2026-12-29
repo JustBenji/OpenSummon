@@ -21,6 +21,10 @@ local lastOwnEchoAt, lastOtherHeardAt, lastGlobalWhisperQAt = 0, 0, -999
 local whisperQAt = {}
 local VALID_STATES = { open = true, busy = true, paused = true, offline = true }
 
+local function IsTestMode()
+  return type(OS.IsTestMode) == "function" and OS.IsTestMode() == true
+end
+
 function Native.ResetReachProofs()
   lastOwnEchoAt, lastOtherHeardAt = 0, 0
 end
@@ -53,6 +57,7 @@ end
 
 local function SendChannel(kind, fields)
   if not hostRef or not hostRef.IsEnabled(Native.id) then return false end
+  if IsTestMode() then return true, "test_mode" end
   channelName = ChannelForFaction()
   local cid = OS.GetChannelIdByName(channelName)
   if cid <= 0 then cid = OS.JoinChan(channelName) end
@@ -64,6 +69,7 @@ end
 
 local function SendWhisper(target, kind, fields)
   if not hostRef or not hostRef.IsEnabled(Native.id) then return false, "disabled" end
+  if IsTestMode() then return true, "test_mode" end
   local clean = OS.CleanName(target)
   if clean == "" then return false, "target" end
   local ok, err = OS.SendAddonMsg(Native.prefix, Encode(kind, fields), "WHISPER", clean)
@@ -81,8 +87,10 @@ function Native:SetEnabled(on)
   if on then
     OS.RegisterPrefix(Native.prefix)
     channelName = ChannelForFaction()
-    OS.JoinChan(channelName)
-    self:Ping()
+    if not IsTestMode() then
+      OS.JoinChan(channelName)
+      self:Ping()
+    end
   else
     CancelPendingQReply()
   end
@@ -133,6 +141,17 @@ function Native:CloseShift(shift)
   CancelPendingQReply()
   lastQueuePos = {}
   return SendChannel("X", { shift and shift.dest or "" })
+end
+
+function Native:BroadcastBounty(place, copper, minsLeft)
+  if not hostRef or not hostRef.IsEnabled(Native.id) then return false, "disabled" end
+  if IsTestMode() then return true, "test_mode" end
+  local cleanPlace = OS.Sanitize(place, 32)
+  if cleanPlace == "" then return false, "invalid_place" end
+  local c = math.max(0, math.floor(OS.Num(copper, 0)))
+  local fac = OS.PlayerFaction() == "A" and "A" or "H"
+  local mins = math.max(1, math.min(60, math.floor(OS.Num(minsLeft, 30))))
+  return SendChannel("W", { cleanPlace, tostring(c), fac, tostring(mins) })
 end
 
 function Native:Ping() return SendChannel("Q", { OS.PlayerFaction(), OS.VERSION }) end
@@ -205,7 +224,7 @@ function Native.HandleMessage(message, dist, sender, chanName)
   local who, ch = OS.CleanName(rawSender), OS.Str(dist, ""):upper()
   if who == "" then Native.stats.dropped = Native.stats.dropped + 1; return end
 
-  local isBroadcast = (kind == "D" or kind == "X" or kind == "Q")
+  local isBroadcast = (kind == "D" or kind == "X" or kind == "Q" or kind == "W")
   if (isBroadcast and ch ~= "CHANNEL" and ch ~= "WHISPER") or (not isBroadcast and ch ~= "WHISPER") then
     Native.stats.dropped = Native.stats.dropped + 1
     return
@@ -219,7 +238,7 @@ function Native.HandleMessage(message, dist, sender, chanName)
   end
 
   local isSelf = (OS.Key(who) == OS.Key(OS.PlayerName()))
-  if ch == "CHANNEL" and (kind == "D" or kind == "Q") then
+  if ch == "CHANNEL" and (kind == "D" or kind == "Q" or kind == "W") then
     if isSelf then lastOwnEchoAt = OS.Now() else lastOtherHeardAt = OS.Now() end
   end
 
@@ -254,8 +273,35 @@ function Native.HandleMessage(message, dist, sender, chanName)
   elseif kind == "X" then
     Native.stats.rx = Native.stats.rx + 1
     hostRef.RemoveDriver(Native.id, who)
+  elseif kind == "W" then
+    local fac = OS.Str(parts[5], ""):upper():sub(1, 1)
+    if (fac ~= "H" and fac ~= "A") or fac ~= OS.PlayerFaction() then
+      Native.stats.dropped = Native.stats.dropped + 1
+      return
+    end
+    if OS.Block and OS.Block.IsBlocked(rawSender, "rider") then
+      Native.stats.dropped = Native.stats.dropped + 1
+      return
+    end
+    local place = OS.Sanitize(parts[3] or "", 32)
+    local rawCopper = tonumber(parts[4])
+    if place == "" or rawCopper == nil or rawCopper ~= rawCopper or rawCopper < 0 then
+      Native.stats.dropped = Native.stats.dropped + 1
+      return
+    end
+    local copper = math.floor(rawCopper)
+    local mins = math.max(1, math.min(60, math.floor(OS.Num(parts[6], 30))))
+    Native.stats.rx = Native.stats.rx + 1
+    hostRef.ReportDemand(Native.id, {
+      place = place,
+      copper = copper,
+      sender = rawSender,
+      minsLeft = mins,
+      cancel = (copper == 0),
+    })
   elseif kind == "Q" then
     Native.stats.rx = Native.stats.rx + 1
+    if IsTestMode() then return end
     if OS.Driver and OS.Driver.IsBroadcasting and OS.Driver.IsBroadcasting() then
       if not isSelf and OS.Driver.NoteRiderAsk then OS.Driver.NoteRiderAsk() end
       if ch == "WHISPER" then
@@ -341,7 +387,7 @@ OS.RegisterEvent("CHAT_MSG_ADDON", function(_, prefix, message, dist, sender, _,
 end)
 
 OS.RegisterEvent("PLAYER_LOGIN", function()
-  if OS.AdapterHost and OS.AdapterHost.IsEnabled(Native.id) then OS.JoinChan(ChannelForFaction()) end
+  if not IsTestMode() and OS.AdapterHost and OS.AdapterHost.IsEnabled(Native.id) then OS.JoinChan(ChannelForFaction()) end
 end)
 
 OS.AdapterHost.Register(Native)

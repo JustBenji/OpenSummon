@@ -13,6 +13,7 @@ Core\Init.lua
 Core\Blocklist.lua
 Core\Places.lua
 Core\FairSort.lua
+Core\TestMode.lua
 Engine\AdapterHost.lua
 Engine\Driver.lua
 Engine\Rider.lua
@@ -21,6 +22,7 @@ Adapters\WuberBridge.lua
 Adapters\PublicChat.lua
 Adapters\ExternalStubs.lua
 UI\Theme.lua
+UI\StepBar.lua
 UI\MinimapButton.lua
 UI\WorldMapPins.lua
 UI\MainWindow.lua

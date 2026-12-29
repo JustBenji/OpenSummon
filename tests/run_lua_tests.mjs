@@ -100,6 +100,12 @@ function createLuaState(initOverridesLua = "") {
         [2] = "Trade",
         [1] = "General",
       },
+      reloaded = 0,
+      loggedOut = 0,
+      mapArtLayers = nil,
+      mapArtTextures = nil,
+      worldPosFn = nil,
+      mapPosFn = nil,
       frames = {},
       textures = {},
     }
@@ -216,6 +222,22 @@ function createLuaState(initOverridesLua = "") {
           GetXY = function() return MockState.mapX, MockState.mapY end
         }
       end,
+      GetMapArtLayers = function(mapID)
+        if MockState.mapArtLayers then return MockState.mapArtLayers[mapID] or MockState.mapArtLayers end
+        return nil
+      end,
+      GetMapArtLayerTextures = function(mapID, layerIndex)
+        if MockState.mapArtTextures then return MockState.mapArtTextures[mapID] or MockState.mapArtTextures end
+        return nil
+      end,
+      GetWorldPosFromMapPos = function(mapID, pos)
+        if MockState.worldPosFn then return MockState.worldPosFn(mapID, pos) end
+        return nil
+      end,
+      GetMapPosFromWorldPos = function(contID, worldPos, mapID)
+        if MockState.mapPosFn then return MockState.mapPosFn(contID, worldPos, mapID) end
+        return nil
+      end,
     }
 
     C_FriendList = {
@@ -327,6 +349,12 @@ function createLuaState(initOverridesLua = "") {
     function ChatFrame_SendTell(target)
       MockState.tellsOpened[#MockState.tellsOpened + 1] = target
     end
+    function ReloadUI()
+      MockState.reloaded = MockState.reloaded + 1
+    end
+    function Logout()
+      MockState.loggedOut = MockState.loggedOut + 1
+    end
 
     DEFAULT_CHAT_FRAME = {
       AddMessage = function(_, line)
@@ -344,12 +372,15 @@ function createLuaState(initOverridesLua = "") {
       function t:SetTexture(path, ...) self._texture = path; MockState.textures[#MockState.textures + 1] = path end
       function t:SetColorTexture(...) self._color = { ... } end
       function t:SetVertexColor(...) end
+      function t:SetBlendMode(m) self._blend = m end
       function t:SetHorizTile() end
       function t:SetVertTile() end
-      function t:SetTexCoord(...) end
+      function t:SetTexCoord(...) self._texCoord = { ... } end
       function t:SetAlpha(a) self._alpha = a end
       function t:SetSize(w, h) self._w, self._h = w, h end
       function t:SetWidth(w) self._w = w end
+      function t:GetWidth() return self._w or 0 end
+      function t:GetHeight() return self._h or 0 end
       function t:SetHeight(h) self._h = h end
       function t:SetPoint(...) end
       function t:ClearAllPoints() end
@@ -364,7 +395,7 @@ function createLuaState(initOverridesLua = "") {
         _type = wtype,
         _name = name,
         _parent = parent,
-        _shown = false,
+        _shown = true,
         _attrs = {},
         _scripts = {},
         _hooks = {},
@@ -381,7 +412,9 @@ function createLuaState(initOverridesLua = "") {
       function w:SetHeight(b) self._h = b end
       function w:GetWidth() return self._w end
       function w:GetHeight() return self._h end
-      function w:SetPoint(...) end
+      function w:SetPoint(...) self._lastPoint = { ... } end
+      function w:SetScale(s) self._scale = s end
+      function w:GetScale() return self._scale or 1 end
       function w:SetAllPoints(...) end
       function w:ClearAllPoints() end
       function w:SetFrameStrata(s) self._strata = s end
@@ -390,6 +423,9 @@ function createLuaState(initOverridesLua = "") {
       function w:SetMovable(b) end
       function w:EnableMouse(b) end
       function w:EnableMouseWheel(b) self._mouseWheel = b end
+      function w:SetClipsChildren(b) self._clipsChildren = b end
+      function w:SetEnabled(b) self._enabled = b end
+      function w:IsEnabled() return self._enabled ~= false end
       function w:RegisterForDrag(...) end
       function w:RegisterForClicks(...) end
       function w:RegisterEvent(e) end
@@ -1466,7 +1502,8 @@ const suites = [
         OS.AdapterHost.ReportDriver("native", {
           name = "Fair Lock", dest = "Riverglades", price = 40000, state = "open", seats = 3, queue = 0, faction = "H"
         })
-        assert(OS.Rider.NextButtonPlan(nil).kind == "quickbook")
+        local idlePlan = OS.Rider.NextButtonPlan(nil)
+        assert(idlePlan.kind == "quickride_menu" and idlePlan.title == "Quick Ride Summons" and idlePlan.sub == "Select bookings with fair drivers")
         local qbOk, qbErr = OS.Rider.QuickBook("Riverglades")
         assert(qbOk == true, "QuickBook failed: " .. tostring(qbErr))
         assert(OS.Rider.NextButtonPlan(nil).kind == "wait")
@@ -1928,6 +1965,376 @@ const suites = [
         assert(not mh:IsShown() and not dr:IsShown() and not castBtn:IsShown(), "Stop Service must hide Mini HUD, Drawer, and CastButton")
       `,
         "Suite 14 Drive Setup Redesign, Mini HUD, Queue Drawer & Auto Crew Sync"
+      );
+    },
+  },
+  {
+    name: "15. Wuber Discovery, Ride Bounty, Official 947 Map, Connection Health, Test Mode & StepBar",
+    run() {
+      // 15a. Wuber discovery: no self-echo Q lock, WuberHelperData.made freshness, f[27] slot hop, K~ gossip & W~ bounty
+      const L1 = createLuaState(`
+        OpenSummonDB = {
+          schemaVersion = 2,
+          stats = {
+            wuberLiveChannel = {
+              ["EU-PvE|H"] = { name = "WuberRideH", slot = 1, ts = 1735400000 },
+            },
+          },
+        }
+        WuberHelperData = {
+          channels = {
+            ["EU-PvE"] = {
+              Horde = {
+                live = { channel = "WuberRouteH", made = 1735500000 },
+                drivers = { "Seeded Lock" },
+              },
+            },
+          },
+        }
+      `);
+      runLua(
+        L1,
+        `
+        local OS = OpenSummon
+        OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+        OS.FireWowEvent("PLAYER_LOGIN")
+
+        local wb = OS.AdapterHost.Get("wuber")
+        assert(wb.ActiveChannelName() == "WuberRouteH", "Fresher WuberHelperData.made must beat stale saved WuberRideH, got " .. tostring(wb.ActiveChannelName()))
+        assert(wb.ReachFacts().locked == false, "Startup without peer traffic must stay unlocked")
+
+        -- Self-echo Q/D on CHANNEL must update lastOwnEchoAt without locking channel
+        wb.HandleMessage("Q~1~1~~~~~~2.9.31", "CHANNEL", "Test Warlock", "WuberRouteH")
+        assert(wb.ReachFacts().locked == false, "Self-echo Q must NEVER lock channel")
+        assert(wb.ReachFacts().lastOwnEchoAt > 0, "Self-echo Q must record lastOwnEchoAt")
+
+        -- K~ gossip queues valid fresh targets (<10m), drops >=10m and self, sends whispered Q without listing unconfirmed driver
+        MockState.sentAddon = {}
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~GossipLock:2~StaleGossip:12~Test Warlock:1", "WHISPER", "Peer Source")
+        assert(#OS.AdapterHost.GetDrivers() == 0, "Unconfirmed K~ gossip target must NOT list as driver before answering D")
+        wb:WhisperDiscoveryRound(true)
+        MockState.time = MockState.time + 2
+        OS.RunTickers()
+        local sawGossipQ, sawStaleQ, sawSelfQ = false, false, false
+        for i = 1, #MockState.sentAddon do
+          local m = MockState.sentAddon[i]
+          if m.prefix == "WUBER" and m.chatType == "WHISPER" and m.msg:sub(1, 4) == "Q~1~" then
+            if m.target == "GossipLock" then sawGossipQ = true end
+            if m.target == "StaleGossip" then sawStaleQ = true end
+            if m.target == "Test Warlock" then sawSelfQ = true end
+          end
+        end
+        assert(sawGossipQ and not sawStaleQ and not sawSelfQ, "K~ gossip must whisper Q only to fresh non-self targets")
+
+        -- W~ bounty RX (valid same-faction, cross-faction dropped, copper==0 cancel) & TX
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "W~1~Everlook~20000~A~25", "CHANNEL", "Ally Rider")
+        assert(#OS.AdapterHost.GetDemand() == 0, "Cross-faction W~ bounty must be dropped")
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "W~1~Everlook~20000~H~25", "CHANNEL", "Bounty Rider")
+        local dem = OS.AdapterHost.GetDemand()
+        assert(#dem == 1 and dem[1].key == "everlook" and dem[1].maxCopper == 20000 and dem[1].bountyCount == 1, "Inbound W~ bounty must populate demand")
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "W~1~Everlook~0~H~1", "WHISPER", "Bounty Rider")
+        assert(#OS.AdapterHost.GetDemand() == 0, "Inbound W~ with copper=0 must cancel demand")
+
+        -- Seed a known Wuber driver, then TX bounty via BroadcastBounty
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "D~1~Kargath~1427~500~500~50000~summon~open~1~3~H~2.9.31~~0~1~EU-PvE~1~~~~~20~~~~~~~~~~~1~~~~~", "CHANNEL", "Known Wub")
+        MockState.sentAddon = {}
+        local okTx = wb:BroadcastBounty("Kargath", 15000, 20)
+        assert(okTx == true)
+        local sawChanW, sawWhispW = false, false
+        for i = 1, #MockState.sentAddon do
+          local m = MockState.sentAddon[i]
+          if m.prefix == "WUBER" and m.msg == "W~1~Kargath~15000~H~20" then
+            if m.chatType == "CHANNEL" then sawChanW = true
+            elseif m.chatType == "WHISPER" and m.target == "Known Wub" then sawWhispW = true end
+          end
+        end
+        assert(sawChanW and sawWhispW, "BroadcastBounty must send W~ on channel and whisper known drivers")
+      `,
+        "15a Wuber discovery, K~ gossip & W~ bounty"
+      );
+
+      // 15b. f[27] slot hop to WuberRouteH (slot 6) on fresh client starting on WuberRideH
+      const L2 = createLuaState();
+      runLua(
+        L2,
+        `
+        local OS = OpenSummon
+        OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+        OS.FireWowEvent("PLAYER_LOGIN")
+        local wb = OS.AdapterHost.Get("wuber")
+        assert(wb.ActiveChannelName() == "WuberRideH" and wb.ReachFacts().locked == false)
+
+        local f = {}
+        for i = 1, 35 do f[i] = "" end
+        f[1] = "Orgrimmar"; f[5] = "50000"; f[7] = "open"; f[10] = "H"; f[11] = "2.9.31"; f[27] = "6"
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "D~1~" .. table.concat(f, "~"), "WHISPER", "Voice Driver")
+        assert(wb.ActiveChannelName() == "WuberRouteH" and wb.ReachFacts().locked == true, "f[27]=6 must hop to WuberRouteH and lock")
+      `,
+        "15b Wuber f[27] slot hop"
+      );
+
+      // 15c. Ride Request bounty lifecycle + auto-cancel + UI + Official 947 Map + ConnectionHealth/RunFix + TestMode + StepBar
+      const L3 = createLuaState();
+      runLua(
+        L3,
+        `
+        local OS = OpenSummon
+        OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+        OS.FireWowEvent("PLAYER_LOGIN")
+        OS.MainWindow.Create()
+
+        -- 1. Ride Request bounty: RequestRideBounty / GetRideBounty / CancelRideBounty / auto-cancel
+        MockState.sentAddon = {}
+        local okB, bObj = OS.Rider.RequestRideBounty("Everlook", 25000)
+        assert(okB and bObj.place == "Everlook" and bObj.copper == 25000)
+        assert(OS.Rider.GetRideBounty().place == "Everlook")
+        local sawBountyTx = false
+        for i = 1, #MockState.sentAddon do
+          if MockState.sentAddon[i].prefix == "WUBER" and MockState.sentAddon[i].msg:sub(1, 13) == "W~1~Everlook~" then
+            sawBountyTx = true
+          end
+        end
+        assert(sawBountyTx, "RequestRideBounty must broadcast W~")
+
+        -- Open driver serving requested hub auto-cancels bounty
+        MockState.sentAddon = {}
+        OS.AdapterHost.ReportDriver("native", { name = "Ever Lock", dest = "Everlook", price = 20000, state = "open", seats = 2, faction = "H" })
+        MockState.time = MockState.time + 2
+        OS.RunTickers()
+        assert(OS.Rider.GetRideBounty() == nil, "Open driver for requested hub must auto-cancel bounty")
+        local sawCancelTx = false
+        for i = 1, #MockState.sentAddon do
+          if MockState.sentAddon[i].prefix == "WUBER" and MockState.sentAddon[i].msg == "W~1~Everlook~0~H~1" then
+            sawCancelTx = true
+          end
+        end
+        assert(sawCancelTx, "Auto-cancel must emit W~ copper=0 cancel")
+
+        -- Manual CancelRideBounty & auto-cancel on booking
+        MockState.epoch = MockState.epoch + 65
+        assert(OS.Rider.RequestRideBounty("Gadgetzan", 10000) == true)
+        assert(OS.Rider.CancelRideBounty("cancel") == true and OS.Rider.GetRideBounty() == nil)
+        MockState.epoch = MockState.epoch + 65
+        OS.AdapterHost.ReportDriver("native", { name = "Tan Lock", dest = "Gadgetzan", price = 15000, state = "paused", faction = "H" })
+        assert(OS.Rider.RequestRideBounty("Gadgetzan", 10000) == true)
+        OS.AdapterHost.ReportDriver("native", { name = "Tan Book", dest = "Gadgetzan", price = 15000, state = "busy", faction = "H" })
+        assert(OS.Rider.BookDriver({ name = "Tan Book", dest = "Gadgetzan", price = 15000, state = "busy", adapterId = "native" }) == true)
+        assert(OS.Rider.GetRideBounty() == nil, "Booking a driver must auto-cancel active bounty")
+        OS.Rider.Cancel()
+        OS.AdapterHost.ClearSightings()
+
+        -- 2. Official WoW Azeroth mapID = 947 tile loader + fallback + cropped UV projection
+        local QBM = OS.QuickBookMenu
+        assert(QBM.LoadOfficialMap() == false and QBM.usingOfficialMap == false, "Must fall back to mini_azeroth.tga when art layers unavailable")
+        assert(QBM.fallbackMapTex:IsShown(), "Fallback texture must show when art layers missing")
+
+        MockState.mapArtLayers = {
+          [947] = { { layerWidth = 1002, layerHeight = 668, tileWidth = 256, tileHeight = 256 } },
+        }
+        MockState.mapArtTextures = {
+          [947] = { 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112 },
+        }
+        assert(QBM.LoadOfficialMap() == true and QBM.usingOfficialMap == true, "Must load official 947 art tiles")
+        assert(not QBM.fallbackMapTex:IsShown(), "Fallback texture must hide when official map loaded")
+        assert(#QBM.mapTiles == 12 and QBM.mapTiles[1]:IsShown(), "Expected 12 cropped map tiles")
+        assert(QBM.canvas._clipsChildren == true, "Map canvas must set SetClipsChildren(true)")
+        assert(QBM.mapTiles[1]._texCoord ~= nil, "Edge tiles must apply SetTexCoord crop")
+
+        local cx, cy = QBM.ProjectToCroppedAzeroth(947, 0.50, 0.49)
+        assert(math.abs(cx - 0.5) < 0.001 and math.abs(cy - 0.5) < 0.001, "947 direct crop projection mismatch")
+        MockState.worldPosFn = function(mid, pos) return 1, { x = 100, y = 200 } end
+        MockState.mapPosFn = function(cid, wpos, target)
+          return target, { GetXY = function() return 0.50, 0.49 end }
+        end
+        local zx, zy = QBM.ProjectToCroppedAzeroth(1454, 0.45, 0.64)
+        assert(math.abs(zx - 0.5) < 0.001 and math.abs(zy - 0.5) < 0.001, "Zone->947 world projection mismatch")
+        assert(QBM.ProjectToCroppedAzeroth(1454, 0, 0) == nil, "0,0 must project nil")
+
+        -- 3. Ride tab cleanup & bottom Quick Ride Summons -> LIST / MAP toggles
+        local rp = OS.MainWindow.panels.ride
+        assert(rp.maxPriceBox == nil and rp.openOnlyBtn == nil and rp.gapsLabel == nil, "Removed Ride bloat controls must stay nil")
+        assert(rp.qbBtn == nil and rp.mapBtn == nil, "Top Quick Ride / Map buttons must be removed")
+        assert(rp.banner.acceptInvBtn == nil and rp.banner.acceptSumBtn == nil and rp.banner.tradeBtn == nil and rp.banner.leaveBtn == nil)
+        OS.MainWindow.ShowTab("ride")
+        assert(not rp.countLabel:GetText():find("Zero%-VIP sort"), "Must remove (Zero-VIP sort) suffix")
+        assert(rp.pingBtn.text:GetText() == "Refresh", "Ping button must be renamed to Refresh")
+        assert(rp.rideActionBtn.text:GetText() == "Quick Ride Summons", "Idle bottom CTA must say Quick Ride Summons")
+        rp.rideActionBtn._scripts["OnClick"](rp.rideActionBtn)
+        assert(OS.MainWindow.rideMode == "qb_list" and QBM.topBar:IsShown(), "Clicking Quick Ride Summons must open LIST/MAP topBar")
+        QBM.mapModeBtn._scripts["OnClick"](QBM.mapModeBtn)
+        assert(OS.MainWindow.rideMode == "qb_map" and QBM.mapWrap:IsShown())
+        QBM.driversModeBtn._scripts["OnClick"](QBM.driversModeBtn)
+        assert(OS.MainWindow.rideMode == "drivers")
+
+        -- 4. Header Connection icon (green/orange/red) + OpenSummonReachModal per-row Fix + RunFix
+        local connBtn = OS.MainWindow.connBtn
+        assert(connBtn ~= nil, "Header UI.connBtn must exist")
+        -- Initially loading ("..") because no peers heard yet
+        OS.MainWindow.RefreshConnectionBadge()
+        assert(connBtn.text:GetText() == "..", "Expected '..' orange loading badge, got " .. connBtn.text:GetText())
+
+        -- Disable both networks -> red "!" error badge + modal Fix button
+        OS.AdapterHost.SetEnabled("native", false)
+        OS.AdapterHost.SetEnabled("wuber", false)
+        OS.MainWindow.RefreshConnectionBadge()
+        assert(connBtn.text:GetText() == "!", "Disabled nets must show red '!' badge")
+        OS.MainWindow.ToggleReachModal()
+        local modal = OS.MainWindow.reachModal
+        assert(modal ~= nil and modal:IsShown() and modal.rows[1].fixBtn:IsShown(), "Reach modal must show per-row Fix button")
+        assert(OS.AdapterHost.RunFix({ kind = "enable_nets", target = "all" }) == true)
+        assert(OS.AdapterHost.IsEnabled("native") and OS.AdapterHost.IsEnabled("wuber"), "RunFix enable_nets must enable both adapters")
+
+        -- Leave Wuber channel -> join fix; low driver price -> price50s fix
+        MockState.channels["WuberRideH"] = nil
+        MockState.channelById[8] = nil
+        assert(OS.AdapterHost.RunFix({ kind = "join", target = "WuberRideH" }) == true)
+        assert(MockState.channels["WuberRideH"] ~= nil, "RunFix join must join WuberRideH")
+        OS.Driver.Open("Orgrimmar", 1000, 3, "")
+        local hLow = OS.AdapterHost.ConnectionHealth()
+        assert(hLow.level == "error" and hLow.primaryFix.kind == "price50s", "Low price must surface price50s fix")
+        assert(OS.AdapterHost.RunFix(hLow.primaryFix) == true and OS.Driver.GetShift().price == 5000, "RunFix price50s must raise price to 50s")
+        OS.Driver.Close()
+
+        -- Peer Wuber beacon locks Wuber channel + adds driver sighting -> green "OK" badge
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "D~1~Orgrimmar~1454~452~638~50000~summon~open~1~3~H~2.9.31~~0~1~EU-PvE~1~~~~~20~~~~~~~~~~~1~~~~~", "CHANNEL", "Live Peer")
+        OS.MainWindow.RefreshConnectionBadge()
+        assert(connBtn.text:GetText() == "OK", "Live sighting must show green 'OK' badge, got " .. connBtn.text:GetText())
+        modal:Hide()
+        OS.AdapterHost.ClearSightings()
+
+        -- 5. Test Mode: zero outbound traffic, synthetic drivers across 5 hubs, simulated rider & driver, clean wipe
+        MockState.sentAddon, MockState.sentChat, MockState.joinedAttempts, MockState.invited, MockState.initiatedTrade = {}, {}, {}, {}, {}
+        local sp = OS.MainWindow.panels.settings
+        assert(sp.testModeBtn ~= nil, "Settings must include testModeBtn")
+        sp.testModeBtn._scripts["OnClick"](sp.testModeBtn)
+        assert(OS.IsTestMode() == true, "Clicking testModeBtn must enable Test Mode")
+        assert(OS.MainWindow.testBadge:IsShown(), "Header [TEST] badge must show")
+        local tmDrivers = OS.AdapterHost.GetDrivers("", true, 0)
+        local tmHubs = {}
+        for i = 1, #tmDrivers do tmHubs[tmDrivers[i].destKey or tmDrivers[i].dest] = true end
+        local hubCount = 0
+        for _ in pairs(tmHubs) do hubCount = hubCount + 1 end
+        assert(#tmDrivers >= 6 and hubCount == 5, "Expected >=6 synthetic drivers across 5 hubs, got " .. #tmDrivers .. " across " .. hubCount)
+
+        -- Zero outbound calls during Test Mode Ping, Bounty, Rider QuickRide, Driver Open/Invite/Trade
+        OS.AdapterHost.PingAll(true)
+        assert(OS.Rider.RequestRideBounty("Everlook", 20000) == true)
+        OS.Rider.CancelRideBounty("cancel")
+        assert(OS.Rider.QuickRideLocation("orgrimmar", 15000) == true)
+        assert(OS.Rider.active and OS.Rider.active._testMode == true)
+        assert(OS.TestMode.SimulateAccept() == true and OS.Rider.active.stage == "ingroup")
+        assert(OS.TestMode.SimulateSummon() == true and OS.Rider.active.stage == "summon_accepted")
+        assert(OS.TestMode.SimulateTrade() == true and OS.Rider.active.stage == "paid")
+
+        OS.Driver.Open("Orgrimmar", 15000, 3, "")
+        assert(#OS.Driver.queue == 1 and OS.Driver.queue[1]._testMode == true, "Test Mode Driver.Open must seed synthetic Test Rider")
+        local tmReqId = OS.Driver.queue[1].id
+        assert(OS.Driver.OnInviteClicked(tmReqId) == true)
+        assert(#MockState.sentAddon == 0 and #MockState.sentChat == 0 and #MockState.joinedAttempts == 0 and #MockState.invited == 0 and #MockState.initiatedTrade == 0,
+          "Test Mode MUST produce ZERO outbound addon/chat/join/invite/trade calls")
+        OS.Driver.Close()
+
+        sp.testModeBtn._scripts["OnClick"](sp.testModeBtn)
+        assert(OS.IsTestMode() == false, "Clicking testModeBtn again must disable Test Mode")
+        assert(not OS.MainWindow.testBadge:IsShown(), "Header [TEST] badge must hide on disable")
+        assert(#OS.AdapterHost.GetDrivers("", true, 0) == 0, "Disabling Test Mode must wipe synthetic drivers")
+        assert(OS.Rider.active == nil, "Disabling Test Mode must wipe synthetic active ride")
+
+        -- 6. OS.StepBar: Rider 5-step + Driver 5-step progression + b.stepBar + mh.stepBar
+        local SB = OS.StepBar
+        local rs2, _ = SB.RiderStep({ stage = "ingroup", price = 50000 })
+        local rs3, _ = SB.RiderStep({ stage = "summon_accepted", price = 50000 })
+        local rs4, _ = SB.RiderStep({ stage = "arrived", price = 50000 })
+        local rs5Free, capFree = SB.RiderStep({ stage = "arrived", price = 0 })
+        assert(rs2 == 2 and rs3 == 3 and rs4 == 4 and rs5Free == 5 and capFree:find("Free ride", 1, true), "RiderStep mapping mismatch")
+
+        local ds2, _ = SB.DriverStep({ id = "AaBbCc", stage = "invited", price = 50000 }, nil)
+        local ds3, _ = SB.DriverStep({ id = "AaBbCc", stage = "joined", price = 50000 }, nil)
+        local ds4, _ = SB.DriverStep({ id = "AaBbCc", stage = "arrived", price = 50000 }, { open = true, reqId = "AaBbCc" })
+        local ds5Free, _ = SB.DriverStep({ id = "AaBbCc", stage = "arrived", price = 0 }, nil)
+        assert(ds2 == 2 and ds3 == 3 and ds4 == 4 and ds5Free == 5, "DriverStep mapping mismatch")
+
+        -- Mounted b.stepBar & mh.stepBar (182px MiniHud, 452px Settings)
+        OS.AdapterHost.ReportDriver("native", { name = "Step Lock", dest = "Orgrimmar", price = 50000, state = "open", seats = 2, faction = "H" })
+        OS.Rider.BookDriver({ name = "Step Lock", dest = "Orgrimmar", price = 50000, state = "open", adapterId = "native" })
+        OS.MainWindow.ShowTab("ride")
+        assert(rp.banner.stepBar ~= nil and rp.banner.stepBar:IsShown() and rp.banner.stepBar.currentStep == 1, "b.stepBar must render active ride step")
+        OS.Rider.Cancel()
+
+        OS.Driver.Open("Orgrimmar", 50000, 3, "")
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~SbTest~Orgrimmar~50000~0~0~0.2.0", "WHISPER", "Step Rider")
+        local mh = OS.MainWindow.miniHud
+        assert(mh:GetHeight() == 182 and mh.stepBar ~= nil and mh.stepBar:IsShown(), "MiniHud must be 182px with mh.stepBar")
+        assert(mh.stepBar.currentStep >= 1, "mh.stepBar must reflect active queue step")
+        OS.Driver.Close()
+
+        assert(sp.testModeBtn ~= nil, "Settings must include testModeBtn")
+
+        -- 7. Wave 2 fixes + WorldMapPins offset/OpenMapAPI/no-seats-badge/glow + Big CTA glow hover
+        assert(rp.rideActionBtn._osGlowReady == true, "Quick Ride Summons button must have glow hover")
+        assert(OS.MainWindow.panels.drive.startServiceBtn._osGlowReady == true, "Start Summon Service button must have glow hover")
+        assert(MockState.frames["OpenSummonCastButton"]._osGlowReady == true, "Mini HUD 1-button must have glow hover")
+
+        -- TestMode emits TESTMODE_CHANGED, wipes activeByChar & _testMode bounty, zeroes CastButton macrotext
+        local tmEvents = 0
+        OS.On("TESTMODE_CHANGED", function() tmEvents = tmEvents + 1 end)
+        OS.TestMode.SetEnabled(true)
+        assert(tmEvents == 1, "TestMode.SetEnabled(true) must emit TESTMODE_CHANGED")
+        OS.Driver.Open("Orgrimmar", 50000, 3, "")
+        assert(MockState.frames["OpenSummonCastButton"]:GetAttribute("macrotext") == "", "CastButton macrotext must stay empty in Test Mode")
+        OS.Driver.Close()
+        OS.Rider.RequestRideBounty("Everlook", 10000)
+        assert(OS.db.rider.bounty and OS.db.rider.bounty._testMode == true, "Test Mode bounty must carry _testMode tag")
+        OS.Rider.active = nil
+        OS.db.rider.activeByChar = { ["alt-eu-pve"] = { driver = "Testlock Alpha", _testMode = true } }
+        OS.TestMode.SetEnabled(false)
+        assert(tmEvents == 2, "TestMode.SetEnabled(false) must emit TESTMODE_CHANGED")
+        assert(OS.db.rider.activeByChar["alt-eu-pve"] == nil, "activeByChar synthetic rides must wipe even when Rider.active is nil")
+        assert(OS.db.rider.bounty == nil, "Test Mode bounty must wipe on OFF")
+
+        -- RunFix enable_nets blocked during combat
+        MockState.combat = true
+        local okEn, errEn = OS.AdapterHost.RunFix({ kind = "enable_nets", target = "all" })
+        assert(not okEn and errEn == "combat", "RunFix enable_nets must block in combat")
+        MockState.combat = false
+
+        -- WorldMapPins: no seats badge, /pinScale SetPoint math, OpenMapAPI stitched support, glow hover
+        local fakeChild = CreateFrame("Frame", nil, UIParent)
+        fakeChild:SetSize(1000, 500)
+        fakeChild:SetScale(0.5)
+        WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent)
+        WorldMapFrame.ScrollContainer = { Child = fakeChild }
+        WorldMapFrame.GetMapID = function() return 1454 end
+        WorldMapFrame:Show()
+        OS.AdapterHost.ClearSightings()
+        OS.AdapterHost.ReportDriver("native", { name = "Pin Lock", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.4, price = 30000, state = "open", seats = 7, faction = "H" })
+        OS.WorldMapPins.Refresh()
+        local p1 = OS.WorldMapPins.pins[1]
+        assert(p1 ~= nil and p1:IsShown(), "WorldMapPin 1 must show")
+        assert(p1.badgeBg == nil and p1.badgeText == nil, "Seats number badge must be removed")
+        -- canvasScale = 0.5 => pinScale = 2 => offset (0.5*1000)/2 = 250, -(0.4*500)/2 = -100
+        assert(p1._lastPoint[4] == 250 and p1._lastPoint[5] == -100, "Pin coords must divide by pinScale, got " .. tostring(p1._lastPoint[4]) .. "," .. tostring(p1._lastPoint[5]))
+        assert(p1.glow ~= nil and p1.priceShadow ~= nil and p1.priceSpec ~= nil, "Prettier price pill & glow halo must exist")
+        p1._scripts["OnEnter"](p1)
+        assert(p1._hoverGoal == 1, "Pin hover OnEnter must animate glow & grow")
+        p1._scripts["OnUpdate"](p1, 0.2)
+        assert(p1._hoverLevel == 1 and p1.icon:GetWidth() > 26, "Pin icon must grow slightly on hover")
+        p1._scripts["OnLeave"](p1)
+        assert(p1._hoverGoal == 0, "Pin hover OnLeave must reverse animation")
+        -- OpenMapAPI stitched projection
+        OpenMapAPI = {
+          IsStitched = function() return true end,
+          WorldFromMap = function(mid, x, y) return 0.3, 0.6 end,
+          MapFromWorld = function(smid, u, v) return 0.25, 0.5 end,
+          ArtTopLevel = function() return 400 end,
+        }
+        OS.WorldMapPins.Refresh()
+        assert(p1._lastPoint[4] == 125 and p1._lastPoint[5] == -125, "Stitched OpenMapAPI projection must apply")
+        assert(p1:GetFrameLevel() >= 410, "OpenMapAPI ArtTopLevel must raise pin frame level")
+        OpenMapAPI = nil
+        WorldMapFrame = nil
+      `,
+        "15c Ride Bounty, Official 947 Map, ConnectionHealth/RunFix, Test Mode & StepBar"
       );
     },
   },

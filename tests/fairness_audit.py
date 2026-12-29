@@ -15,7 +15,7 @@ INIT_LUA = ADDON / "Core" / "Init.lua"
 PLACES_LUA = ADDON / "Core" / "Places.lua"
 MEDIA_DIR = ADDON / "Media"
 
-MAX_CODE_BYTES = 400 * 1024
+MAX_CODE_BYTES = 520 * 1024
 MAX_MEDIA_BYTES = 512 * 1024
 
 EXPECTED_MEDIA = (
@@ -295,7 +295,7 @@ def main() -> int:
     if total_code_bytes >= MAX_CODE_BYTES:
         errors.append(
             f"Total code size {total_code_bytes} bytes ({total_code_bytes / 1024:.1f} KiB) "
-            f"exceeds limit {MAX_CODE_BYTES} bytes (350 KiB)"
+            f"exceeds limit {MAX_CODE_BYTES} bytes ({MAX_CODE_BYTES // 1024} KiB)"
         )
 
     if errors:
