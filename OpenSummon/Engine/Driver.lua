@@ -16,6 +16,7 @@ Driver.manualPauseReason = nil
 Driver.autoPausedReason = nil
 Driver.queue = {}
 Driver.crewOnline = {}
+Driver.crewStatus = {} -- [key] = "group" | "online" | "offline"
 Driver.rosterKeys = {}
 Driver.pendingInvites = {} -- [riderKey] = expiresAt
 Driver.cancelledKeys = {}  -- [riderKey] = ts
@@ -232,22 +233,129 @@ function Driver.ScanRoster()
   end
 
   if OS.db and OS.db.driver and type(OS.db.driver.crew) == "table" then
-    local crew = OS.db.driver.crew
-    for i = 1, #crew do
-      local k = OS.Key(crew[i])
-      if k ~= "" then
-        local member = roster[k]
-        if member then
-          Driver.crewOnline[k] = member.online and true or false
-        else
-          Driver.crewOnline[k] = false
+    Driver.SyncCrewStatuses(false)
+  end
+
+  OS.Emit("DRIVER_CHANGED")
+  return roster
+end
+
+local lastExternalRefreshAt = 0
+local externalScanPending = false
+
+function Driver.RequestCrewExternalRefresh()
+  OS.EnsureDB()
+  local crew = OS.db and OS.db.driver and OS.db.driver.crew
+  if type(crew) ~= "table" or #crew == 0 then return false end
+  local needExternal = false
+  for i = 1, #crew do
+    local k = OS.Key(crew[i])
+    if k ~= "" and not Driver.rosterKeys[k] then needExternal = true; break end
+  end
+  if not needExternal then return false end
+  local now = OS.Now()
+  if lastExternalRefreshAt > 0 and (now - lastExternalRefreshAt) < 60 then return false end
+  lastExternalRefreshAt = now
+  if type(C_FriendList) == "table" and type(C_FriendList.ShowFriends) == "function" then
+    pcall(C_FriendList.ShowFriends)
+  end
+  if type(IsInGuild) == "function" then
+    local okG, inG = pcall(IsInGuild)
+    if okG and not OS.IsSecret(inG) and inG then
+      if type(C_GuildInfo) == "table" and type(C_GuildInfo.GuildRoster) == "function" then
+        pcall(C_GuildInfo.GuildRoster)
+      elseif type(GuildRoster) == "function" then
+        pcall(GuildRoster)
+      end
+    end
+  end
+  return true
+end
+
+local function ScanCrewExternalStatus(missingKeys)
+  local foundOnline = {}
+  local remaining = 0
+  for _ in pairs(missingKeys) do remaining = remaining + 1 end
+  if remaining == 0 then return foundOnline end
+
+  if type(C_FriendList) == "table" and type(C_FriendList.GetFriendInfo) == "function" then
+    for k, cleanName in pairs(missingKeys) do
+      if not foundOnline[k] then
+        local ok, info = pcall(C_FriendList.GetFriendInfo, cleanName)
+        if ok and not OS.IsSecret(info) and type(info) == "table" then
+          local conn = info.connected
+          if not OS.IsSecret(conn) and conn == true then
+            foundOnline[k] = true
+            remaining = remaining - 1
+          end
         end
       end
     end
   end
 
-  OS.Emit("DRIVER_CHANGED")
-  return roster
+  if remaining > 0 and type(IsInGuild) == "function" and type(GetNumGuildMembers) == "function" and type(GetGuildRosterInfo) == "function" then
+    local okG, inGuild = pcall(IsInGuild)
+    if okG and not OS.IsSecret(inGuild) and inGuild then
+      local okN, total = pcall(GetNumGuildMembers)
+      if okN and not OS.IsSecret(total) and type(total) == "number" and total > 0 then
+        local maxScan = math.min(math.floor(total), 1000)
+        for i = 1, maxScan do
+          -- Slot 9 is isOnline (skipping slot 8 officerNote).
+          local okR, gName, _, _, _, _, _, _, _, gOnline = pcall(GetGuildRosterInfo, i)
+          if okR and not OS.IsSecret(gName) and type(gName) == "string" and gName ~= "" then
+            local gk = OS.Key(gName)
+            if missingKeys[gk] and not foundOnline[gk] and not OS.IsSecret(gOnline) and gOnline == true then
+              foundOnline[gk] = true
+              remaining = remaining - 1
+              if remaining <= 0 then break end
+            end
+          end
+        end
+      end
+    end
+  end
+  return foundOnline
+end
+
+function Driver.SyncCrewStatuses(emitIfChanged)
+  OS.EnsureDB()
+  local crew = OS.db and OS.db.driver and OS.db.driver.crew
+  if type(crew) ~= "table" or #crew == 0 then return false end
+  local missingKeys = {}
+  local hasMissing = false
+  for i = 1, #crew do
+    local name = crew[i]
+    local k = OS.Key(name)
+    if k ~= "" and not Driver.rosterKeys[k] then
+      missingKeys[k] = OS.CleanName(name)
+      hasMissing = true
+    end
+  end
+  local extOnline = hasMissing and ScanCrewExternalStatus(missingKeys) or {}
+  local changed = false
+  for i = 1, #crew do
+    local k = OS.Key(crew[i])
+    if k ~= "" then
+      local nextStatus
+      local member = Driver.rosterKeys[k]
+      if member then
+        -- Disconnected group members stay strictly "offline" (never fall through to Friends/Guild).
+        nextStatus = member.online and "group" or "offline"
+      elseif extOnline[k] then
+        nextStatus = "online"
+      else
+        nextStatus = "offline"
+      end
+      local nextOnline = (nextStatus == "group" or nextStatus == "online")
+      if Driver.crewStatus[k] ~= nextStatus or Driver.crewOnline[k] ~= nextOnline then
+        Driver.crewStatus[k] = nextStatus
+        Driver.crewOnline[k] = nextOnline
+        changed = true
+      end
+    end
+  end
+  if changed and emitIfChanged then OS.Emit("DRIVER_CHANGED") end
+  return changed
 end
 
 function Driver.ComputeSeats()
@@ -470,6 +578,32 @@ function Driver.SetNote(note)
   OS.Emit("DRIVER_CHANGED")
 end
 
+function Driver.UpdateShiftFields(dest, price, note)
+  OS.EnsureDB()
+  local d = OS.db.driver
+  local changed = false
+  if dest ~= nil then
+    local nd = OS.Sanitize(dest, 40)
+    if nd ~= "" then
+      local norm = OS.Places.Normalize(nd)
+      if norm ~= "" and d.dest ~= norm then d.dest = norm; changed = true end
+    end
+  end
+  if price ~= nil then
+    local np = math.max(0, math.floor(OS.Num(price, 0)))
+    if d.price ~= np then d.price = np; changed = true end
+  end
+  if note ~= nil then
+    local nn = OS.Sanitize(note, 48)
+    if (d.note or "") ~= nn then d.note = nn; changed = true end
+  end
+  if changed then
+    if Driver.IsBroadcasting() then OS.AdapterHost.BroadcastShift(Driver.GetShift()) end
+    OS.Emit("DRIVER_CHANGED")
+  end
+  return changed
+end
+
 function Driver.SetSeats(seats)
   OS.EnsureDB()
   OS.db.driver.seats = math.max(0, math.min(39, math.floor(OS.Num(seats, 3))))
@@ -572,7 +706,7 @@ function Driver.EvaluateAutoPause()
   return false
 end
 
--- 3-window clicker crew helpers.
+-- 3-window clicker crew helpers (auto-synced from group roster, Friends, and Guild).
 function Driver.CrewList()
   OS.EnsureDB()
   local crew = OS.db.driver.crew
@@ -580,7 +714,8 @@ function Driver.CrewList()
   for i = 1, #crew do
     local name = crew[i]
     local key = OS.Key(name)
-    out[i] = { name = name, key = key, online = Driver.crewOnline[key] and true or false }
+    local st = Driver.crewStatus[key] or (Driver.crewOnline[key] and "online" or "offline")
+    out[i] = { name = name, key = key, status = st, online = (st == "group" or st == "online") }
   end
   return out
 end
@@ -602,12 +737,7 @@ function Driver.AddCrew(name)
     end
   end
   crew[#crew + 1] = clean
-  if IsInGroupSafe() or IsInRaidSafe() then
-    local member = Driver.rosterKeys[key]
-    Driver.crewOnline[key] = member and member.online and true or false
-  else
-    Driver.crewOnline[key] = true
-  end
+  Driver.SyncCrewStatuses(false)
   OS.Emit("DRIVER_CHANGED")
   return true
 end
@@ -620,21 +750,12 @@ function Driver.RemoveCrew(name)
     if OS.Key(crew[i]) == key then
       table.remove(crew, i)
       Driver.crewOnline[key] = nil
+      Driver.crewStatus[key] = nil
       OS.Emit("DRIVER_CHANGED")
       return true
     end
   end
   return false
-end
-
-function Driver.ToggleMyWindow(name)
-  local key = OS.Key(name)
-  if key == "" then
-    return false
-  end
-  Driver.crewOnline[key] = not Driver.crewOnline[key]
-  OS.Emit("DRIVER_CHANGED")
-  return Driver.crewOnline[key]
 end
 
 function Driver.CrewOnlineCount()
@@ -947,7 +1068,7 @@ function Driver.ReachabilityStatus()
   elseif not wf.enabled and not nf.enabled then
     level, summary, fixText = "bad", "No networks", "Enable Wuber Bridge or OPENSUM in Networks."
   elseif seats <= 0 then
-    level, summary, fixText = "bad", "Group full", "Free a seat or raise Seats in Drive."
+    level, summary, fixText = "bad", "Group full", "Free a seat or change Seats Mode in Settings."
   elseif wf.enabled and not priceOk then
     level, summary, fixText = "bad", "Price < 50s", "Raise price to 50s+ for Wuber visibility."
   elseif wf.enabled and not wf.joined then
@@ -1469,6 +1590,7 @@ OS.RegisterEvent("ZONE_CHANGED_NEW_AREA", function()
 end)
 OS.RegisterEvent("PLAYER_ENTERING_WORLD", function()
   Driver.ScanRoster()
+  Driver.RequestCrewExternalRefresh()
   Driver.EvaluateAutoPause()
 end)
 OS.RegisterEvent("GROUP_ROSTER_UPDATE", function()
@@ -1477,6 +1599,24 @@ OS.RegisterEvent("GROUP_ROSTER_UPDATE", function()
   if Driver.IsBroadcasting() and Driver.ComputeSeats() ~= prevSeats then
     OS.AdapterHost.BroadcastShift(Driver.GetShift())
   end
+end)
+local function ScheduleExternalCrewScan()
+  OS.EnsureDB()
+  local crew = OS.db and OS.db.driver and OS.db.driver.crew
+  if type(crew) ~= "table" or #crew == 0 or externalScanPending then return end
+  externalScanPending = true
+  OS.After(1, function()
+    externalScanPending = false
+    Driver.SyncCrewStatuses(true)
+  end)
+end
+OS.RegisterEvent("FRIENDLIST_UPDATE", ScheduleExternalCrewScan)
+OS.RegisterEvent("GUILD_ROSTER_UPDATE", ScheduleExternalCrewScan)
+OS.RegisterEvent("UNIT_CONNECTION", function(_, unit)
+  if OS.IsSecret(unit) or type(unit) ~= "string" then return end
+  if not (unit:match("^party%d+$") or unit:match("^raid%d+$")) then return end
+  if not (IsInGroupSafe() or IsInRaidSafe()) then return end
+  Driver.ScanRoster()
 end)
 
 -- Trade safety: NEVER call automatic trade or money APIs. Match NPC name to queued rider price.

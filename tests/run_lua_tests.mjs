@@ -56,6 +56,11 @@ function createLuaState(initOverridesLua = "") {
       isLeader = true,
       isAssist = false,
       groupMembers = {},
+      friends = {},
+      inGuild = false,
+      guildMembers = {},
+      friendRefreshes = 0,
+      guildRefreshes = 0,
       interactInRange = true,
       playerTradeMoney = 0,
       targetTradeMoney = 0,
@@ -212,6 +217,27 @@ function createLuaState(initOverridesLua = "") {
         }
       end,
     }
+
+    C_FriendList = {
+      ShowFriends = function() MockState.friendRefreshes = MockState.friendRefreshes + 1 end,
+      GetFriendInfo = function(name)
+        if not name then return nil end
+        return MockState.friends[name:lower()]
+      end,
+    }
+
+    C_GuildInfo = {
+      GuildRoster = function() MockState.guildRefreshes = MockState.guildRefreshes + 1 end,
+    }
+
+    function IsInGuild() return MockState.inGuild end
+    function GetNumGuildMembers() return #MockState.guildMembers end
+    function GetGuildRosterInfo(i)
+      local g = MockState.guildMembers[i]
+      if not g then return nil end
+      -- Slot 9 is isOnline (slot 8 is officerNote).
+      return g.name, "Member", 1, 60, "Warlock", "Orgrimmar", "", "SECRET_OFFICER_NOTE", g.online == true
+    end
 
     C_RestrictedActions = {
       IsAddOnRestrictionActive = function(code)
@@ -1785,6 +1811,123 @@ const suites = [
         assert(OS.MainWindow.rideMode == "drivers" and not OS.QuickBookMenu.listWrap:IsShown() and not OS.QuickBookMenu.mapWrap:IsShown())
       `,
         "Suite 13 4-Tier Golden Quick Ride Pool, Quick Book & Mini-Azeroth"
+      );
+    },
+  },
+  {
+    name: "14. Drive Setup Redesign, Sole Mini HUD, Queue Drawer, Combat Lock & Auto Crew Sync",
+    run() {
+      const L = createLuaState();
+      runLua(
+        L,
+        `
+        local OS = OpenSummon
+        OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+        OS.FireWowEvent("PLAYER_LOGIN")
+        OS.MainWindow.Create()
+
+        local dp = OS.MainWindow.panels.drive
+        local sp = OS.MainWindow.panels.settings
+        local mh = OS.MainWindow.miniHud
+        local dr = mh.queueDrawer
+        local castBtn = MockState.frames["OpenSummonCastButton"]
+
+        -- 1. Pure Drive setup form: zero duplicate live/bloat controls, Seats moved to Settings
+        assert(dp.startServiceBtn ~= nil and dp.currentLocBtn ~= nil and dp.wbSetupBtn ~= nil and dp.qrOptInBtn ~= nil)
+        assert(dp.openBtn == nil and dp.pauseBtn == nil and dp.closeBtn == nil, "Drive must NOT have Available/Pause/Unavailable")
+        assert(dp.seatsBox == nil and dp.seatsModeBtn == nil and dp.postAdBtn == nil and dp.queueRows == nil and dp.summonBayHint == nil)
+        assert(dp.crewRows[1].togBtn == nil, "Crew rows must NOT have manual Tog button")
+        assert(sp.seatsModeBtn ~= nil and sp.seatsBox ~= nil, "Seats Mode + Manual box must live in Settings")
+        assert(OS.Driver.ToggleMyWindow == nil, "Dead ToggleMyWindow must be removed")
+
+        -- 2. Current Location fills destination from WoW zone/subzone (and ignores empty zone)
+        MockState.zone = "Riverglades"
+        MockState.subZone = ""
+        dp.currentLocBtn._scripts["OnClick"](dp.currentLocBtn)
+        assert(dp.destBox:GetText() == "Riverglades" and OS.db.driver.dest == "Riverglades", "Current Location must set Riverglades")
+        MockState.zone = ""
+        dp.currentLocBtn._scripts["OnClick"](dp.currentLocBtn)
+        assert(dp.destBox:GetText() == "Riverglades", "Empty zone must NOT overwrite existing Destination")
+
+        -- 3. Invalid non-numeric price refused without opening free shift
+        dp.priceBox:SetText("abc")
+        dp.startServiceBtn._scripts["OnClick"](dp.startServiceBtn)
+        assert(OS.Driver.state == "closed", "Invalid price must block Start Summon Service")
+
+        -- 4. Start Summon Service hides Main Window & opens ONLY Mini HUD + CastButton (queue drawer hidden at 0)
+        OS.MainWindow.ShowTab("drive")
+        assert(OS.MainWindow.frame:IsShown() and dp.startServiceBtn.text:GetText() == "Start Summon Service")
+        dp.priceBox:SetText("1g 50s")
+        dp.noteBox:SetText("Fast lock")
+        dp.startServiceBtn._scripts["OnClick"](dp.startServiceBtn)
+        assert(OS.Driver.state == "open" and OS.db.driver.price == 15000)
+        assert(not OS.MainWindow.frame:IsShown(), "Main frame must close on Start Summon Service")
+        assert(mh:IsShown() and castBtn:IsShown(), "Mini HUD & CastButton must show")
+        assert(not dr:IsShown(), "Queue drawer must stay hidden at 0 riders")
+
+        -- 5. Setup during active shift keeps Mini HUD visible and switches CTA to Return to Mini HUD
+        mh.setupBtn._scripts["OnClick"](mh.setupBtn)
+        assert(OS.MainWindow.frame:IsShown() and OS.MainWindow.activeTab == "drive")
+        assert(dp.startServiceBtn.text:GetText() == "Return to Mini HUD")
+        assert(mh:IsShown() and castBtn:IsShown(), "Mini HUD + CastButton must remain visible while Setup is open")
+        dp.noteBox:SetText("Updated note")
+        dp.startServiceBtn._scripts["OnClick"](dp.startServiceBtn)
+        assert(not OS.MainWindow.frame:IsShown() and OS.db.driver.note == "Updated note")
+
+        -- 6. Auto Crew Sync: Friends online -> Guild online -> In Group -> DC'd offline (no fallthrough) + 20-char name
+        MockState.friends["clickeralphalongname"] = { name = "Clickeralphalongname", connected = true }
+        MockState.inGuild = true
+        MockState.guildMembers = { { name = "Guildhelper-EU-PvE", online = true } }
+        assert(OS.Driver.AddCrew("Clickeralphalongname") == true)
+        assert(OS.Driver.AddCrew("Guildhelper") == true)
+        assert(OS.Driver.AddCrew("Offlinealt") == true)
+        local cl1 = OS.Driver.CrewList()
+        assert(cl1[1].status == "online" and cl1[2].status == "online" and cl1[3].status == "offline", "Expected online/online/offline")
+        OS.MainWindow.RefreshDrive()
+        assert(dp.crewRows[1].text:GetText() == "Clickeralphalongname", "20-char name must NOT truncate to 10 chars")
+        assert(dp.crewRows[1].statusBadge:GetText():find("Online", 1, true))
+
+        -- Party join moves Clicker 1 to "group"; disconnect stays strictly "offline" even while on Friends list
+        MockState.inGroup = true
+        MockState.groupMembers = { { unit = "party1", name = "Clickeralphalongname", connected = true } }
+        OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+        assert(OS.Driver.CrewList()[1].status == "group", "Connected group member must be 'group'")
+        MockState.groupMembers[1].connected = false
+        OS.FireWowEvent("UNIT_CONNECTION", "party1", false)
+        assert(OS.Driver.CrewList()[1].status == "offline", "DC'd group member must be 'offline' (no Friends fallthrough)")
+        MockState.inGroup = false
+        MockState.groupMembers = {}
+        OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+
+        -- 7. Queue drawer shows on 1+ riders, supports 4+ via scroll, keeps Done/Trade/Kick/Block
+        local qIds = { "QRowAA", "QRowBB", "QRowCC", "QRowDD" }
+        for i = 1, 4 do
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~" .. qIds[i] .. "~Riverglades~15000~0~0~0.2.0", "WHISPER", "Rider" .. i)
+        end
+        assert(dr:IsShown() and dr.rows[1]:IsShown() and dr.rows[3]:IsShown(), "Drawer must show 3 visible rows")
+        assert(dr.moreLabel:IsShown() and dr.moreLabel:GetText():find("1-3 of 4", 1, true))
+        dr._scripts["OnMouseWheel"](dr, -1)
+        assert(OS.MainWindow.queueScrollOffset == 1 and dr.rows[3].reqId == "QRowDD", "Scroll wheel must reach rider #4")
+        assert(dr.rows[1].btn1.text:GetText() == "Done" and dr.rows[1].btn2.text:GetText() == "Trade" and dr.rows[1].btn3.text:GetText() == "Kick")
+
+        -- 8. Combat lockdown keeps non-secure Mini HUD/Queue Drawer live, uses overlay, re-syncs cleanly after combat
+        MockState.combat = true
+        OS.FireWowEvent("PLAYER_REGEN_DISABLED")
+        assert(castBtn.combatLabel:IsShown(), "Combat overlay must show during combat")
+        assert(OS.MainWindow.castButtonDirty == true, "Combat must flag castButtonDirty")
+        MockState.shards = 2
+        OS.Emit("DRIVER_CHANGED")
+        assert(mh.shardsText:GetText():find("2 Shards", 1, true), "Mini HUD shards must still update during combat")
+        MockState.combat = false
+        OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+        assert(not castBtn.combatLabel:IsShown() and OS.MainWindow.castButtonDirty == false, "Exit combat must clear overlay & resync")
+
+        -- 9. Stop Service clears forceMiniHud and hides Mini HUD, Queue Drawer, and CastButton
+        mh.stopBtn._scripts["OnClick"](mh.stopBtn)
+        assert(OS.Driver.state == "closed" and OS.MainWindow.forceMiniHud == false)
+        assert(not mh:IsShown() and not dr:IsShown() and not castBtn:IsShown(), "Stop Service must hide Mini HUD, Drawer, and CastButton")
+      `,
+        "Suite 14 Drive Setup Redesign, Mini HUD, Queue Drawer & Auto Crew Sync"
       );
     },
   },
