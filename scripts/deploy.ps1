@@ -1,9 +1,22 @@
 # OpenSummon deploy script: mirrors OpenSummon\ to WoW Forever AddOns\OpenSummon\.
+param(
+    [string]$TargetDir = ""
+)
+
 $ErrorActionPreference = "Stop"
 
-$SourceDir = "F:\OpenSummon\OpenSummon"
-$TargetDir = "F:\Games\Blizzard\World of Warcraft\_forever_\Interface\AddOns\OpenSummon"
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+$SourceDir = Join-Path $RepoRoot "OpenSummon"
 $TocPath = Join-Path $SourceDir "OpenSummon.toc"
+
+if ([string]::IsNullOrWhiteSpace($TargetDir)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:WOW_FOREVER_ADDONS)) {
+        $TargetDir = Join-Path $env:WOW_FOREVER_ADDONS "OpenSummon"
+    } else {
+        $TargetDir = "C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\OpenSummon"
+    }
+}
+$TargetDir = $TargetDir.TrimEnd('\', '/')
 
 if (-not (Test-Path $SourceDir)) {
     throw "Source folder missing: $SourceDir"
@@ -13,8 +26,11 @@ if (-not (Test-Path $TocPath)) {
 }
 
 $AddOnsParent = Split-Path -Parent $TargetDir
-if (-not (Test-Path $AddOnsParent)) {
-    throw "WoW Forever AddOns folder missing: $AddOnsParent"
+if ([string]::IsNullOrWhiteSpace($AddOnsParent) -or -not (Test-Path $AddOnsParent)) {
+    throw "WoW Forever AddOns folder not found: $AddOnsParent. Pass -TargetDir `"<WoW>\_forever_\Interface\AddOns\OpenSummon`" or set `$env:WOW_FOREVER_ADDONS."
+}
+if ((Split-Path -Leaf $TargetDir) -ne "OpenSummon") {
+    throw "TargetDir must end with \OpenSummon to avoid deleting unrelated files: $TargetDir"
 }
 
 # Parse file list from .toc

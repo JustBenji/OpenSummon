@@ -31,14 +31,20 @@ Before installing third-party summoning addons (such as community-linked forks o
 Run the included PowerShell deploy script to mirror `OpenSummon\` into your WoW Forever `Interface\AddOns\OpenSummon\` folder:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File F:\OpenSummon\scripts\deploy.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
+```
+
+By default, the script deploys to `%WOW_FOREVER_ADDONS%\OpenSummon` if that environment variable is set, or `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\OpenSummon`. For a custom WoW install path, pass `-TargetDir`:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -TargetDir "<WoW>\_forever_\Interface\AddOns\OpenSummon"
 ```
 
 ## Verify Locally
 
 ```powershell
-python F:\OpenSummon\tests\fairness_audit.py
-node F:\OpenSummon\tests\run_lua_tests.mjs
+python tests\fairness_audit.py
+node tests\run_lua_tests.mjs
 ```
 
 ## License
