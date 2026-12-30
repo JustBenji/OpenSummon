@@ -49,13 +49,13 @@ local COLORS = {
   pillSpec = { 1.0, 1.0, 1.0, 0.08 },
   doneBorder = { 0.204, 0.827, 0.600, 1.0 },  -- #34d399
   doneBg = { 0.082, 0.245, 0.180, 0.98 },
-  doneNum = { 0.431, 0.906, 0.718, 1.0 },
+  doneNum = { 0.03, 0.03, 0.05, 1.0 },
   doneLabel = { 0.204, 0.827, 0.600, 1.0 },
-  activeNum = { 1.0, 1.0, 1.0, 1.0 },
+  activeNum = { 0.03, 0.03, 0.05, 1.0 },
   activeLabel = { 0.973, 0.980, 0.988, 1.0 },
   mutedBorder = { 0.200, 0.227, 0.325, 1.0 },
   mutedBg = { 0.063, 0.071, 0.102, 0.98 },
-  mutedNum = { 0.460, 0.515, 0.625, 0.95 },
+  mutedNum = { 0.780, 0.830, 0.920, 1.0 },
   mutedLabel = { 0.460, 0.515, 0.625, 0.85 },
 }
 
@@ -287,9 +287,9 @@ local function LayoutBar(bar, newWidth)
   local count = bar._stepCount
   local pillSize = bar._pillSize
   local compact = bar._compact
-  local trackH = compact and 10 or 14
-  local fillH = compact and 6 or 8
-  local capW = compact and 12 or 14
+  local trackH = compact and 12 or 18
+  local fillH = compact and 7 or 10
+  local capW = compact and 14 or 18
 
   bar._width = w
   SafeSetSize(bar, w, h)
@@ -299,10 +299,10 @@ local function LayoutBar(bar, newWidth)
   if compact then
     insetX = halfPill + 2
   else
-    insetX = math.max(halfPill + 4, math.min(28, math.floor(w / (count * 2))))
+    insetX = math.max(halfPill + 6, math.min(34, math.floor(w / (count * 2))))
   end
   local trackSpan = math.max(1, w - 2 * insetX)
-  local centerY = compact and -math.floor(h / 2) or -(halfPill + 4)
+  local centerY = compact and -math.floor(h / 2) or -(halfPill + 5)
 
   bar._insetX = insetX
   bar._trackSpan = trackSpan
@@ -354,7 +354,7 @@ local function LayoutBar(bar, newWidth)
     local node = bar.nodes[i]
     if node then
       local cx = insetX + stepGap * (i - 1)
-      local sz = (node.state == "active") and (pillSize + 4) or pillSize
+      local sz = (node.state == "active") and (pillSize + (compact and 4 or 6)) or pillSize
       SafeClearAllPoints(node)
       SafeSetPoint(node, "CENTER", bar, "TOPLEFT", cx, centerY)
       SafeSetSize(node, sz, sz)
@@ -371,8 +371,8 @@ function StepBar.Create(parent, width, stepCount, compact)
   local w = (type(width) == "number" and width > 0) and width or 280
   local count = (type(stepCount) == "number" and stepCount >= 2) and math.floor(stepCount) or 5
   local isCompact = compact and true or false
-  local h = isCompact and 26 or 44
-  local pillSize = isCompact and 18 or 22
+  local h = isCompact and 34 or 58
+  local pillSize = isCompact and 22 or 28
   local assets = AssetsTable()
   local trackArt = assets and assets.step_track or nil
   local fillArt = assets and assets.step_fill or nil
@@ -450,7 +450,7 @@ function StepBar.Create(parent, width, stepCount, compact)
   if trackTip and type(trackTip.SetTexture) == "function" then
     trackTip:SetTexture("Interface\\Cooldown\\star4")
     if type(trackTip.SetBlendMode) == "function" then trackTip:SetBlendMode("ADD") end
-    local tipSz = isCompact and 14 or 18
+    local tipSz = isCompact and 16 or 22
     SafeSetSize(trackTip, tipSz, tipSz)
     if trackFill then SafeSetPoint(trackTip, "CENTER", trackFill, "RIGHT", 0, 0) end
   end
@@ -471,7 +471,7 @@ function StepBar.Create(parent, width, stepCount, compact)
 
   -- Pooled rune medallion nodes (1..stepCount).
   local baseLevel = (type(bar.GetFrameLevel) == "function" and bar:GetFrameLevel()) or 1
-  local numFont = isCompact and "GameFontHighlightSmall" or "GameFontNormalSmall"
+  local numFont = isCompact and "GameFontNormalSmall" or "GameFontNormal"
 
   for i = 1, count do
     local node = nodesArt and CreateFrame("Frame", nil, bar) or CreateFrame("Frame", nil, bar, "BackdropTemplate")
@@ -544,9 +544,9 @@ function StepBar.Create(parent, width, stepCount, compact)
     node.num = num
 
     if not isCompact then
-      local lbl = SafeCreateFontString(node, "OVERLAY", "GameFontDisableSmall")
+      local lbl = SafeCreateFontString(node, "OVERLAY", "GameFontHighlightSmall")
       if lbl then
-        SafeSetPoint(lbl, "TOP", node, "BOTTOM", 0, -3)
+        SafeSetPoint(lbl, "TOP", node, "BOTTOM", 0, -4)
         if type(lbl.SetJustifyH) == "function" then lbl:SetJustifyH("CENTER") end
         if type(lbl.SetWordWrap) == "function" then lbl:SetWordWrap(false) end
         SafeSetText(lbl, "")
@@ -658,7 +658,11 @@ function StepBar.Create(parent, width, stepCount, compact)
             PaintNode(node, COLORS.doneBg, COLORS.doneBorder)
           end
           SafeSetSize(node, self._pillSize, self._pillSize)
-          SafeSetTextColor(node.num, COLORS.doneNum)
+          SafeSetTextColor(node.num, self._hasNodesArt and COLORS.doneNum or COLORS.doneNum)
+          if node.num and type(node.num.SetShadowColor) == "function" then
+            node.num:SetShadowColor(1, 1, 1, 0.35)
+            if type(node.num.SetShadowOffset) == "function" then node.num:SetShadowOffset(0, -1) end
+          end
           if node.label then SafeSetTextColor(node.label, COLORS.doneLabel) end
           SafeHide(node.glow)
         elseif step > 0 and i == step then
@@ -668,8 +672,12 @@ function StepBar.Create(parent, width, stepCount, compact)
           else
             PaintNode(node, theme.fill, theme.primary)
           end
-          SafeSetSize(node, self._pillSize + 4, self._pillSize + 4)
+          SafeSetSize(node, self._pillSize + (self._compact and 4 or 6), self._pillSize + (self._compact and 4 or 6))
           SafeSetTextColor(node.num, COLORS.activeNum)
+          if node.num and type(node.num.SetShadowColor) == "function" then
+            node.num:SetShadowColor(1, 1, 1, 0.35)
+            if type(node.num.SetShadowOffset) == "function" then node.num:SetShadowOffset(0, -1) end
+          end
           if node.label then SafeSetTextColor(node.label, COLORS.activeLabel) end
           if node.glow then
             if type(node.glow.SetVertexColor) == "function" then
@@ -689,6 +697,10 @@ function StepBar.Create(parent, width, stepCount, compact)
           end
           SafeSetSize(node, self._pillSize, self._pillSize)
           SafeSetTextColor(node.num, COLORS.mutedNum)
+          if node.num and type(node.num.SetShadowColor) == "function" then
+            node.num:SetShadowColor(0, 0, 0, 0.95)
+            if type(node.num.SetShadowOffset) == "function" then node.num:SetShadowOffset(1, -1) end
+          end
           if node.label then SafeSetTextColor(node.label, COLORS.mutedLabel) end
           SafeHide(node.glow)
         end

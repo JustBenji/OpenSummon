@@ -264,24 +264,45 @@ function Theme.AttachGlowHover(btn, opts)
     btn._osHoverGlow = glow
   end
 
-  local s, v, target, hovered, pressed = 0, 0, 0, false, false
-  local function ApplyFrame(val)
+  local s, v, target, hovered, pressed, attn, attnT = 0, 0, 0, false, false, false, 0
+  local sheen = MakeTex(btn, "OVERLAY", 2)
+  if sheen then
+    sheen:SetTexture("Interface\\Cooldown\\star4")
+    if sheen.SetBlendMode then sheen:SetBlendMode("ADD") end
+    if sheen.SetVertexColor then sheen:SetVertexColor(1, 1, 1, 0.28) end
+    sheen:SetSize(72, 72)
+    sheen:Hide()
+    btn._osAttnSheen = sheen
+  end
+
+  local function ApplyFrame(val, breath, sheenU)
     local pad = val * 3.6
     local tex = btn._osSummonTex
     if tex then
       FillRect(tex, btn, -pad, pad, pad, -pad)
       if tex.SetVertexColor and not btn._osDimmed then
         local hi = math.max(0, math.min(1.15, val))
-        local b = (val < 0) and (1 + val * 0.18) or (1 + hi * 0.20)
-        tex:SetVertexColor(math.min(1, b), math.min(1, (val < 0) and b or (1 + hi * 0.08)), math.min(1, (val < 0) and b or (b + hi * 0.08)), 1)
+        local b = (val < 0) and (1 + val * 0.175) or (1 + hi * 0.20 + (breath or 0) * 0.14)
+        tex:SetVertexColor(math.min(1, b), math.min(1, (val < 0) and b or (1 + hi * 0.08 + (breath or 0) * 0.07)), math.min(1, (val < 0) and b or (b + hi * 0.08)), 1)
       end
     end
     if glow then
       local hi = math.max(0, math.min(1.15, val))
-      local gpad = 6 + hi * 10
+      local gpad = 6 + hi * 10 + (breath or 0) * 10
       FillRect(glow, btn, -gpad, gpad, gpad, -gpad)
       if glow.SetVertexColor then
-        glow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], btn._osDimmed and 0.04 or (0.08 + hi * 0.56))
+        local baseA = attn and (0.22 + (breath or 0) * 0.46) or 0.08
+        glow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], btn._osDimmed and 0.04 or math.min(0.85, baseA + hi * 0.56))
+      end
+    end
+    if sheen then
+      if attn and not btn._osDimmed and sheenU then
+        local bw = (btn.GetWidth and btn:GetWidth()) or 300
+        sheen:ClearAllPoints()
+        sheen:SetPoint("CENTER", btn, "LEFT", sheenU * bw, 0)
+        sheen:Show()
+      else
+        sheen:Hide()
       end
     end
     if btn.text then
@@ -295,7 +316,8 @@ function Theme.AttachGlowHover(btn, opts)
   end
 
   local function StepSpring(_, elapsed)
-    local rem = (type(elapsed) == "number" and elapsed > 0 and elapsed < 0.25) and elapsed or 0.016
+    local dt = (type(elapsed) == "number" and elapsed > 0 and elapsed < 0.25) and elapsed or 0.016
+    local rem = dt
     local k, c = 1444, 54.7 -- omega=38, zeta=0.72 (snappy pop in)
     if target <= 0 then k, c = 1936, 82.7 end -- omega=44, zeta=0.94 (crisp return)
     while rem > 0 do
@@ -304,12 +326,21 @@ function Theme.AttachGlowHover(btn, opts)
       v = v + ((target - s) * k - v * c) * h
       s = s + v * h
     end
-    if math.abs(target - s) < 0.002 and math.abs(v) < 0.01 then
+    local breath, sheenU = 0, nil
+    local runAttn = attn and not btn._osDimmed and not hovered and not pressed
+    if runAttn then
+      attnT = attnT + dt
+      breath = 0.5 + 0.5 * math.sin(attnT * 3.49) -- ~1.8s Apple .breathe
+      local cyc = attnT % 2.4
+      if cyc <= 1.2 then sheenU = cyc / 1.2 end
+    end
+    local settled = math.abs(target - s) < 0.002 and math.abs(v) < 0.01
+    if settled then
       s, v = target, 0
-      if btn.SetScript then btn:SetScript("OnUpdate", nil) end
+      if not runAttn and btn.SetScript then btn:SetScript("OnUpdate", nil) end
     end
     btn._osHoverLevel = s
-    ApplyFrame(s)
+    ApplyFrame(s, breath, sheenU)
   end
 
   local function SetTarget(t)
@@ -317,24 +348,70 @@ function Theme.AttachGlowHover(btn, opts)
     if btn.SetScript then btn:SetScript("OnUpdate", StepSpring) end
   end
 
-  ApplyFrame(0)
+  btn._osSetAttention = function(active, accent)
+    local on = active and true or false
+    if accent == "gold" then glowCol = { 0.984, 0.749, 0.141 }
+    elseif accent == "green" then glowCol = { 0.204, 0.827, 0.600 }
+    else glowCol = { 0.680, 0.360, 1.000 } end
+    local wasOn = attn
+    attn = on
+    btn._osAttention = on
+    if on and not wasOn and not hovered and not pressed then
+      attnT = 0
+      v = v + 14 -- one-shot arrival pop impulse
+      if btn.SetScript then btn:SetScript("OnUpdate", StepSpring) end
+    elseif not on then
+      if sheen then sheen:Hide() end
+      if math.abs(target - s) < 0.002 and math.abs(v) < 0.01 then
+        if btn.SetScript then btn:SetScript("OnUpdate", nil) end
+        ApplyFrame(s, 0, nil)
+      end
+    end
+  end
+
+  ApplyFrame(0, 0, nil)
   btn._osHoverLevel = 0
+  btn._osAttention = false
   btn._osAnimStyle = "apple_spring"
+  btn._osAttentionStyle = "apple_breathe_sheen"
   btn._osGlowReady = true
 
   if btn.HookScript then
     btn:HookScript("OnEnter", function() hovered = true; if not pressed then SetTarget(1) end end)
     btn:HookScript("OnLeave", function() hovered = false; pressed = false; SetTarget(0) end)
-    btn:HookScript("OnMouseDown", function() pressed = true; SetTarget(-0.55) end)
+    btn:HookScript("OnMouseDown", function() pressed = true; SetTarget(-0.80) end)
     btn:HookScript("OnMouseUp", function() pressed = false; SetTarget(hovered and 1 or 0) end)
     btn:HookScript("OnHide", function()
-      hovered, pressed, s, v, target = false, false, 0, 0, 0
+      hovered, pressed, s, v, target, attnT = false, false, 0, 0, 0, 0
       btn._osHoverLevel = 0
+      if sheen then sheen:Hide() end
       if btn.SetScript then btn:SetScript("OnUpdate", nil) end
-      ApplyFrame(0)
+      ApplyFrame(0, 0, nil)
     end)
   end
   return btn
+end
+
+function Theme.SetButtonAttention(btn, active, accent)
+  if btn and btn._osSetAttention then btn._osSetAttention(active, accent) end
+end
+
+function Theme.AttachButtonPress(btn)
+  if not btn or btn._osPressReady or btn._osIsTab or btn._osSummonTex or not btn.HookScript then return end
+  btn._osPressReady = true
+  local function Restore()
+    if btn.text then btn.text:ClearAllPoints(); btn.text:SetPoint("CENTER", btn, "CENTER", 0, 0) end
+    local bg = btn._osBg
+    if bg and btn.SetBackdropColor then btn:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 0.96) end
+  end
+  btn:HookScript("OnMouseDown", function()
+    if btn.text then btn.text:ClearAllPoints(); btn.text:SetPoint("CENTER", btn, "CENTER", 0, -1) end
+    local bg = btn._osBg
+    if bg and btn.SetBackdropColor then btn:SetBackdropColor(bg[1] * 0.82, bg[2] * 0.82, bg[3] * 0.82, bg[4] or 0.98) end
+  end)
+  btn:HookScript("OnMouseUp", Restore)
+  btn:HookScript("OnLeave", Restore)
+  btn:HookScript("OnHide", Restore)
 end
 
 function Theme.CreateScrollbar(parent, width, height, onChange)
@@ -516,6 +593,7 @@ function Theme.ApplyActionButton(btn, variant)
       btn._osTopSpec = sp
     end
   end
+  Theme.AttachButtonPress(btn)
   if type(Theme.hooks.ApplyButtonStyle) == "function" then pcall(Theme.hooks.ApplyButtonStyle, btn, v, Theme) end
 end
 Theme.ApplyButtonStyle = Theme.ApplyActionButton

@@ -443,7 +443,7 @@ function createLuaState(initOverridesLua = "") {
       function w:GetText() return self._text end
       function w:SetAutoFocus(b) end
       function w:SetFontObject(f) end
-      function w:SetTextColor(...) end
+      function w:SetTextColor(...) self._textColor = { ... } end
       function w:SetTextInsets(...) end
       function w:SetWordWrap(b) self._wordWrap = b end
       function w:SetJustifyH(h) self._justifyH = h end
@@ -2287,7 +2287,8 @@ const suites = [
         OS.Driver.Open("Orgrimmar", 50000, 3, "")
         OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~SbTest~Orgrimmar~50000~0~0~0.2.0", "WHISPER", "Step Rider")
         local mh = OS.MainWindow.miniHud
-        assert(mh:GetHeight() == 182 and mh.stepBar ~= nil and mh.stepBar:IsShown(), "MiniHud must be 182px with mh.stepBar")
+        assert(mh:GetWidth() == 416 and mh:GetHeight() == 214 and mh.stepBar ~= nil and mh.stepBar:IsShown(), "MiniHud must be 416x214 with mh.stepBar")
+        assert(MockState.frames["OpenSummonCastButton"]:GetWidth() == 416 and MockState.frames["OpenSummonCastButton"]:GetHeight() == 66, "CastButton must be 416x66")
         assert(mh.stepBar.currentStep >= 1, "mh.stepBar must reflect active queue step")
         OS.Driver.Close()
 
@@ -2400,16 +2401,20 @@ const suites = [
         assert(OS.Rider.BookDriver({ name = "Org Tag", dest = "Orgrimmar", price = 50000, state = "open", adapterId = "native" }) == true)
         local rh = OS.MainWindow.riderHud
         assert(rh ~= nil and rh:IsShown() and not OS.MainWindow.frame:IsShown(), "Booking must hide MainWindow and show OpenSummonRiderHud")
+        assert(rh:GetWidth() == 420 and rh:GetHeight() == 168 and rh.actionBtn:GetWidth() == 400 and rh.actionBtn:GetHeight() == 62, "RiderHud must be 420x168 with 400x62 CTA")
         assert(rh.actionBtn ~= nil and rh.actionBtn._osHoverRim == nil and rh.stepBar ~= nil and rh.stepBar._compact == false)
+        assert(rh.actionBtn._osAttentionStyle == "apple_breathe_sheen" and rh.actionBtn._osAttention == false, "Waiting RiderHud CTA must NOT pulse attention")
         assert(rh.stepBar.trackLeft ~= nil and rh.stepBar.trackMid ~= nil and rh.stepBar.trackRight ~= nil and rh.stepBar.trackTip ~= nil)
         assert(rh.stepBar.currentStep == 1 and rh.cancelBtn:IsShown() and rh.stepBar.nodes[1].label:GetText() == "Requested")
 
-        -- Verify 2x2 rune medallion atlas UVs (purple active, upcoming, done emerald, gold active)
+        -- Verify 2x2 rune medallion atlas UVs (purple active, upcoming, done emerald, gold active) + black lit numbers
         local n1uv = rh.stepBar.nodes[1].art._texCoord
         local n2uv = rh.stepBar.nodes[2].art._texCoord
         assert(n1uv[1] == 0 and n1uv[2] == 0.5 and n1uv[3] == 0.5 and n1uv[4] == 1, "Step 1 purple active UV mismatch")
         assert(n2uv[1] == 0 and n2uv[2] == 0.5 and n2uv[3] == 0 and n2uv[4] == 0.5, "Step 2 upcoming UV mismatch")
-        assert(rh.stepBar.nodes[1]:GetWidth() == 26 and rh.stepBar.nodes[2]:GetWidth() == 22, "Active node must be pillSize+4")
+        assert(rh.stepBar.nodes[1]:GetWidth() == 34 and rh.stepBar.nodes[2]:GetWidth() == 28, "Active node must be pillSize+6 (34/28)")
+        local a1c = rh.stepBar.nodes[1].num._textColor
+        assert(a1c and a1c[1] < 0.1 and a1c[2] < 0.1 and a1c[3] < 0.1, "Active lit gem number must be black")
 
         -- StepBar gold accent UV check
         rh.stepBar:SetState(3, OS.StepBar.RIDER_LABELS, "gold", nil)
@@ -2417,6 +2422,8 @@ const suites = [
         local g3uv = rh.stepBar.nodes[3].art._texCoord
         assert(g1uv[1] == 0.5 and g1uv[2] == 1 and g1uv[3] == 0 and g1uv[4] == 0.5, "Done node must use emerald UV")
         assert(g3uv[1] == 0.5 and g3uv[2] == 1 and g3uv[3] == 0.5 and g3uv[4] == 1, "Active gold node must use gold UV")
+        local d1c = rh.stepBar.nodes[1].num._textColor
+        assert(d1c and d1c[1] < 0.1 and d1c[2] < 0.1 and d1c[3] < 0.1, "Done lit gem number must be black")
         assert(rh.stepBar.trackTip:IsShown(), "trackTip spark must show while 0 < progress < 1")
 
         -- Re-open MainWindow hides RiderHud; closing restores RiderHud
@@ -2433,7 +2440,7 @@ const suites = [
         MockState.groupMembers = { { unit = "party1", name = "Org Tag", connected = true } }
         OS.FireWowEvent("GROUP_ROSTER_UPDATE")
         OS.FireWowEvent("CONFIRM_SUMMON")
-        assert(rh.stepBar.currentStep == 3, "Summon popup must advance RiderHud to step 3")
+        assert(rh.stepBar.currentStep == 3 and rh.actionBtn._osAttention == true, "Summon popup must advance to step 3 and enable attention cue")
         rh.actionBtn._scripts["OnClick"](rh.actionBtn)
         MockState.zone = "Orgrimmar"
         OS.FireWowEvent("ZONE_CHANGED_NEW_AREA")
@@ -2444,13 +2451,26 @@ const suites = [
         OS.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
         assert(rh.stepBar.currentStep == 5 and not rh.stepBar.trackTip:IsShown(), "Paid ride must reach step 5 and hide trackTip")
         rh.actionBtn._scripts["OnClick"](rh.actionBtn)
-        assert(OS.Rider.active == nil and not rh:IsShown(), "Clicking Finish on RiderHud must clear ride and hide HUD")
+        assert(OS.Rider.active == nil and not rh:IsShown() and rh.actionBtn._osAttention == false, "Clicking Finish on RiderHud must clear ride, attention & hide HUD")
 
-        -- 9. Unified Apple-HIG spring animation across all 4 big CTAs + Ride/QuickBook scrollbars
-        local ctas = { rp.rideActionBtn, OS.MainWindow.panels.drive.startServiceBtn, MockState.frames["OpenSummonCastButton"], rh.actionBtn }
+        -- 9. Unified Apple-HIG spring + click press + attention cue + Ride/QuickBook scrollbars
+        assert(rp.pingBtn._osPressReady == true and rp.pingBtn._hooks["OnMouseDown"] ~= nil, "Regular buttons must have click press feedback")
+        local castBtn = MockState.frames["OpenSummonCastButton"]
+        OS.Driver.Open("Orgrimmar", 50000, 3, "")
+        assert(castBtn._osAttention == false, "Idle CastButton must NOT pulse attention")
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~AttnRd~Orgrimmar~50000~0~0~0.2.0", "WHISPER", "Attn Rider")
+        assert(castBtn._osAttention == true, "Queued/invited rider must trigger CastButton attention cue")
+        MockState.combat = true
+        OS.FireWowEvent("PLAYER_REGEN_DISABLED")
+        assert(castBtn._osAttention == false, "Combat lock must stop CastButton attention cue")
+        MockState.combat = false
+        OS.Driver.Close()
+        assert(castBtn._osAttention == false, "Closing shift must clear CastButton attention cue")
+
+        local ctas = { rp.rideActionBtn, OS.MainWindow.panels.drive.startServiceBtn, castBtn, rh.actionBtn }
         for i = 1, #ctas do
           local b = ctas[i]
-          assert(b._osAnimStyle == "apple_spring" and b._osGlowReady == true and b._osHoverRim == nil, "CTA #" .. i .. " must use apple_spring with no rim")
+          assert(b._osAnimStyle == "apple_spring" and b._osAttentionStyle == "apple_breathe_sheen" and b._osGlowReady == true and b._osHoverRim == nil, "CTA #" .. i .. " must use apple_spring + apple_breathe_sheen with no rim")
           assert(b._scripts["OnEnter"] ~= nil and b._hooks["OnEnter"] ~= nil and b._hooks["OnMouseDown"] ~= nil and b._hooks["OnMouseUp"] ~= nil and b._hooks["OnLeave"] ~= nil,
             "CTA #" .. i .. " must keep both AttachTip and spring hooks")
         end

@@ -241,7 +241,7 @@ local function PositionQueueDrawer(mh, drawerH)
   if type(bottom) == "number" and bottom < (drawerH + 12) then
     local left = (type(mh.GetLeft) == "function") and mh:GetLeft() or nil
     local screenW = (UIParent and type(UIParent.GetWidth) == "function") and UIParent:GetWidth() or 1024
-    if type(left) == "number" and (left + 320) > (screenW - 332) then
+    if type(left) == "number" and (left + 416) > (screenW - 428) then
       dr:SetPoint("TOPRIGHT", mh, "TOPLEFT", -4, 0)
     else
       dr:SetPoint("TOPLEFT", mh, "TOPRIGHT", 4, 0)
@@ -274,8 +274,8 @@ local function RefreshQueueDrawer()
   if UI.queueScrollOffset < 0 then UI.queueScrollOffset = 0 end
   local visible = math.min(MAX_QUEUE_ROWS, #q)
   local hasMore = (#q > MAX_QUEUE_ROWS)
-  local drawerH = 12 + visible * 48 + (hasMore and 16 or 0)
-  dr:SetSize(320, drawerH)
+  local drawerH = 12 + visible * 50 + (hasMore and 16 or 0)
+  dr:SetSize(416, drawerH)
   PositionQueueDrawer(mh, drawerH)
 
   for i = 1, MAX_QUEUE_ROWS do
@@ -372,7 +372,7 @@ end
 local function BuildMiniHud()
   if UI.miniHud or type(CreateFrame) ~= "function" then return UI.miniHud end
   local mh = CreateFrame("Frame", "OpenSummonMiniHud", UIParent, "BackdropTemplate")
-  mh:SetSize(320, 182)
+  mh:SetSize(416, 214)
   mh:SetPoint("CENTER", UIParent, "CENTER", 260, -40)
   mh:SetFrameStrata("DIALOG")
   mh:SetMovable(true)
@@ -380,34 +380,34 @@ local function BuildMiniHud()
   if mh.SetClampedToScreen then mh:SetClampedToScreen(true) end
   PaintBox(mh, Theme.PALETTE.obsidian, Theme.PALETTE.stoneBorder)
 
-  local sb = MakeCard(mh, 300, 26, 10, -10, Theme.PALETTE.inputBg, Theme.PALETTE.stoneBorder)
-  mh.reachBtn = MakeBtn(sb, "Check", 62, 18, function() UI.ToggleReachModal() end, "default",
+  local sb = MakeCard(mh, 396, 30, 10, -10, Theme.PALETTE.inputBg, Theme.PALETTE.stoneBorder)
+  mh.reachBtn = MakeBtn(sb, "Check", 74, 22, function() UI.ToggleReachModal() end, "default",
     function() return "Reachability: " .. (mh.lastReachSummary or "Checking") end,
     function() return mh.lastReachFix or "Open 6-check live reachability status." end)
   mh.reachBtn:SetPoint("RIGHT", sb, "RIGHT", -4, 0)
-  mh.statusText = MakeClip(sb, "", "GameFontHighlightSmall", 8, nil, mh.reachBtn, "LEFT", -6)
+  mh.statusText = MakeClip(sb, "", "GameFontHighlight", 8, nil, mh.reachBtn, "LEFT", -6)
 
-  mh.stepBar = (OS.StepBar and type(OS.StepBar.Create) == "function") and OS.StepBar.Create(mh, 300, 5, true) or nil
+  mh.stepBar = (OS.StepBar and type(OS.StepBar.Create) == "function") and OS.StepBar.Create(mh, 396, 5, true) or nil
   if mh.stepBar then
-    mh.stepBar:SetPoint("TOPLEFT", mh, "TOPLEFT", 10, -54)
+    mh.stepBar:SetPoint("TOPLEFT", mh, "TOPLEFT", 10, -60)
   end
 
-  -- Row 1: 112 + 4 + 74 + 4 + 106 = 300px exact
-  mh.wbBtn = MakeBtn(mh, "Whisper: OFF", 112, 24, function()
+  -- Row 1: 144 + 6 + 98 + 6 + 142 = 396px exact
+  mh.wbBtn = MakeBtn(mh, "Whisper: OFF", 144, 28, function()
     OS.EnsureDB()
     OS.db.driver.whisperBack = not (OS.db.driver.whisperBack and true or false)
     RefreshMiniHud(); if UI.frame and UI.frame:IsShown() then UI.RefreshDrive(); UI.RefreshSettings() end
   end, "default", "Whisper Back", "Opt-in auto-whisper for matching /Services demand (1x/player/hr, >=8s gap).")
-  mh.wbBtn:SetPoint("TOPLEFT", mh, "TOPLEFT", 10, -84)
+  mh.wbBtn:SetPoint("TOPLEFT", mh, "TOPLEFT", 10, -100)
 
-  mh.qrBtn = MakeBtn(mh, "QR: OFF", 74, 24, function()
+  mh.qrBtn = MakeBtn(mh, "QR: OFF", 98, 28, function()
     OS.EnsureDB()
     OS.Driver.SetAcceptQuickRides(not (OS.db.driver.acceptQuickRides == true))
     RefreshMiniHud(); if UI.frame and UI.frame:IsShown() then UI.RefreshDrive() end
   end, "subtle", "Quick Rides (Golden)", "Opt in (lvl 20+ Warlocks only) to Golden Quick Ride pool (2g/1.5g/1g/50s).")
-  mh.qrBtn:SetPoint("LEFT", mh.wbBtn, "RIGHT", 4, 0)
+  mh.qrBtn:SetPoint("LEFT", mh.wbBtn, "RIGHT", 6, 0)
 
-  mh.postAdBtn = MakeBtn(mh, "Post Ad", 106, 24, function()
+  mh.postAdBtn = MakeBtn(mh, "Post Ad", 142, 28, function()
     local c = OS.AdapterHost.Get("chat")
     if c and c.PostServicesAd then
       local ok, err, rem = c.PostServicesAd()
@@ -417,40 +417,40 @@ local function BuildMiniHud()
       UpdateMiniAdButton()
     end
   end, "default", "Post /Services", "Post ad template to /Services only (cooldown enforced).")
-  mh.postAdBtn:SetPoint("LEFT", mh.qrBtn, "RIGHT", 4, 0)
+  mh.postAdBtn:SetPoint("LEFT", mh.qrBtn, "RIGHT", 6, 0)
 
   -- Row 2: Pause/Resume | Shards · Seats | Stop Service
-  mh.pauseBtn = MakeBtn(mh, "Pause", 76, 24, function()
+  mh.pauseBtn = MakeBtn(mh, "Pause", 100, 28, function()
     if OS.Driver.state == "paused" then OS.Driver.Resume() else OS.Driver.Pause("manual", true) end
   end, "default", "Pause / Resume", "Pause or resume taking new riders.")
-  mh.pauseBtn:SetPoint("TOPLEFT", mh, "TOPLEFT", 10, -116)
+  mh.pauseBtn:SetPoint("TOPLEFT", mh, "TOPLEFT", 10, -136)
 
-  mh.stopBtn = MakeBtn(mh, "Stop Service", 96, 24, function()
+  mh.stopBtn = MakeBtn(mh, "Stop Service", 124, 28, function()
     UI.forceMiniHud = false
     OS.Driver.Close()
   end, "danger", "Stop Service", "Close shift, decline queued riders, and hide Mini HUD.")
-  mh.stopBtn:SetPoint("TOPRIGHT", mh, "TOPRIGHT", -10, -116)
+  mh.stopBtn:SetPoint("TOPRIGHT", mh, "TOPRIGHT", -10, -136)
 
-  mh.shardsText = mh:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  mh.shardsText = mh:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   mh.shardsText:SetPoint("LEFT", mh.pauseBtn, "RIGHT", 4, 0)
   mh.shardsText:SetPoint("RIGHT", mh.stopBtn, "LEFT", -4, 0)
   if mh.shardsText.SetJustifyH then mh.shardsText:SetJustifyH("CENTER") end
 
-  -- Row 3: Grip | Setup
-  mh.grip = MakeBtn(mh, "::", 28, 24, nil, "subtle", "Drag Mini HUD", "Drag to reposition (disabled in combat).")
+  -- Row 3: Grip | Setup (34 + 6 + 356 = 396px exact)
+  mh.grip = MakeBtn(mh, "::", 34, 28, nil, "subtle", "Drag Mini HUD", "Drag to reposition (disabled in combat).")
   mh.grip:SetPoint("BOTTOMLEFT", mh, "BOTTOMLEFT", 10, 10)
   mh.grip:RegisterForDrag("LeftButton")
   mh.grip:SetScript("OnDragStart", function() if not OS.InCombat() then mh:StartMoving() end end)
   mh.grip:SetScript("OnDragStop", function() if not OS.InCombat() then mh:StopMovingOrSizing() end; RefreshQueueDrawer() end)
 
-  mh.setupBtn = MakeBtn(mh, "Setup", 266, 24, function()
+  mh.setupBtn = MakeBtn(mh, "Setup", 356, 28, function()
     UI.ShowTab("drive")
   end, "default", "Drive Setup", "Edit Destination, Price, Note, and Clicker Crew.")
   mh.setupBtn:SetPoint("LEFT", mh.grip, "RIGHT", 6, 0)
 
   -- Non-secure downward-hanging scrollable 2-line Queue Drawer
   local dr = CreateFrame("Frame", "OpenSummonQueueDrawer", mh, "BackdropTemplate")
-  dr:SetSize(320, 60)
+  dr:SetSize(416, 62)
   dr:SetPoint("TOP", mh, "BOTTOM", 0, -4)
   dr:SetFrameStrata("DIALOG")
   if dr.EnableMouseWheel then
@@ -464,18 +464,18 @@ local function BuildMiniHud()
   dr.rows = {}
   for i = 1, MAX_QUEUE_ROWS do
     local row = CreateFrame("Button", nil, dr, "BackdropTemplate")
-    row:SetSize(304, 44)
-    row:SetPoint("TOPLEFT", dr, "TOPLEFT", 8, -6 - (i - 1) * 48)
+    row:SetSize(400, 46)
+    row:SetPoint("TOPLEFT", dr, "TOPLEFT", 8, -6 - (i - 1) * 50)
     Theme.ApplyCard(row, false)
     row:SetScript("OnClick", function(self)
       if self.reqId then UI.selectedReqId = self.reqId; RefreshQueueDrawer(); UI.SyncCastButton() end
     end)
     row.text = MakeClip(row, "", "GameFontHighlightSmall", 6, -4, nil, nil, -6)
-    row.btn1 = MakeBtn(row, "Accept", 94, 18, function(self) if self.actionFn then self.actionFn() end end, "primary", "Action", "Contextual queue action.")
+    row.btn1 = MakeBtn(row, "Accept", 126, 20, function(self) if self.actionFn then self.actionFn() end end, "primary", "Action", "Contextual queue action.")
     row.btn1:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 6, 4)
-    row.btn2 = MakeBtn(row, "Decline", 94, 18, function(self) if self.actionFn then self.actionFn() end end, "default", "Action", "Contextual queue action.")
+    row.btn2 = MakeBtn(row, "Decline", 126, 20, function(self) if self.actionFn then self.actionFn() end end, "default", "Action", "Contextual queue action.")
     row.btn2:SetPoint("LEFT", row.btn1, "RIGHT", 5, 0)
-    row.btn3 = MakeBtn(row, "Block", 94, 18, function(self) if self.actionFn then self.actionFn() end end, "subtle", "Action", "Contextual queue action.")
+    row.btn3 = MakeBtn(row, "Block", 126, 20, function(self) if self.actionFn then self.actionFn() end end, "subtle", "Action", "Contextual queue action.")
     row.btn3:SetPoint("LEFT", row.btn2, "RIGHT", 5, 0)
     row:Hide()
     dr.rows[i] = row
@@ -510,7 +510,11 @@ function UI.SyncCastButton()
     if inCombat and isOpen then btn.combatLabel:Show() else btn.combatLabel:Hide() end
   end
   if Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(btn, inCombat) end
-  if inCombat then UI.castButtonDirty = true; return end
+  if inCombat then
+    if Theme.SetButtonAttention then Theme.SetButtonAttention(btn, false) end
+    UI.castButtonDirty = true
+    return
+  end
   UI.castButtonDirty = false
 
   local plan = (OS.Driver and OS.Driver.NextButtonPlan) and OS.Driver.NextButtonPlan(UI.BuildSummonMacro, UI.selectedReqId)
@@ -525,6 +529,9 @@ function UI.SyncCastButton()
   end
   if btn.text then btn.text:SetText(plan.title or "") end
   if btn.sub then btn.sub:SetText(plan.sub or "") end
+  local needsAct = isOpen and not inCombat and (plan.mode == "invite" or plan.mode == "summon" or plan.mode == "thanks")
+  local attnAccent = (plan.mode == "thanks") and "green" or (plan.isQuickRide and "gold" or "purple")
+  if Theme.SetButtonAttention then Theme.SetButtonAttention(btn, needsAct, attnAccent) end
   if isOpen then btn:Show() else btn:Hide() end
 end
 
@@ -533,7 +540,7 @@ BuildCastButton = function()
   local mh = BuildMiniHud()
   if OS.InCombat() then UI.castButtonDirty = true; return nil end
   local btn = CreateFrame("Button", "OpenSummonCastButton", UIParent, "SecureActionButtonTemplate,BackdropTemplate")
-  btn:SetSize(320, 56)
+  btn:SetSize(416, 66)
   btn:SetPoint("BOTTOM", mh, "TOP", 0, 6)
   btn:SetFrameStrata("DIALOG")
   if mh.GetFrameLevel and btn.SetFrameLevel then btn:SetFrameLevel((mh:GetFrameLevel() or 1) + 4) end
@@ -572,7 +579,7 @@ end
 local function BuildRiderHud()
   if UI.riderHud or type(CreateFrame) ~= "function" then return UI.riderHud end
   local rh = CreateFrame("Frame", "OpenSummonRiderHud", UIParent, "BackdropTemplate")
-  rh:SetSize(320, 126)
+  rh:SetSize(420, 168)
   rh:SetPoint("CENTER", UIParent, "CENTER", 0, -140)
   rh:SetFrameStrata("DIALOG")
   rh:SetMovable(true)
@@ -581,21 +588,11 @@ local function BuildRiderHud()
   rh:RegisterForDrag("LeftButton")
   rh:SetScript("OnDragStart", function(self) self:StartMoving() end)
   rh:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-  PaintBox(rh, Theme.PALETTE.obsidian, Theme.PALETTE.voidPurpleLight)
-
-  local surf = rh:CreateTexture(nil, "BACKGROUND", nil, -7)
-  if surf then
-    surf:SetTexture(Theme.ASSETS.surface, "REPEAT", "REPEAT")
-    if surf.SetHorizTile then surf:SetHorizTile(true) end
-    if surf.SetVertTile then surf:SetVertTile(true) end
-    surf:SetPoint("TOPLEFT", rh, "TOPLEFT", 1, -1)
-    surf:SetPoint("BOTTOMRIGHT", rh, "BOTTOMRIGHT", -1, 1)
-    if surf.SetAlpha then surf:SetAlpha(0.65) end
-  end
+  PaintBox(rh, Theme.PALETTE.obsidian, Theme.PALETTE.stoneBorder)
 
   local ab = CreateFrame("Button", "OpenSummonRiderHudBtn", rh, "BackdropTemplate")
-  ab:SetSize(304, 48)
-  ab:SetPoint("TOPLEFT", rh, "TOPLEFT", 8, -8)
+  ab:SetSize(400, 62)
+  ab:SetPoint("TOPLEFT", rh, "TOPLEFT", 10, -10)
   ab:RegisterForDrag("LeftButton")
   ab:SetScript("OnDragStart", function() rh:StartMoving() end)
   ab:SetScript("OnDragStop", function() rh:StopMovingOrSizing() end)
@@ -613,16 +610,16 @@ local function BuildRiderHud()
   end)
   rh.actionBtn = ab
 
-  rh.cancelBtn = MakeBtn(rh, "X", 16, 16, function()
+  rh.cancelBtn = MakeBtn(rh, "X", 20, 20, function()
     if OS.Rider and OS.Rider.Cancel then OS.Rider.Cancel() end
   end, "danger", "Cancel Ride", "Cancel active summon request.")
-  rh.cancelBtn:SetPoint("TOPRIGHT", rh, "TOPRIGHT", -8, -59)
+  rh.cancelBtn:SetPoint("TOPRIGHT", rh, "TOPRIGHT", -10, -77)
   rh.cancelBtn:Hide()
 
-  rh.infoText = MakeClip(rh, "", "GameFontHighlightSmall", 10, -60, rh.cancelBtn, "LEFT", -6)
-  rh.stepBar = (OS.StepBar and type(OS.StepBar.Create) == "function") and OS.StepBar.Create(rh, 304, 5, false) or nil
+  rh.infoText = MakeClip(rh, "", "GameFontHighlight", 12, -79, rh.cancelBtn, "LEFT", -8)
+  rh.stepBar = (OS.StepBar and type(OS.StepBar.Create) == "function") and OS.StepBar.Create(rh, 400, 5, false) or nil
   if rh.stepBar then
-    rh.stepBar:SetPoint("TOPLEFT", rh, "TOPLEFT", 8, -76)
+    rh.stepBar:SetPoint("TOPLEFT", rh, "TOPLEFT", 10, -104)
   end
 
   rh:Hide()
@@ -636,6 +633,7 @@ function UI.SyncRiderHud()
   if not rh then return end
   local a = OS.Rider and OS.Rider.active
   if not a then
+    if rh.actionBtn and Theme.SetButtonAttention then Theme.SetButtonAttention(rh.actionBtn, false) end
     rh:Hide()
     return
   end
@@ -663,10 +661,8 @@ function UI.SyncRiderHud()
     rh.stepBar:SetState(step, OS.StepBar.RIDER_LABELS, accent, nil)
     rh.stepBar:Show()
   end
-  if rh.SetBackdropBorderColor then
-    local bd = (accent == "green") and Theme.PALETTE.successBorder
-      or ((accent == "gold") and Theme.PALETTE.goldBorder or Theme.PALETTE.voidPurpleLight)
-    rh:SetBackdropBorderColor(bd[1], bd[2], bd[3], 1)
+  if rh.actionBtn and Theme.SetButtonAttention then
+    Theme.SetButtonAttention(rh.actionBtn, plan.enabled and true or false, accent)
   end
   if UI.frame and UI.frame:IsShown() then rh:Hide() else rh:Show() end
 end
@@ -736,14 +732,14 @@ local function BuildRideTab(p)
   if p.countLabel.SetJustifyH then p.countLabel:SetJustifyH("RIGHT") end
 
   -- Active ride banner (hidden when idle)
-  local b = MakeCard(p, 464, 54, 8, -72, Theme.PALETTE.bannerBg, Theme.PALETTE.voidPurpleLight)
+  local b = MakeCard(p, 464, 58, 8, -72, Theme.PALETTE.bannerBg, Theme.PALETTE.voidPurpleLight)
   b.actionBtn = MakeBtn(b, "Cancel", 58, 18, function() OS.Rider.Cancel() end, "danger", "Cancel Ride", "Cancel active summon request.")
   b.actionBtn:SetPoint("TOPRIGHT", b, "TOPRIGHT", -6, -4)
   b.actionBtn:Hide()
   b.text = MakeClip(b, "", "GameFontHighlightSmall", 10, -7, nil, nil, -10)
   b.stepBar = (OS.StepBar and type(OS.StepBar.Create) == "function") and OS.StepBar.Create(b, 444, 5, true) or nil
   if b.stepBar then
-    b.stepBar:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 10, 4)
+    b.stepBar:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 10, 2)
     b.stepBar:Hide()
   end
   b.starBtns = {}
@@ -1218,7 +1214,7 @@ function UI.RefreshRide()
   if p.filterCard then p.filterCard:Show() end
   if p.rideActionBtn then p.rideActionBtn:Show() end
 
-  local listY = a and -130 or -72
+  local listY = a and -134 or -72
   if a then
     local rank = (OS.Rider.STAGE_RANK and OS.Rider.STAGE_RANK[a.stage]) or 0
     local paidRank = (OS.Rider.STAGE_RANK and OS.Rider.STAGE_RANK.paid) or 9
@@ -1363,6 +1359,9 @@ function UI.RefreshRide()
       p.rideActionBtn.text:SetText("Quick Ride Summons")
       if p.rideActionBtn.sub then p.rideActionBtn.sub:SetText("Select bookings with fair drivers") end
       if Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(p.rideActionBtn, false) end
+    end
+    if Theme.SetButtonAttention then
+      Theme.SetButtonAttention(p.rideActionBtn, (OS.Rider.active ~= nil and UI.lastRidePlan and UI.lastRidePlan.enabled) and true or false, (OS.Rider.active and OS.Rider.active.isQuickRide) and "gold" or "purple")
     end
   end
 end
