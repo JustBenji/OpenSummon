@@ -2445,6 +2445,52 @@ const suites = [
         assert(rh.stepBar.currentStep == 5 and not rh.stepBar.trackTip:IsShown(), "Paid ride must reach step 5 and hide trackTip")
         rh.actionBtn._scripts["OnClick"](rh.actionBtn)
         assert(OS.Rider.active == nil and not rh:IsShown(), "Clicking Finish on RiderHud must clear ride and hide HUD")
+
+        -- 9. Unified Apple-HIG spring animation across all 4 big CTAs + Ride/QuickBook scrollbars
+        local ctas = { rp.rideActionBtn, OS.MainWindow.panels.drive.startServiceBtn, MockState.frames["OpenSummonCastButton"], rh.actionBtn }
+        for i = 1, #ctas do
+          local b = ctas[i]
+          assert(b._osAnimStyle == "apple_spring" and b._osGlowReady == true and b._osHoverRim == nil, "CTA #" .. i .. " must use apple_spring with no rim")
+          assert(b._scripts["OnEnter"] ~= nil and b._hooks["OnEnter"] ~= nil and b._hooks["OnMouseDown"] ~= nil and b._hooks["OnMouseUp"] ~= nil and b._hooks["OnLeave"] ~= nil,
+            "CTA #" .. i .. " must keep both AttachTip and spring hooks")
+        end
+        local rb = rp.rideActionBtn
+        rb._hooks["OnEnter"](rb)
+        rb._scripts["OnUpdate"](rb, 0.05)
+        assert(rb._osHoverLevel > 0.5, "Apple spring hover must pop quickly (>0.5 in 50ms), got " .. tostring(rb._osHoverLevel))
+        rb._hooks["OnMouseDown"](rb)
+        for _ = 1, 6 do if rb._scripts["OnUpdate"] then rb._scripts["OnUpdate"](rb, 0.02) end end
+        assert(rb._osHoverLevel < 0, "Apple spring press must dip negative on MouseDown, got " .. tostring(rb._osHoverLevel))
+        rb._hooks["OnMouseUp"](rb)
+        rb._hooks["OnLeave"](rb)
+        for _ = 1, 30 do if rb._scripts["OnUpdate"] then rb._scripts["OnUpdate"](rb, 0.016) end end
+        assert(rb._osHoverLevel == 0, "Apple spring leave must settle cleanly to 0, got " .. tostring(rb._osHoverLevel))
+
+        -- Ride Driver List scrollbar: hidden <=10 drivers (464px), shown >10 (452px) + scroll wheel
+        OS.AdapterHost.ClearSightings()
+        local hubs = { "Orgrimmar", "Undercity", "Thunder Bluff", "Everlook", "Gadgetzan", "Kargath", "Booty Bay", "Crossroads", "Ratchet", "Light's Hope Chapel", "Stratholme", "Scholomance", "Blackrock Spire", "Nighthaven" }
+        for i = 1, 5 do
+          OS.AdapterHost.ReportDriver("native", { name = "Few Lock" .. i, dest = hubs[i], price = 20000, state = "open", seats = 2, faction = "H" })
+        end
+        OS.MainWindow.SetRideMode("drivers")
+        assert(rp.driverScroll ~= nil and not rp.driverScroll:IsShown(), "Driver scrollbar must hide at <=10 drivers")
+        assert(rp.rows[1]:GetWidth() == 464, "Rows must be 464px wide without scrollbar")
+        for i = 6, 14 do
+          OS.AdapterHost.ReportDriver("native", { name = "Many Lock" .. i, dest = hubs[i], price = 20000, state = "open", seats = 2, faction = "H" })
+        end
+        OS.MainWindow.RefreshRide()
+        assert(rp.driverScroll:IsShown() and rp.driverScroll.maxOffset == 4, "Driver scrollbar must show with maxOffset=4 for 14 drivers")
+        assert(rp.rows[1]:GetWidth() == 452, "Rows must narrow to 452px when scrollbar is visible")
+        assert(rp.moreLabel:GetText() == "Showing 1-10 of 14", "Expected Showing 1-10 of 14, got " .. tostring(rp.moreLabel:GetText()))
+        rp.driverScroll._scripts["OnMouseWheel"](rp.driverScroll, -1)
+        assert(OS.MainWindow.driverScrollOffset == 1 and rp.moreLabel:GetText() == "Showing 2-11 of 14", "Scrollbar wheel must shift offset to 1")
+
+        -- Quick Ride Locations List scrollbar: shown when >7 hubs (14 hubs seeded above)
+        OS.MainWindow.SetRideMode("qb_list")
+        assert(QBM.listScroll ~= nil and QBM.listScroll:IsShown(), "QuickBook list scrollbar must show for >7 hubs")
+        assert(QBM.rows[1]:GetWidth() == 452, "QuickBook rows must narrow to 452px when scrollbar is visible")
+        QBM.HideAll()
+        assert(not QBM.listScroll:IsShown(), "QBM.HideAll must hide listScroll")
       `,
         "15c Ride Bounty, Official 947 Map, ConnectionHealth/RunFix, Test Mode & StepBar"
       );

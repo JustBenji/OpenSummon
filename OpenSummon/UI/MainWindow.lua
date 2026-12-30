@@ -16,7 +16,7 @@ local UI = {
 }
 OS.MainWindow = UI
 
-local MAX_DRIVER_ROWS, MAX_QUEUE_ROWS, MAX_NET_ROWS, MAX_CREW_ROWS, MAX_BLOCK_ROWS, MAX_CONN_ROWS = 8, 3, 6, 3, 9, 8
+local MAX_DRIVER_ROWS, MAX_QUEUE_ROWS, MAX_NET_ROWS, MAX_CREW_ROWS, MAX_BLOCK_ROWS, MAX_CONN_ROWS = 10, 3, 6, 3, 9, 8
 local SUMMON_SPELL_ID, LETDOWN_TTL = 698, 86400
 local RULESETS = { "EU-PvE", "EU-PvP", "EU-RP", "EU-RP-PvP", "EU-HC", "US-PvE", "US-PvP", "US-RP", "US-RP-PvP", "US-HC" }
 local BLOCK_ROLES = { "both", "driver", "rider" }
@@ -68,9 +68,7 @@ local function AttachTip(w, title, body)
     if self._osIsTab then
       if self.text and self.text.SetTextColor and not self._osTabActive then self.text:SetTextColor(0.90, 0.92, 0.98, 1) end
       if self._osTabGlow and not self._osTabActive then self._osTabGlow:Show() end
-    elseif self._osSummonTex and self._osSummonTex.SetVertexColor and not OS.InCombat() then
-      self._osSummonTex:SetVertexColor(1.0, 0.94, 1.0, 1)
-    elseif self._osBg and self.SetBackdropColor then
+    elseif not self._osSummonTex and self._osBg and self.SetBackdropColor then
       local hv = Theme.PALETTE.btnHover
       self:SetBackdropColor(hv[1], hv[2], hv[3], hv[4])
     end
@@ -92,9 +90,7 @@ local function AttachTip(w, title, body)
       local tc = self._osTabActive and Theme.PALETTE.tabActiveText or Theme.PALETTE.tabIdleText
       if self.text and self.text.SetTextColor then self.text:SetTextColor(tc[1], tc[2], tc[3], tc[4]) end
       if self._osTabGlow and not self._osTabActive then self._osTabGlow:Hide() end
-    elseif self._osSummonTex and Theme.SetSummonButtonDim then
-      Theme.SetSummonButtonDim(self, OS.InCombat())
-    elseif self._osBg and self.SetBackdropColor then
+    elseif not self._osSummonTex and self._osBg and self.SetBackdropColor then
       local bg = self._osBg
       self:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 0.96)
     end
@@ -548,6 +544,8 @@ BuildCastButton = function()
     btn:SetAttribute("macrotext", "")
   end
   btn.text = MakeLabel(btn, "Summon Portal", "GameFontNormalLarge", 0, 0, "CENTER")
+  AttachTip(btn, function() return (UI.lastDrivePlan and UI.lastDrivePlan.title) or "Summon Portal" end,
+    function() return (UI.lastDrivePlan and UI.lastDrivePlan.sub) or "Shown while driving (bindable in Key Bindings)." end)
   Theme.ApplySummonButton(btn)
   local cov = CreateFrame("Frame", nil, btn)
   cov:SetAllPoints(btn)
@@ -557,8 +555,6 @@ BuildCastButton = function()
   cov:Hide()
   btn.combatLabel = cov
   btn.boundReqId, btn.actionMode = nil, "idle"
-  AttachTip(btn, function() return (UI.lastDrivePlan and UI.lastDrivePlan.title) or "Summon Portal" end,
-    function() return (UI.lastDrivePlan and UI.lastDrivePlan.sub) or "Shown while driving (bindable in Key Bindings)." end)
   btn:SetScript("PostClick", function(self, _, down)
     if down == true or OS.InCombat() or OS.IsRestricted() then return end
     local reqId = self.boundReqId
@@ -604,6 +600,8 @@ local function BuildRiderHud()
   ab:SetScript("OnDragStart", function() rh:StartMoving() end)
   ab:SetScript("OnDragStop", function() rh:StopMovingOrSizing() end)
   ab.text = MakeLabel(ab, "Waiting...", "GameFontNormalLarge", 0, 0, "CENTER")
+  AttachTip(ab, function() return (UI.lastRiderHudPlan and UI.lastRiderHudPlan.title) or "Summon Status" end,
+    function() return (UI.lastRiderHudPlan and UI.lastRiderHudPlan.sub) or "Follow the step shown on the button." end)
   Theme.ApplySummonButton(ab)
   ab:SetScript("OnClick", function()
     if not OS.Rider or not OS.Rider.active then return end
@@ -613,8 +611,6 @@ local function BuildRiderHud()
     elseif plan.kind == "trade" then OS.Rider.OpenTradeWithDriver()
     elseif plan.kind == "thanks" then OS.Rider.ThankAndLeave() end
   end)
-  AttachTip(ab, function() return (UI.lastRiderHudPlan and UI.lastRiderHudPlan.title) or "Summon Status" end,
-    function() return (UI.lastRiderHudPlan and UI.lastRiderHudPlan.sub) or "Follow the step shown on the button." end)
   rh.actionBtn = ab
 
   rh.cancelBtn = MakeBtn(rh, "X", 16, 16, function()
@@ -768,6 +764,8 @@ local function BuildRideTab(p)
     lf:SetScript("OnMouseWheel", function(_, d) UI.driverScrollOffset = math.max(0, UI.driverScrollOffset - (d or 0)); UI.RefreshRide() end)
   end
   p.listFrame, p.rows = lf, {}
+  p.driverScroll = Theme.CreateScrollbar(lf, 8, 297, function(off) UI.driverScrollOffset = off; UI.RefreshRide() end)
+  p.driverScroll:SetPoint("TOPRIGHT", lf, "TOPRIGHT", 0, 0)
 
   for i = 1, MAX_DRIVER_ROWS do
     local row = CreateFrame("Button", nil, lf, "BackdropTemplate")
@@ -805,6 +803,8 @@ local function BuildRideTab(p)
   rb:SetSize(436, 46)
   rb:SetPoint("TOPLEFT", p, "TOPLEFT", 22, -408)
   rb.text = MakeLabel(rb, "Quick Ride Summons", "GameFontNormalLarge", 0, 0, "CENTER")
+  AttachTip(rb, function() return (UI.lastRidePlan and UI.lastRidePlan.title) or "Quick Ride Summons" end,
+    function() return (UI.lastRidePlan and UI.lastRidePlan.sub) or "Select bookings with fair drivers." end)
   Theme.ApplySummonButton(rb)
   if rb.sub then rb.sub:SetText("Select bookings with fair drivers") end
   rb:SetScript("OnClick", function()
@@ -825,8 +825,6 @@ local function BuildRideTab(p)
     end
     UI.SetRideMode("qb_list")
   end)
-  AttachTip(rb, function() return (UI.lastRidePlan and UI.lastRidePlan.title) or "Quick Ride Summons" end,
-    function() return (UI.lastRidePlan and UI.lastRidePlan.sub) or "Select bookings with fair drivers." end)
   p.rideActionBtn = rb
 end
 
@@ -1313,15 +1311,23 @@ function UI.RefreshRide()
   p.listFrame:Show(); p.moreLabel:Show()
 
   local drivers = OS.AdapterHost.GetDrivers(fltTxt, false, 0)
-  local maxOff = math.max(0, #drivers - MAX_DRIVER_ROWS)
+  local visRows = a and 8 or MAX_DRIVER_ROWS
+  local maxOff = math.max(0, #drivers - visRows)
   if UI.driverScrollOffset > maxOff then UI.driverScrollOffset = maxOff end
+  local hasScroll = false
+  if p.driverScroll then
+    p.driverScroll:SetHeight(visRows * 30 - 3)
+    hasScroll = p.driverScroll:Update(UI.driverScrollOffset, visRows, #drivers)
+  end
+  local rowW = hasScroll and 452 or 464
   local favs = (OS.db and OS.db.rider and OS.db.rider.favs) or {}
   if #drivers == 0 then p.emptyLabel:Show() else p.emptyLabel:Hide() end
   p.countLabel:SetText(#drivers .. (#drivers == 1 and " driver" or " drivers"))
 
   for i = 1, MAX_DRIVER_ROWS do
-    local row, d = p.rows[i], drivers[UI.driverScrollOffset + i]
+    local row, d = p.rows[i], (i <= visRows) and drivers[UI.driverScrollOffset + i] or nil
     if d then
+      row:SetWidth(rowW)
       local isSel = (d.key == UI.selectedDriverKey)
       Theme.ApplyCard(row, isSel)
       row.driverKey = d.key
@@ -1338,10 +1344,12 @@ function UI.RefreshRide()
     else row.driverKey = nil; row:Hide() end
   end
 
-  local rem = #drivers - (UI.driverScrollOffset + MAX_DRIVER_ROWS)
-  if rem > 0 then p.moreLabel:SetText("+" .. rem .. " more (scroll wheel)")
-  elseif UI.driverScrollOffset > 0 then p.moreLabel:SetText("Bottom (" .. #drivers .. " total)")
-  else p.moreLabel:SetText("") end
+  if #drivers > visRows then
+    local lastIdx = math.min(#drivers, UI.driverScrollOffset + visRows)
+    p.moreLabel:SetText("Showing " .. (UI.driverScrollOffset + 1) .. "-" .. lastIdx .. " of " .. #drivers)
+  else
+    p.moreLabel:SetText("")
+  end
 
   if p.rideActionBtn then
     if OS.Rider.active and OS.Rider.NextButtonPlan then

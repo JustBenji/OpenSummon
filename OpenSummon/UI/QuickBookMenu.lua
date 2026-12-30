@@ -433,6 +433,11 @@ function QBM.Build(ridePanel)
     row:Hide()
     QBM.rows[i] = row
   end
+  QBM.listScroll = T.CreateScrollbar(lw, 8, 228, function(off)
+    OS.MainWindow.qbScrollOffset = off
+    OS.MainWindow.RefreshRide()
+  end)
+  QBM.listScroll:SetPoint("TOPRIGHT", lw, "TOPRIGHT", 0, -16)
   QBM.footerTxt = H.MakeClip(lw, "", "GameFontDisableSmall", 4, -248, nil, nil, -4)
   lw:Hide()
   QBM.listWrap = lw
@@ -671,6 +676,7 @@ function QBM.HideAll()
   QBM.dirty = false
   if QBM.topBar then QBM.topBar:Hide() end
   if QBM.listWrap then QBM.listWrap:Hide() end
+  if QBM.listScroll then QBM.listScroll:Hide() end
   if QBM.mapWrap then QBM.mapWrap:Hide() end
   if QBM.reqCard then QBM.reqCard:Hide() end
 end
@@ -713,9 +719,12 @@ function QBM.Refresh(mode, filterText, maxPrice)
       if QBM.colHdrs then for i = 1, #QBM.colHdrs do QBM.colHdrs[i]:Show() end end
       if QBM.reqCard then QBM.reqCard:Hide() end
     end
+    local hasScroll = QBM.listScroll and QBM.listScroll:Update(off, MAX_ROWS, #locs) or false
+    local rowW = hasScroll and 452 or 464
     for i = 1, MAX_ROWS do
       local row, loc = QBM.rows[i], locs[off + i]
       if loc then
+        row:SetWidth(rowW)
         local rgba, hex = TierColor(loc)
         row.loc = loc
         T.PaintBackdrop(row, (loc.key == selKey) and T.PALETTE.cardSelected or T.PALETTE.cardBg, (loc.key == selKey or loc.qrAvailable) and rgba or T.PALETTE.stoneBorder)

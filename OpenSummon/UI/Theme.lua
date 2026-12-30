@@ -259,69 +259,171 @@ function Theme.AttachGlowHover(btn, opts)
   if glow then
     glow:SetTexture("Interface\\Cooldown\\star4")
     if glow.SetBlendMode then glow:SetBlendMode("ADD") end
-    if glow.SetVertexColor then glow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], 0.10) end
+    if glow.SetVertexColor then glow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], 0.08) end
     FillRect(glow, btn, -6, 6, 6, -6)
     btn._osHoverGlow = glow
   end
 
-  local hoverGoal, animT = 0, 0
-  local function ApplyFrame(t)
-    local pad = t * 3
+  local s, v, target, hovered, pressed = 0, 0, 0, false, false
+  local function ApplyFrame(val)
+    local pad = val * 3.6
     local tex = btn._osSummonTex
     if tex then
       FillRect(tex, btn, -pad, pad, pad, -pad)
       if tex.SetVertexColor and not btn._osDimmed then
-        local b = 1 + t * 0.18
-        tex:SetVertexColor(math.min(1, b), math.min(1, 1 + t * 0.08), math.min(1, b + t * 0.08), 1)
+        local hi = math.max(0, math.min(1.15, val))
+        local b = (val < 0) and (1 + val * 0.18) or (1 + hi * 0.20)
+        tex:SetVertexColor(math.min(1, b), math.min(1, (val < 0) and b or (1 + hi * 0.08)), math.min(1, (val < 0) and b or (b + hi * 0.08)), 1)
       end
     end
     if glow then
-      local gpad = 6 + t * 8
+      local hi = math.max(0, math.min(1.15, val))
+      local gpad = 6 + hi * 10
       FillRect(glow, btn, -gpad, gpad, gpad, -gpad)
       if glow.SetVertexColor then
-        glow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], btn._osDimmed and 0.04 or (0.10 + t * 0.52))
+        glow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], btn._osDimmed and 0.04 or (0.08 + hi * 0.56))
       end
     end
     if btn.text then
       btn.text:ClearAllPoints()
-      btn.text:SetPoint("CENTER", btn, "CENTER", 0, 6 + t * 1.2)
+      btn.text:SetPoint("CENTER", btn, "CENTER", 0, 6 + val * 1.4)
+    end
+    if btn.sub then
+      btn.sub:ClearAllPoints()
+      btn.sub:SetPoint("CENTER", btn, "CENTER", 0, -10 + val * 0.7)
     end
   end
+
+  local function StepSpring(_, elapsed)
+    local rem = (type(elapsed) == "number" and elapsed > 0 and elapsed < 0.25) and elapsed or 0.016
+    local k, c = 1444, 54.7 -- omega=38, zeta=0.72 (snappy pop in)
+    if target <= 0 then k, c = 1936, 82.7 end -- omega=44, zeta=0.94 (crisp return)
+    while rem > 0 do
+      local h = rem > 0.016 and 0.016 or rem
+      rem = rem - h
+      v = v + ((target - s) * k - v * c) * h
+      s = s + v * h
+    end
+    if math.abs(target - s) < 0.002 and math.abs(v) < 0.01 then
+      s, v = target, 0
+      if btn.SetScript then btn:SetScript("OnUpdate", nil) end
+    end
+    btn._osHoverLevel = s
+    ApplyFrame(s)
+  end
+
+  local function SetTarget(t)
+    target = t
+    if btn.SetScript then btn:SetScript("OnUpdate", StepSpring) end
+  end
+
   ApplyFrame(0)
   btn._osHoverLevel = 0
+  btn._osAnimStyle = "apple_spring"
   btn._osGlowReady = true
 
   if btn.HookScript then
-    btn:HookScript("OnEnter", function()
-      hoverGoal = 1
-      if btn.SetScript then
-        btn:SetScript("OnUpdate", function(_, elapsed)
-          local dt = (type(elapsed) == "number" and elapsed > 0 and elapsed < 0.25) and elapsed or 0.016
-          local step = dt / 0.12
-          if hoverGoal > animT then animT = math.min(1, animT + step)
-          elseif hoverGoal < animT then animT = math.max(0, animT - step) end
-          btn._osHoverLevel = animT
-          ApplyFrame(animT)
-          if animT == hoverGoal then btn:SetScript("OnUpdate", nil) end
-        end)
-      end
-    end)
-    btn:HookScript("OnLeave", function()
-      hoverGoal = 0
-      if btn.SetScript then
-        btn:SetScript("OnUpdate", function(_, elapsed)
-          local dt = (type(elapsed) == "number" and elapsed > 0 and elapsed < 0.25) and elapsed or 0.016
-          local step = dt / 0.12
-          if hoverGoal > animT then animT = math.min(1, animT + step)
-          elseif hoverGoal < animT then animT = math.max(0, animT - step) end
-          btn._osHoverLevel = animT
-          ApplyFrame(animT)
-          if animT == hoverGoal then btn:SetScript("OnUpdate", nil) end
-        end)
-      end
+    btn:HookScript("OnEnter", function() hovered = true; if not pressed then SetTarget(1) end end)
+    btn:HookScript("OnLeave", function() hovered = false; pressed = false; SetTarget(0) end)
+    btn:HookScript("OnMouseDown", function() pressed = true; SetTarget(-0.55) end)
+    btn:HookScript("OnMouseUp", function() pressed = false; SetTarget(hovered and 1 or 0) end)
+    btn:HookScript("OnHide", function()
+      hovered, pressed, s, v, target = false, false, 0, 0, 0
+      btn._osHoverLevel = 0
+      if btn.SetScript then btn:SetScript("OnUpdate", nil) end
+      ApplyFrame(0)
     end)
   end
   return btn
+end
+
+function Theme.CreateScrollbar(parent, width, height, onChange)
+  local w, h = width or 8, math.max(30, height or 200)
+  local sb = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+  sb:SetSize(w, h)
+  if sb.EnableMouse then sb:EnableMouse(true) end
+  if sb.EnableMouseWheel then sb:EnableMouseWheel(true) end
+  PaintBackdrop(sb, Theme.PALETTE.inputBg, Theme.PALETTE.stoneBorder)
+  sb.offset, sb.visible, sb.total, sb.maxOffset, sb._trackH = 0, 1, 1, 0, h
+
+  local thumb = CreateFrame("Button", nil, sb, "BackdropTemplate")
+  thumb:SetSize(math.max(4, w - 2), 24)
+  thumb:SetPoint("TOP", sb, "TOP", 0, 0)
+  PaintBackdrop(thumb, Theme.PALETTE.voidPurpleLight, Theme.PALETTE.runeLavender)
+  sb.thumb = thumb
+
+  local function CursorY(f)
+    if type(GetCursorPosition) ~= "function" then return nil end
+    local _, cy = GetCursorPosition()
+    local sc = (f and type(f.GetEffectiveScale) == "function") and f:GetEffectiveScale() or 1
+    return (type(cy) == "number" and sc and sc > 0) and (cy / sc) or nil
+  end
+
+  local function ApplyThumb()
+    local th = math.max(24, math.floor(sb._trackH * (sb.visible / math.max(1, sb.total))))
+    local travel = math.max(1, sb._trackH - th)
+    local ty = (sb.maxOffset > 0) and math.floor(travel * (sb.offset / sb.maxOffset)) or 0
+    thumb:SetHeight(th)
+    thumb:ClearAllPoints()
+    thumb:SetPoint("TOP", sb, "TOP", 0, -ty)
+  end
+
+  local function SetOffset(nextOff)
+    local clamped = math.max(0, math.min(sb.maxOffset, math.floor(nextOff + 0.5)))
+    if clamped == sb.offset then return end
+    sb.offset = clamped
+    ApplyThumb()
+    if onChange then onChange(clamped) end
+  end
+
+  local origSetH = sb.SetHeight
+  function sb:SetHeight(nh)
+    self._trackH = math.max(24, nh or 200)
+    if origSetH then origSetH(self, self._trackH) end
+    if self.maxOffset > 0 then ApplyThumb() end
+  end
+
+  function sb:Update(offset, visible, total)
+    self.visible = math.max(1, visible or 1)
+    self.total = math.max(0, total or 0)
+    self.maxOffset = math.max(0, self.total - self.visible)
+    self.offset = math.max(0, math.min(self.maxOffset, offset or 0))
+    if self.maxOffset <= 0 then self:Hide(); return false end
+    ApplyThumb()
+    self:Show()
+    return true
+  end
+
+  local dragGrab = nil
+  thumb:SetScript("OnEnter", function() PaintBackdrop(thumb, Theme.PALETTE.runeLavender, Theme.PALETTE.runeLavender) end)
+  thumb:SetScript("OnLeave", function() if not dragGrab then PaintBackdrop(thumb, Theme.PALETTE.voidPurpleLight, Theme.PALETTE.runeLavender) end end)
+  thumb:SetScript("OnMouseDown", function()
+    local cy = CursorY(sb)
+    local ttop = (type(thumb.GetTop) == "function") and thumb:GetTop() or nil
+    dragGrab = (cy and ttop) and (ttop - cy) or 0
+    thumb:SetScript("OnUpdate", function()
+      local y = CursorY(sb)
+      local stop = (type(sb.GetTop) == "function") and sb:GetTop() or nil
+      if not y or not stop or sb.maxOffset <= 0 then return end
+      local travel = math.max(1, sb._trackH - (thumb:GetHeight() or 24))
+      local frac = math.max(0, math.min(1, ((stop - y) - dragGrab) / travel))
+      SetOffset(frac * sb.maxOffset)
+    end)
+  end)
+  thumb:SetScript("OnMouseUp", function()
+    dragGrab = nil
+    thumb:SetScript("OnUpdate", nil)
+    PaintBackdrop(thumb, Theme.PALETTE.voidPurpleLight, Theme.PALETTE.runeLavender)
+  end)
+  sb:SetScript("OnMouseDown", function()
+    local y = CursorY(sb)
+    local stop = (type(sb.GetTop) == "function") and sb:GetTop() or nil
+    if not y or not stop or sb.maxOffset <= 0 then return end
+    SetOffset(math.max(0, math.min(1, (stop - y) / math.max(1, sb._trackH))) * sb.maxOffset)
+  end)
+  sb:SetScript("OnMouseWheel", function(_, d) SetOffset(sb.offset - (d or 0)) end)
+  sb:Hide()
+  return sb
 end
 
 function Theme.ApplySummonButton(btn)
