@@ -8,7 +8,7 @@ _G.OpenSummon = OS
 
 OS.NAME = addonName or "OpenSummon"
 OS.DISPLAY_NAME = "OpenSummons"
-OS.VERSION = "0.2.3"
+OS.VERSION = "0.2.4"
 OS.PROTO = 1
 OS.SOUL_SHARD_ID = 6265
 
