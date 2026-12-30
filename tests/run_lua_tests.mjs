@@ -2387,7 +2387,41 @@ const suites = [
         local pop = OS.WorldMapPins.popover
         assert(pop ~= nil and pop:IsShown() and not OS.MainWindow.frame:IsShown(), "Pin click must open inline popover without hijacking MainWindow")
         assert(pop.offer.isQuick == true and pop.reqBtn.text:GetText() == "Request Summon", "Quick Ride pin must show Golden Request Summon popover")
+        local function assertNoLvl20Leak(txt, where)
+          local s = tostring(txt or "")
+          local lo = s:lower()
+          assert(not s:find("20%+") and not lo:find("lvl 20", 1, true) and not lo:find("level 20", 1, true) and not s:find("%f[%a]WL%f[%A]"), "Foreground lvl 20+/WL leak in " .. where .. ": " .. s)
+        end
+        assertNoLvl20Leak(pop.badgeTxt:GetText(), "WorldMapPopover.badgeTxt")
         assert(pop.reqBtn._osAnimStyle == "apple_spring" and pop.reqBtn._osAttention == true, "Popover Request Summon must use spring + attention cue")
+        -- Check QuickBook strip, Ride plan subtext, and ineligible Drive/MiniHud button labels
+        OS.MainWindow.selectedLocationKey = "orgrimmar"
+        OS.MainWindow.SetRideMode("qb_map")
+        assertNoLvl20Leak(QBM.strip.line2:GetText(), "QBM.strip.line2 (single)")
+        assertNoLvl20Leak(OS.MainWindow.lastRidePlan and OS.MainWindow.lastRidePlan.sub, "MainWindow.lastRidePlan.sub")
+        OS.AdapterHost.ReportDriver("native", { name = "Cluster Lock", dest = "Ratchet", mapID = 1413, x = 0.63, y = 0.37, price = 40000, state = "open", seats = 2, queue = 0, quickRide = true, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+        QBM.Refresh("qb_map", "", "orgrimmar")
+        assertNoLvl20Leak(QBM.strip.line2:GetText(), "QBM.strip.line2 (cluster)")
+        local prevCls, prevLvl = MockState.playerClass, MockState.playerLevel
+        MockState.playerClass = "MAGE"; MockState.playerLevel = 60
+        OS.MainWindow.RefreshDrive()
+        OS.MainWindow.SyncCastButton()
+        assertNoLvl20Leak(OS.MainWindow.panels.drive.qrOptInBtn.text:GetText(), "drive.qrOptInBtn")
+        if OS.MainWindow.miniHud and OS.MainWindow.miniHud.qrBtn then
+          assertNoLvl20Leak(OS.MainWindow.miniHud.qrBtn.text:GetText(), "miniHud.qrBtn")
+        end
+        MockState.playerClass, MockState.playerLevel = prevCls, prevLvl
+        OS.MainWindow.RefreshDrive()
+        OS.MainWindow.SyncCastButton()
+        OS.AdapterHost.ClearSightings()
+        OS.AdapterHost.ReportDriver("native", { name = "Qr Pin Lock", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.4, price = 40000, state = "open", seats = 2, queue = 0, quickRide = true, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+        OS.WorldMapPins.Refresh()
+        OS.MainWindow.SetRideMode("drivers")
+        OS.MainWindow.frame:Hide()
+        OS.WorldMapPins.HidePopover()
+        qp1 = OS.WorldMapPins.pins[1]
+        qp1._scripts["OnClick"](qp1)
+        assert(pop:IsShown(), "Popover must re-open for browseBtn assertion")
         pop.browseBtn._scripts["OnClick"](pop.browseBtn)
         assert(not pop:IsShown() and OS.MainWindow.frame:IsShown() and OS.MainWindow.rideMode == "drivers", "Browse must hide popover and open filtered Ride List")
         assert(rp.filterBox:GetText() == "Orgrimmar", "Browse must pre-fill destination filter")

@@ -422,7 +422,6 @@ function Driver.SetAcceptQuickRides(on)
   local want = on and true or false
   if want and not OS.IsQuickRideEligible() then
     OS.db.driver.acceptQuickRides = false
-    OS.Print("Quick Rides require a level 20+ Warlock.")
     OS.Emit("DRIVER_CHANGED")
     return false, "not_eligible"
   end

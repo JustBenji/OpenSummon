@@ -388,7 +388,7 @@ function WMP.ShowPopover(pin)
   pop.titleTxt:SetText("|cfff8fafc" .. OS.TruncUtf8(o.dest, 20) .. "|r")
   pop.priceTxt:SetText((o.isQuick and "|cfffbbf24" or "|cfffef08a") .. pStr .. "|r")
   if o.isQuick then
-    pop.badgeTxt:SetText("|cfffbbf24QUICK RIDE · " .. tostring(o.qrCount) .. " lvl 20+ WL|r")
+    pop.badgeTxt:SetText("|cfffbbf24QUICK RIDE · " .. tostring(o.qrCount) .. " open|r")
   elseif o.driver then
     local dName = OS.TruncUtf8(OS.Str(o.driver.name, "Driver"), 18)
     local st = (o.driver.seats ~= nil and not OS.IsSecret(o.driver.seats)) and (" · " .. tostring(o.driver.seats) .. " seats") or ""

@@ -315,9 +315,9 @@ local function ShowLocTooltip(owner, loc, cluster)
   else
     _G.GameTooltip:AddLine(loc.name, 1, 1, 1)
     if loc.qrAvailable then
-      _G.GameTooltip:AddLine("Golden Quick Ride: " .. OS.FormatMoney(loc.qrPrice) .. " (" .. loc.qrCount .. " lvl 20+ Warlocks)", 0.984, 0.749, 0.141)
+      _G.GameTooltip:AddLine("Golden Quick Ride: " .. OS.FormatMoney(loc.qrPrice) .. " (" .. loc.qrCount .. " open)", 0.984, 0.749, 0.141)
     else
-      _G.GameTooltip:AddLine("No Quick Ride available (0 opted-in lvl 20+ Warlocks)", 0.580, 0.639, 0.722)
+      _G.GameTooltip:AddLine("No Quick Ride available", 0.580, 0.639, 0.722)
     end
     if loc.normalTopDriver then
       _G.GameTooltip:AddLine("Normal list: " .. OS.FormatMoney(loc.normalBookPrice) .. " (" .. loc.openBookableCount .. " open)", 0.220, 0.741, 0.973)
@@ -830,7 +830,7 @@ function QBM.Refresh(mode, filterText, maxPrice)
       if #matchedCluster.locations > 3 then st.moreBtn.text:SetText("+" .. (#matchedCluster.locations - 3)); st.moreBtn:Show()
       else st.moreBtn:Hide() end
       if selLoc then
-        st.line2:SetText(selLoc.qrAvailable and ("|cfffbbf24QR " .. OS.FormatMoney(selLoc.qrPrice) .. " (" .. selLoc.qrCount .. " WL)|r") or ("|cff38bdf8Normal · " .. OS.FormatMoney(selLoc.displayPrice) .. "|r"))
+        st.line2:SetText(selLoc.qrAvailable and ("|cfffbbf24QR " .. OS.FormatMoney(selLoc.qrPrice) .. " · " .. selLoc.qrCount .. " open|r") or ("|cff38bdf8Normal · " .. OS.FormatMoney(selLoc.displayPrice) .. "|r"))
       else st.line2:SetText("Pick a hub chip above") end
     else
       for i = 1, 3 do st.chips[i]:Hide() end
@@ -838,7 +838,7 @@ function QBM.Refresh(mode, filterText, maxPrice)
       st.line1:Show()
       if selLoc then
         st.line1:SetText(selLoc.name .. " · " .. OS.FormatMoney(selLoc.displayPrice))
-        st.line2:SetText(selLoc.qrAvailable and ("|cfffbbf24Golden Quick Ride · " .. selLoc.qrCount .. " lvl 20+ WL|r") or ("|cff38bdf8" .. (selLoc.canBookNormal and "Normal list" or "Unavailable for instant book") .. "|r"))
+        st.line2:SetText(selLoc.qrAvailable and ("|cfffbbf24Golden Quick Ride · " .. selLoc.qrCount .. " open|r") or ("|cff38bdf8" .. (selLoc.canBookNormal and "Normal list" or "Unavailable for instant book") .. "|r"))
       else
         local activeB = (OS.Rider and OS.Rider.GetRideBounty) and OS.Rider.GetRideBounty() or nil
         if #locs > 0 then
