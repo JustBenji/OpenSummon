@@ -2,6 +2,7 @@ local _, OS = ...
 local QBM = {
   built = false, hovering = false, dirty = false, mapTiles = {},
   officialMapLoaded = false, officialMapAttempted = false, lastPrefillFilter = "",
+  mapZoom = 1, panX = 0, panY = 0, clusterPopOpen = false, _lastTileZoom = 1, _lastClusters = nil,
 }
 OS.QuickBookMenu = QBM
 
@@ -11,19 +12,11 @@ local MAP_W, MAP_H, AZEROTH_MAP_ID = 462, 231, 947
 local CROP_U0, CROP_U1, CROP_V0, CROP_V1 = 0.06, 0.94, 0.10, 0.88
 local CROP_UW, CROP_VH = CROP_U1 - CROP_U0, CROP_V1 - CROP_V0
 local R_MERGE, R_NUDGE, MAX_NUDGE, MAX_PINS, MAX_ROWS = 22, 34, 6, 32, 7
-local CLAMP_X0, CLAMP_X1, CLAMP_Y0, CLAMP_Y1 = 28, 434, 18, 204
+local MAX_CLUSTER_ROWS, MIN_ZOOM, MAX_ZOOM, ZOOM_STEP = 6, 1, 3.5, 0.5
 local TIER_GOLD, TIER_BLUE = { 0.984, 0.749, 0.141, 1.0 }, { 0.220, 0.741, 0.973, 1.0 }
 local TIER_AMBER, TIER_SLATE = { 0.961, 0.620, 0.043, 1.0 }, { 0.580, 0.639, 0.722, 1.0 }
 local PIN_RING_BG, PIN_PRICE_BG = { 0.05, 0.06, 0.09, 0.95 }, { 0.067, 0.078, 0.125, 0.96 }
 local PIN_BADGE_BG, PIN_HOVER_BD = { 0.310, 0.145, 0.620, 0.96 }, { 0.88, 0.66, 1.0, 1.0 }
-local SHORT_HUB_MAP = {
-  ["Blackrock Spire"] = "BRS", ["Blackrock Depths"] = "BRD", ["Molten Core"] = "MC",
-  ["Blackwing Lair"] = "BWL", ["Thorium Point"] = "TP", ["Flame Crest"] = "FC",
-  ["Morgan's Vigil"] = "MV", ["Ragefire Chasm"] = "RFC", ["Orgrimmar"] = "Org",
-  ["Undercity"] = "UC", ["Stormwind"] = "SW", ["Ironforge"] = "IF",
-  ["Thunder Bluff"] = "TB", ["Darnassus"] = "Darn", ["Booty Bay"] = "BB",
-  ["Crossroads"] = "XR", ["Wailing Caverns"] = "WC", ["Gadgetzan"] = "Gad",
-}
 local TL, TR, BR, RT, CT, BT = "TOPLEFT", "TOPRIGHT", "BOTTOMRIGHT", "RIGHT", "CENTER", "BackdropTemplate"
 local F_DIS, F_HLS = "GameFontDisableSmall", "GameFontHighlightSmall"
 local PROJ_CACHE_MAX, projCache, projCacheSize, scratchVec = 512, {}, 0, nil
@@ -64,7 +57,6 @@ local function TierColor(loc)
   if loc and loc.normalWinTier == 3 then return TIER_AMBER, "|cfff59e0b" end
   return TIER_SLATE, "|cff94a3b8"
 end
-local function ShortHub(name) local s = Str(name, ""); return SHORT_HUB_MAP[s] or Trunc(s, 7) end
 local function QrZero(loc) return (loc.qrAvailable or loc.qrIsFree) and "Free" or nil end
 local function CompactMoney(copper, zeroLabel)
   local c = floor(Num(copper, 0))
@@ -154,11 +146,147 @@ function QBM.ComputeClusters(locations, mapW, mapH, projX, projY)
       end
     end
   end
+  local padL, padR, padT, padB = 28, 28, 18, 27
   for i = 1, #clusters do
     local c = clusters[i]
-    c.x, c.y = Clamp(c.x, CLAMP_X0, CLAMP_X1), Clamp(c.y, CLAMP_Y0, CLAMP_Y1)
+    c.x = Clamp(c.x, padL, max(padL, w - padR))
+    c.y = Clamp(c.y, padT, max(padT, h - padB))
   end
   return clusters, unmapped
+end
+
+local function ApplyMapViewport()
+  if not QBM.canvas or not QBM.tileHost then return end
+  local z = Clamp(QBM.mapZoom or 1, MIN_ZOOM, MAX_ZOOM)
+  QBM.mapZoom = z
+  QBM.panX = Clamp(QBM.panX or 0, 0, max(0, MAP_W * (z - 1)))
+  QBM.panY = Clamp(QBM.panY or 0, 0, max(0, MAP_H * (z - 1)))
+  QBM.tileHost:SetSize(MAP_W * z, MAP_H * z)
+  QBM.tileHost:ClearAllPoints()
+  QBM.tileHost:SetPoint(TL, QBM.canvas, TL, -QBM.panX, QBM.panY)
+  if QBM._lastTileZoom ~= z then
+    QBM._lastTileZoom = z
+    for i = 1, #QBM.mapTiles do
+      local t = QBM.mapTiles[i]
+      if t and t._x0 ~= nil and t:IsShown() then
+        t:ClearAllPoints()
+        t:SetPoint(TL, QBM.tileHost, TL, t._x0 * z, -t._y0 * z)
+        t:SetSize(t._w0 * z, t._h0 * z)
+      end
+    end
+  end
+  if QBM.fallbackLabels then
+    local showLbl = (not QBM.officialMapLoaded) and (z <= MIN_ZOOM + 0.01)
+    for i = 1, #QBM.fallbackLabels do SetShown(QBM.fallbackLabels[i], showLbl) end
+  end
+  if QBM.zoomInBtn and QBM.zoomInBtn.SetEnabled then QBM.zoomInBtn:SetEnabled(z < MAX_ZOOM - 0.01) end
+  if QBM.zoomOutBtn and QBM.zoomOutBtn.SetEnabled then QBM.zoomOutBtn:SetEnabled(z > MIN_ZOOM + 0.01) end
+  if QBM.zoomResetBtn then
+    local zoomed = z > MIN_ZOOM + 0.01
+    if zoomed then SetTxt(QBM.zoomResetBtn.text, string.format("%.1fx", z)) else SetTxt(QBM.zoomResetBtn.text, "1x") end
+    SetShown(QBM.zoomResetBtn, zoomed)
+  end
+end
+
+local function CursorInCanvas()
+  if type(GetCursorPosition) ~= "function" or not QBM.canvas then return nil, nil end
+  local cx, cy = GetCursorPosition()
+  local sc = (QBM.canvas.GetEffectiveScale and QBM.canvas:GetEffectiveScale()) or 1
+  if type(cx) ~= "number" or type(cy) ~= "number" or not sc or sc <= 0 then return nil, nil end
+  cx, cy = cx / sc, cy / sc
+  return cx, cy
+end
+
+local function CanvasFocusFromCursor()
+  local cx, cy = CursorInCanvas()
+  if not cx or not QBM.canvas.GetLeft or not QBM.canvas.GetTop then return MAP_W * 0.5, MAP_H * 0.5 end
+  local l, t = QBM.canvas:GetLeft(), QBM.canvas:GetTop()
+  if type(l) ~= "number" or type(t) ~= "number" then return MAP_W * 0.5, MAP_H * 0.5 end
+  return Clamp(cx - l, 0, MAP_W), Clamp(t - cy, 0, MAP_H)
+end
+
+local function DefaultZoomFocus()
+  local MW = OS.MainWindow
+  local selKey = MW and MW.selectedLocationKey
+  if selKey and QBM._lastClusters then
+    for i = 1, #QBM._lastClusters do
+      local c = QBM._lastClusters[i]
+      for j = 1, #c.locations do
+        if c.locations[j].key == selKey then
+          local vx, vy = c.x - (QBM.panX or 0), c.y - (QBM.panY or 0)
+          if vx >= 0 and vx <= MAP_W and vy >= 0 and vy <= MAP_H then return vx, vy end
+        end
+      end
+    end
+  end
+  return MAP_W * 0.5, MAP_H * 0.5
+end
+
+function QBM.CloseClusterPicker()
+  QBM.clusterPopOpen = false
+  if QBM.clusterPop then QBM.clusterPop:Hide() end
+end
+
+local PinOnHide
+local function RepositionVisiblePins()
+  if not QBM.pins or not QBM.canvas then return end
+  local px, py = QBM.panX or 0, QBM.panY or 0
+  for i = 1, MAX_PINS do
+    local pin = QBM.pins[i]
+    local c = pin and pin.cluster
+    if c then
+      local vx, vy = c.x - px, c.y - py
+      if vx >= -28 and vx <= MAP_W + 28 and vy >= -28 and vy <= MAP_H + 28 then
+        if pin._lastX ~= vx or pin._lastY ~= vy then
+          pin._lastX, pin._lastY = vx, vy
+          pin:ClearAllPoints()
+          pin:SetPoint(CT, QBM.canvas, TL, vx, -vy)
+        end
+        SetShown(pin, true)
+      else
+        if PinOnHide then PinOnHide(pin) end
+        SetShown(pin, false)
+      end
+    end
+  end
+end
+
+function QBM.SetMapZoom(newZoom, focusX, focusY)
+  local oldZ = Clamp(QBM.mapZoom or 1, MIN_ZOOM, MAX_ZOOM)
+  local nz = Clamp(Num(newZoom, 1), MIN_ZOOM, MAX_ZOOM)
+  if nz <= MIN_ZOOM + 0.01 then nz = MIN_ZOOM end
+  local fx, fy
+  if type(focusX) == "number" and type(focusY) == "number" then fx, fy = Clamp(focusX, 0, MAP_W), Clamp(focusY, 0, MAP_H)
+  else fx, fy = DefaultZoomFocus() end
+  local mapX = ((QBM.panX or 0) + fx) / oldZ
+  local mapY = ((QBM.panY or 0) + fy) / oldZ
+  QBM.mapZoom = nz
+  if nz <= MIN_ZOOM then
+    QBM.panX, QBM.panY = 0, 0
+  else
+    QBM.panX = Clamp(mapX * nz - fx, 0, max(0, MAP_W * (nz - 1)))
+    QBM.panY = Clamp(mapY * nz - fy, 0, max(0, MAP_H * (nz - 1)))
+  end
+  if nz ~= oldZ then QBM.CloseClusterPicker() end
+  ApplyMapViewport()
+  if QBM.mapWrap and QBM.mapWrap:IsShown() then RefreshRide(true) end
+end
+
+function QBM.ZoomBy(delta, focusX, focusY)
+  QBM.SetMapZoom((QBM.mapZoom or 1) + Num(delta, 0), focusX, focusY)
+end
+
+function QBM.PanBy(dx, dy)
+  local z = QBM.mapZoom or 1
+  if z <= MIN_ZOOM + 0.01 then return end
+  QBM.panX = Clamp((QBM.panX or 0) + Num(dx, 0), 0, max(0, MAP_W * (z - 1)))
+  QBM.panY = Clamp((QBM.panY or 0) + Num(dy, 0), 0, max(0, MAP_H * (z - 1)))
+  ApplyMapViewport()
+  RepositionVisiblePins()
+end
+
+function QBM.ResetMapZoom()
+  QBM.SetMapZoom(1)
 end
 
 function QBM.LoadOfficialMap()
@@ -187,7 +315,8 @@ function QBM.LoadOfficialMap()
                     local t = QBM.mapTiles[used] or host:CreateTexture(nil, "BACKGROUND", nil, 0)
                     QBM.mapTiles[used] = t
                     t:SetTexture(texId); t:ClearAllPoints()
-                    t:SetPoint(TL, host, TL, cx0, -cy0); t:SetSize(cx1 - cx0, cy1 - cy0)
+                    t._x0, t._y0, t._w0, t._h0 = cx0, cy0, cx1 - cx0, cy1 - cy0
+                    t:SetPoint(TL, host, TL, cx0, -cy0); t:SetSize(t._w0, t._h0)
                     if t.SetTexCoord then
                       local tw, th = x1 - x0, y1 - y0
                       t:SetTexCoord((cx0 - x0) / tw, (cx1 - x0) / tw, (cy0 - y0) / th, (cy1 - y0) / th)
@@ -206,7 +335,8 @@ function QBM.LoadOfficialMap()
   for i = used + 1, #QBM.mapTiles do QBM.mapTiles[i]:Hide() end
   QBM.officialMapLoaded = okLoad
   SetShown(QBM.fallbackMapTex, not okLoad)
-  if QBM.fallbackLabels then for i = 1, #QBM.fallbackLabels do SetShown(QBM.fallbackLabels[i], not okLoad) end end
+  QBM._lastTileZoom = nil
+  ApplyMapViewport()
   return okLoad
 end
 
@@ -322,7 +452,17 @@ end
 local function PinOnClick(self, mb)
   if not self.cluster then return end
   if mb == "RightButton" then OpenDrivers(self.cluster.primary.name); return end
-  SelectLoc(self.cluster.primary)
+  if #self.cluster.locations > 1 then
+    QBM.clusterPopOpen = true
+    local curKey, hasCur = OS.MainWindow.selectedLocationKey, false
+    for i = 1, #self.cluster.locations do
+      if self.cluster.locations[i].key == curKey then hasCur = true; break end
+    end
+    if hasCur then RefreshRide(true) else SelectLoc(self.cluster.primary) end
+  else
+    QBM.CloseClusterPicker()
+    SelectLoc(self.cluster.primary)
+  end
 end
 local function PinOnEnter(self)
   self._hoverGoal = 1; if self.SetScript then self:SetScript("OnUpdate", StepPinHover) end
@@ -332,7 +472,7 @@ local function PinOnLeave(self)
   self._hoverGoal = 0; if self.SetScript then self:SetScript("OnUpdate", StepPinHover) end
   if _G.GameTooltip then _G.GameTooltip:Hide() end
 end
-local function PinOnHide(self)
+PinOnHide = function(self)
   if self._hoverGoal ~= 0 or self._hoverT ~= 0 or self._hoverBdHi then
     self._hoverGoal, self._hoverT = 0, 0
     if self.SetScript then self:SetScript("OnUpdate", nil) end
@@ -341,9 +481,24 @@ local function PinOnHide(self)
   HideOwnedTip(self)
 end
 local function ActBtnClick(self) TriggerLocationAction(self.loc) end
-local function ChipBtnClick(self) SelectLoc(self.loc) end
 local function DrvBtnClick(self) if self.loc then OpenDrivers(self.loc.name) end end
-local function OpenListMode() OS.MainWindow.SetRideMode("qb_list") end
+local function OpenListMode() QBM.CloseClusterPicker(); OS.MainWindow.SetRideMode("qb_list") end
+local function ClusterRowClick(self, mb)
+  if not self.loc then return end
+  if mb == "RightButton" then OpenDrivers(self.loc.name) else SelectLoc(self.loc) end
+end
+local function ClusterRowEnter(self)
+  if self.hl then self.hl:Show() end
+  if self.loc then ShowLocTooltip(self, self.loc, nil) end
+end
+local function ClusterRowLeave(self)
+  if self.hl then self.hl:Hide() end
+  if _G.GameTooltip then _G.GameTooltip:Hide() end
+end
+local function ClusterRowHide(self)
+  if self.hl then self.hl:Hide() end
+  HideOwnedTip(self)
+end
 local function RowOnClick(self, mb)
   if not self.loc then return end
   if mb == "RightButton" then OpenDrivers(self.loc.name) else SelectLoc(self.loc) end
@@ -401,26 +556,61 @@ function QBM.Build(ridePanel)
   local mcard = H.MakeCard(mw, 464, 233, 0, 0, { 0.043, 0.051, 0.078, 0.98 }, Pal.stoneBorder)
   local canvas = CF("Frame", nil, mcard)
   canvas:SetSize(MAP_W, MAP_H); canvas:SetPoint(TL, mcard, TL, 1, -1)
+  canvas:EnableMouse(true)
+  if canvas.EnableMouseWheel then canvas:EnableMouseWheel(true) end
   if canvas.SetClipsChildren then canvas:SetClipsChildren(true) end
+  local dragPan = nil
+  local function StopMapDrag()
+    if dragPan then dragPan = nil; canvas:SetScript("OnUpdate", nil) end
+  end
+  local function StepMapDrag()
+    if not dragPan then StopMapDrag(); return end
+    if type(IsMouseButtonDown) == "function" and not IsMouseButtonDown("LeftButton") then StopMapDrag(); return end
+    local cx, cy = CursorInCanvas()
+    if not cx or not cy then return end
+    if cx == dragPan.lastX and cy == dragPan.lastY then return end
+    dragPan.lastX, dragPan.lastY = cx, cy
+    local z = QBM.mapZoom or 1
+    QBM.panX = Clamp(dragPan.panX - (cx - dragPan.x), 0, max(0, MAP_W * (z - 1)))
+    QBM.panY = Clamp(dragPan.panY + (cy - dragPan.y), 0, max(0, MAP_H * (z - 1)))
+    ApplyMapViewport()
+    RepositionVisiblePins()
+  end
+  canvas:SetScript("OnMouseWheel", function(_, delta)
+    local fx, fy = CanvasFocusFromCursor()
+    QBM.ZoomBy(((delta or 0) > 0) and ZOOM_STEP or -ZOOM_STEP, fx, fy)
+  end)
+  canvas:SetScript("OnMouseDown", function(_, mb)
+    if mb ~= "LeftButton" then return end
+    if QBM.clusterPopOpen then QBM.CloseClusterPicker() end
+    if (QBM.mapZoom or 1) <= MIN_ZOOM + 0.01 then return end
+    local cx, cy = CursorInCanvas()
+    if not cx or not cy then return end
+    dragPan = { x = cx, y = cy, lastX = cx, lastY = cy, panX = QBM.panX or 0, panY = QBM.panY or 0 }
+    canvas:SetScript("OnUpdate", StepMapDrag)
+  end)
+  canvas:SetScript("OnMouseUp", StopMapDrag)
+  canvas:SetScript("OnHide", StopMapDrag)
+  QBM._stopMapDrag = StopMapDrag
   local tileHost = CF("Frame", nil, canvas)
   tileHost:SetSize(MAP_W, MAP_H); tileHost:SetPoint(TL, canvas, TL, 0, 0)
   if tileHost.SetClipsChildren then tileHost:SetClipsChildren(true) end
   QBM.tileHost = tileHost
   local mtex = tileHost:CreateTexture(nil, "BACKGROUND", nil, -1)
-  mtex:SetTexture(T.ASSETS.mini_azeroth); AnchorFill(mtex, tileHost)
+  mtex:SetTexture(T.WOW.rockBg); AnchorFill(mtex, tileHost)
   QBM.fallbackMapTex = mtex
   QBM.fallbackLabels = {
     H.MakeLabel(canvas, "|cff64748bKalimdor|r", F_DIS, 8, -6),
     H.MakeLabel(canvas, "|cff64748bEastern Kingdoms|r", F_DIS, 362, -6),
   }
 
-  local pShadCol, pSpecCol = { 0.02, 0.02, 0.05, 0.78 }, { 0.85, 0.72, 1.0, 0.28 }
+  local pShadCol = { 0.02, 0.02, 0.05, 0.78 }
   QBM.pins = {}
   for i = 1, MAX_PINS do
     local pin = CF("Button", nil, canvas)
     pin:SetSize(24, 24); pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     local ring = CF("Frame", nil, pin, BT)
-    AnchorFill(ring, pin); T.PaintBackdrop(ring, PIN_RING_BG, Pal.slateBorder)
+    AnchorFill(ring, pin); T.PaintBackdrop(ring, PIN_RING_BG, Pal.slateBorder, "pill")
     local glow = ring:CreateTexture(nil, "BACKGROUND", nil, -1)
     glow:SetTexture("Interface\\Cooldown\\star4")
     if glow.SetBlendMode then glow:SetBlendMode("ADD") end
@@ -432,15 +622,12 @@ function QBM.Build(ridePanel)
     if T.SetSolid then T.SetSolid(pShadow, pShadCol) end
     local pbg = CF("Frame", nil, pin, BT)
     pbg:SetSize(38, 14); pbg:SetPoint("TOP", pin, "BOTTOM", 0, -1)
-    T.PaintBackdrop(pbg, PIN_PRICE_BG, Pal.voidPurpleLight)
-    local pSpec = pbg:CreateTexture(nil, "OVERLAY", nil, 1)
-    if T.SetSolid then T.SetSolid(pSpec, pSpecCol) end
-    pSpec:SetPoint(TL, pbg, TL, 1, -1); pSpec:SetPoint(TR, pbg, TR, -1, -1); pSpec:SetHeight(1)
+    T.PaintBackdrop(pbg, PIN_PRICE_BG, Pal.voidPurpleLight, "pill")
     pShadow:SetPoint(TL, pbg, TL, 1, -1); pShadow:SetPoint(BR, pbg, BR, 1, -2)
     local ptxt = pbg:CreateFontString(nil, "OVERLAY", F_HLS); ptxt:SetPoint(CT, 0, 0)
     local bbg = CF("Frame", nil, pin, BT)
     bbg:SetSize(15, 12); bbg:SetPoint(TR, pin, TR, 5, 4)
-    T.PaintBackdrop(bbg, PIN_BADGE_BG, Pal.runeLavender)
+    T.PaintBackdrop(bbg, PIN_BADGE_BG, Pal.runeLavender, "pill")
     local btxt = bbg:CreateFontString(nil, "OVERLAY", F_HLS); btxt:SetPoint(CT, 0, 0)
     pin.ring, pin.icon, pin.glow, pin.pbg, pin.ptxt, pin.bbg, pin.btxt = ring, icon, glow, pbg, ptxt, bbg, btxt
     pin._hoverGoal, pin._hoverT, pin._hoverBdHi = 0, 0, false
@@ -451,24 +638,63 @@ function QBM.Build(ridePanel)
   QBM.unmappedBtn = H.MakeBtn(canvas, "+0 other", 66, 18, OpenListMode, "subtle", "Other Locations", "Open list view for hubs outside the map.")
   QBM.unmappedBtn:SetPoint(BR, canvas, BR, -6, 6); QBM.unmappedBtn:Hide()
 
+  local zLvl = (canvas.GetFrameLevel and (canvas:GetFrameLevel() or 1) or 1) + 20
+  QBM.zoomInBtn = H.MakeBtn(canvas, "+", 22, 20, function() QBM.ZoomBy(ZOOM_STEP) end, "default", "Zoom In", "Zoom in on the map (or scroll wheel).")
+  QBM.zoomInBtn:SetPoint(TR, canvas, TR, -6, -6)
+  if QBM.zoomInBtn.SetFrameLevel then QBM.zoomInBtn:SetFrameLevel(zLvl) end
+  QBM.zoomOutBtn = H.MakeBtn(canvas, "-", 22, 20, function() QBM.ZoomBy(-ZOOM_STEP) end, "default", "Zoom Out", "Zoom out on the map.")
+  QBM.zoomOutBtn:SetPoint(RT, QBM.zoomInBtn, "LEFT", -3, 0)
+  if QBM.zoomOutBtn.SetFrameLevel then QBM.zoomOutBtn:SetFrameLevel(zLvl) end
+  QBM.zoomResetBtn = H.MakeBtn(canvas, "1x", 36, 20, QBM.ResetMapZoom, "subtle", "Reset Zoom", "Return to full Azeroth view (1x).")
+  QBM.zoomResetBtn:SetPoint(RT, QBM.zoomOutBtn, "LEFT", -3, 0)
+  if QBM.zoomResetBtn.SetFrameLevel then QBM.zoomResetBtn:SetFrameLevel(zLvl) end
+  QBM.zoomResetBtn:Hide()
+
+  local cp = CF("Frame", nil, canvas, BT)
+  cp:SetSize(248, 86); cp:EnableMouse(true)
+  if cp.SetFrameLevel then cp:SetFrameLevel(zLvl + 10) end
+  T.ApplyPanelFrame(cp, Pal.voidPurpleLight)
+  cp.title = H.MakeClip(cp, "Pick a destination", "GameFontNormalSmall", 10, -7, nil, nil, -28)
+  cp.closeBtn = H.MakeBtn(cp, "X", 18, 18, QBM.CloseClusterPicker, "danger", "Close", "Close hub picker.")
+  cp.closeBtn:SetPoint(TR, cp, TR, -6, -5)
+  cp.rows = {}
+  for i = 1, MAX_CLUSTER_ROWS do
+    local row = CF("Button", nil, cp, BT)
+    row:SetSize(232, 24); row:SetPoint(TL, cp, TL, 8, -26 - (i - 1) * 25)
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp"); T.ApplyCard(row, false)
+    local hl = row:CreateTexture(nil, "OVERLAY", nil, 1)
+    hl:SetTexture(T.WOW.questHl)
+    if hl.SetBlendMode then hl:SetBlendMode("ADD") end
+    hl:SetPoint(TL, row, TL, 2, -2); hl:SetPoint(BR, row, BR, -2, 2); hl:Hide()
+    row.hl = hl
+    local dot = row:CreateTexture(nil, "OVERLAY", nil, 2)
+    dot:SetSize(6, 6); dot:SetPoint("LEFT", row, "LEFT", 8, 0); row.dot = dot
+    row.priceTxt = row:CreateFontString(nil, "OVERLAY", F_HLS)
+    row.priceTxt:SetPoint(RT, row, RT, -8, 0)
+    row.nameTxt = H.MakeClip(row, "", F_HLS, 19, nil, row.priceTxt, "LEFT", -6)
+    row:SetScript("OnClick", ClusterRowClick)
+    row:SetScript("OnEnter", ClusterRowEnter)
+    row:SetScript("OnLeave", ClusterRowLeave)
+    row:SetScript("OnHide", ClusterRowHide)
+    row:Hide(); cp.rows[i] = row
+  end
+  cp.moreBtn = H.MakeBtn(cp, "View all in List", 232, 18, OpenListMode, "subtle", "View all in List", "Open list view for all hubs in this cluster.")
+  cp.moreBtn:SetPoint(TL, cp, TL, 8, -26); cp.moreBtn:Hide()
+  cp:Hide(); QBM.clusterPop = cp
+
   local strip = H.MakeCard(mw, 464, 27, 0, -235, Pal.bannerBg, Pal.stoneBorder)
   strip.line1 = H.MakeClip(strip, "Select a hub pin on the map", F_HLS, 8, -2, nil, nil, -148)
   strip.line2 = H.MakeClip(strip, "", F_DIS, 8, -14, nil, nil, -148)
-  strip.chips = {}
-  for i = 1, 3 do
-    local ch = H.MakeBtn(strip, "", 68, 14, ChipBtnClick, "default", "Select Hub", "Pick this hub from cluster.")
-    ch:SetPoint(TL, strip, TL, 6 + (i - 1) * 71, -1); ch:Hide(); strip.chips[i] = ch
-  end
-  strip.moreBtn = H.MakeBtn(strip, "+0", 28, 14, OpenListMode, "subtle", "More Hubs", "Open list view for all hubs in this cluster.")
-  strip.moreBtn:SetPoint(TL, strip, TL, 219, -1); strip.moreBtn:Hide()
   strip.drvBtn = H.MakeBtn(strip, "Drivers", 52, 21, DrvBtnClick, "default", "View Drivers", "Open full driver list for this hub.")
   strip.drvBtn:SetPoint(RT, strip, RT, -90, 0)
   strip.actBtn = H.MakeBtn(strip, "Select", 80, 21, ActBtnClick, "subtle", "Book", "Quick Ride or normal booking.")
   strip.actBtn:SetPoint(RT, strip, RT, -5, 0)
   QBM.strip, QBM.canvas = strip, canvas
+  ApplyMapViewport()
   mw:Hide(); QBM.mapWrap = mw
 
   local rc = H.MakeCard(ridePanel, 380, 112, 50, -184, Pal.obsidian, Pal.voidPurpleLight)
+  T.ApplyPanelFrame(rc, Pal.voidPurpleLight)
   if ridePanel.GetFrameLevel and rc.SetFrameLevel then rc:SetFrameLevel((ridePanel:GetFrameLevel() or 1) + 12) end
   rc.title = H.MakeClip(rc, "|cfff8fafcNo active summon locations yet|r", "GameFontNormal", 12, -10, nil, nil, -12)
   H.MakeClip(rc, "|cff94a3b8Broadcast a ride request bounty to Warlocks on your network:|r", F_DIS, 12, -28, nil, nil, -12)
@@ -522,6 +748,10 @@ end
 
 function QBM.HideAll()
   QBM.hovering, QBM.dirty = false, false
+  QBM.CloseClusterPicker()
+  if QBM._stopMapDrag then QBM._stopMapDrag() end
+  QBM.mapZoom, QBM.panX, QBM.panY = 1, 0, 0
+  if QBM.tileHost then ApplyMapViewport() end
   if QBM.listWrap then QBM.listWrap:Hide() end
   if QBM.listScroll then QBM.listScroll:Hide() end
   if QBM.mapWrap then QBM.mapWrap:Hide() end
@@ -542,12 +772,14 @@ function QBM.Refresh(mode, filterText, force)
   local T, MW, getVer = OS.UITheme, OS.MainWindow, OS.AdapterHost and OS.AdapterHost.GetDriversVersion
   local Pal = T.PALETTE
   local ver, fltKey = (type(getVer) == "function") and getVer() or nil, filterText or ""
+  local z = Clamp(QBM.mapZoom or 1, MIN_ZOOM, MAX_ZOOM)
+  local zoomKey = (mode == "qb_map") and floor(z * 100 + 0.5) or 100
   local nowE = (type(OS.Epoch) == "function") and OS.Epoch() or 0
   local hour = (type(OS.CurrentHour) == "function") and OS.CurrentHour() or 0
   local faction = (type(OS.PlayerFaction) == "function") and OS.PlayerFaction() or ""
   local selfKey = (type(OS.Key) == "function" and type(OS.PlayerName) == "function") and OS.Key(OS.PlayerName()) or ""
   local cached, locs, meta, clusters, unmapped = QBM._cache, nil, nil, nil, nil
-  if ver ~= nil and cached and cached.ver == ver and cached.mode == mode and cached.filter == fltKey and cached.hour == hour and cached.faction == faction and cached.selfKey == selfKey and (not cached.nextCdExp or nowE < cached.nextCdExp) then
+  if ver ~= nil and cached and cached.ver == ver and cached.mode == mode and cached.filter == fltKey and cached.zoomKey == zoomKey and cached.hour == hour and cached.faction == faction and cached.selfKey == selfKey and (not cached.nextCdExp or nowE < cached.nextCdExp) then
     locs, meta, clusters, unmapped = cached.locs, cached.meta, cached.clusters, cached.unmapped
   else
     locs, meta = OS.Rider.GetQuickBookLocations({ filter = filterText })
@@ -565,7 +797,7 @@ function QBM.Refresh(mode, filterText, force)
           end
         end
       end
-      clusters, unmapped = QBM.ComputeClusters(locs, MAP_W, MAP_H, projX, projY)
+      clusters, unmapped = QBM.ComputeClusters(locs, MAP_W * z, MAP_H * z, projX, projY)
     end
     local nextCdExp, freeCd = nil, OS.db and OS.db.rider and OS.db.rider.freeCooldown
     if type(freeCd) == "table" then
@@ -574,8 +806,9 @@ function QBM.Refresh(mode, filterText, force)
       end
     end
     local postVer = (type(getVer) == "function") and getVer() or nil
-    QBM._cache = (postVer ~= nil) and { ver = postVer, mode = mode, filter = fltKey, hour = hour, faction = faction, selfKey = selfKey, nextCdExp = nextCdExp, locs = locs, meta = meta, clusters = clusters, unmapped = unmapped } or nil
+    QBM._cache = (postVer ~= nil) and { ver = postVer, mode = mode, filter = fltKey, zoomKey = zoomKey, hour = hour, faction = faction, selfKey = selfKey, nextCdExp = nextCdExp, locs = locs, meta = meta, clusters = clusters, unmapped = unmapped } or nil
   end
+  if mode == "qb_map" then QBM._lastClusters = clusters end
 
   QBM.lastMeta = meta
   local selKey, selLoc = MW.selectedLocationKey, nil
@@ -585,6 +818,7 @@ function QBM.Refresh(mode, filterText, force)
 
   local inCombat = OS.InCombat()
   if mode == "qb_list" then
+    QBM.CloseClusterPicker()
     SetShown(QBM.mapWrap, false); SetShown(lw, true)
     local off = min(MW.qbScrollOffset or 0, max(0, #locs - MAX_ROWS))
     MW.qbScrollOffset = off
@@ -623,17 +857,22 @@ function QBM.Refresh(mode, filterText, force)
   elseif mode == "qb_map" then
     SetShown(lw, false); SetShown(QBM.mapWrap, true)
     if not QBM.officialMapLoaded and not QBM.officialMapAttempted then QBM.officialMapAttempted = true; QBM.LoadOfficialMap() end
+    ApplyMapViewport()
     if #locs == 0 then RefreshRequestCard(filterText) else SetShown(QBM.reqCard, false) end
 
+    local px, py = QBM.panX or 0, QBM.panY or 0
     local matchedCluster = nil
     for i = 1, MAX_PINS do
       local pin, c = QBM.pins[i], clusters[i]
       if c then
         local isSel = false
         for j = 1, #c.locations do if c.locations[j].key == selKey then isSel = true; matchedCluster = c; break end end
+        local vx, vy = c.x - px, c.y - py
+        local inView = (vx >= -28 and vx <= MAP_W + 28 and vy >= -28 and vy <= MAP_H + 28)
         local sameCluster = (pin._lastCluster == c)
-        if not (sameCluster and pin._lastIsSel == isSel and pin:IsShown()) then
-          pin.cluster, pin._lastCluster, pin._lastIsSel = c, c, isSel
+        pin.cluster = c
+        if not (sameCluster and pin._lastIsSel == isSel and pin._lastX == vx and pin._lastY == vy and pin:IsShown() == inView) then
+          pin._lastCluster, pin._lastIsSel = c, isSel
           local p = c.primary
           local rgba, hex = TierColor(p)
           local sz = isSel and 26 or 22
@@ -649,10 +888,6 @@ function QBM.Refresh(mode, filterText, force)
           pin._pbgBorder = bdColor
           if not pin._hoverBdHi and pin._lastPbgBd ~= bdColor then pin._lastPbgBd = bdColor; T.PaintBackdrop(pin.pbg, PIN_PRICE_BG, bdColor) end
           if not sameCluster then
-            if pin._lastX ~= c.x or pin._lastY ~= c.y then
-              if pin._lastX ~= nil then PinOnHide(pin) end
-              pin._lastX, pin._lastY = c.x, c.y; pin:ClearAllPoints(); pin:SetPoint(CT, QBM.canvas, TL, c.x, -c.y)
-            end
             local pStr = CompactMoney(p.displayPrice, QrZero(p))
             local pDisp = hex .. pStr .. "|r"
             if pin._lastPriceTxt ~= pDisp then
@@ -665,9 +900,17 @@ function QBM.Refresh(mode, filterText, force)
               SetShown(pin.bbg, cCount > 1)
             end
           end
-          SetShown(pin, true)
+          if inView then
+            if pin._lastX ~= vx or pin._lastY ~= vy then
+              if pin._lastX ~= nil and not sameCluster then PinOnHide(pin) end
+              pin._lastX, pin._lastY = vx, vy; pin:ClearAllPoints(); pin:SetPoint(CT, QBM.canvas, TL, vx, -vy)
+            end
+            SetShown(pin, true)
+          else
+            PinOnHide(pin); SetShown(pin, false)
+          end
         end
-      else pin.cluster, pin._lastCluster, pin._lastIsSel = nil, nil, nil; PinOnHide(pin); SetShown(pin, false) end
+      else pin.cluster, pin._lastCluster, pin._lastIsSel, pin._lastX, pin._lastY = nil, nil, nil, nil, nil; PinOnHide(pin); SetShown(pin, false) end
     end
     local unmCount = #unmapped
     if QBM._lastUnmappedCount ~= unmCount then
@@ -676,31 +919,55 @@ function QBM.Refresh(mode, filterText, force)
       SetShown(QBM.unmappedBtn, unmCount > 0)
     end
 
-    local st, showCluster = QBM.strip, matchedCluster and #matchedCluster.locations > 1
-    if showCluster then
-      SetShown(st.line1, false)
-      for i = 1, 3 do
-        local cl, ch = matchedCluster.locations[i], st.chips[i]
+    local cp = QBM.clusterPop
+    if cp and QBM.clusterPopOpen and matchedCluster and #matchedCluster.locations > 1 then
+      local total, visRows = #matchedCluster.locations, min(MAX_CLUSTER_ROWS, #matchedCluster.locations)
+      local hasMore = total > MAX_CLUSTER_ROWS
+      SetTxt(cp.title, "|cffffd100Pick a destination (" .. total .. ")|r")
+      for i = 1, MAX_CLUSTER_ROWS do
+        local row, cl = cp.rows[i], matchedCluster.locations[i]
         if cl then
-          ch.loc = cl
-          SetBtn(ch, ShortHub(cl.name) .. " " .. CompactMoney(cl.displayPrice, QrZero(cl)), (cl.key == selKey) and (cl.qrAvailable and "gold" or "blue") or "default", nil, T)
-          SetShown(ch, true)
-        else ch.loc = nil; SetShown(ch, false) end
+          local rgba, hex = TierColor(cl)
+          local isRowSel = (cl.key == selKey)
+          local bg = isRowSel and Pal.cardSelected or Pal.cardBg
+          local bd = (isRowSel or cl.qrAvailable) and rgba or Pal.stoneBorder
+          if row._lastBg ~= bg or row._lastBd ~= bd then row._lastBg, row._lastBd = bg, bd; T.PaintBackdrop(row, bg, bd) end
+          if row._lastDot ~= rgba then row._lastDot = rgba; T.SetSolid(row.dot, rgba) end
+          row.loc = cl
+          SetTxt(row.nameTxt, (isRowSel and "|cffffd100" or "|cfff8fafc") .. cl.name .. "|r")
+          local pLbl = (cl.qrAvailable and "QR " or "") .. FmtMoney(cl.displayPrice, QrZero(cl))
+          SetTxt(row.priceTxt, hex .. pLbl .. "|r")
+          SetShown(row, true)
+        else row.loc = nil; SetShown(row, false) end
       end
-      if #matchedCluster.locations > 3 then SetTxt(st.moreBtn.text, "+" .. (#matchedCluster.locations - 3)); SetShown(st.moreBtn, true)
-      else SetShown(st.moreBtn, false) end
-      SetTxt(st.line2, selLoc and (selLoc.qrAvailable and ("|cfffbbf24QR " .. FmtMoney(selLoc.qrPrice, "Free") .. " · " .. selLoc.qrCount .. " open|r") or ("|cff38bdf8Normal · " .. FmtMoney(selLoc.displayPrice) .. "|r")) or "Pick a hub chip above")
+      if hasMore then
+        SetTxt(cp.moreBtn.text, "+" .. (total - MAX_CLUSTER_ROWS) .. " more in List")
+        cp.moreBtn:ClearAllPoints(); cp.moreBtn:SetPoint(TL, cp, TL, 8, -26 - visRows * 25)
+        SetShown(cp.moreBtn, true)
+      else SetShown(cp.moreBtn, false) end
+      local popH = 28 + visRows * 25 + (hasMore and 21 or 4)
+      if cp._lastH ~= popH then cp._lastH = popH; cp:SetHeight(popH) end
+      local pinVx, pinVy = matchedCluster.x - px, matchedCluster.y - py
+      local popX = (pinVx > MAP_W * 0.5) and (pinVx - 264) or (pinVx + 18)
+      popX = Clamp(popX, 6, max(6, MAP_W - 254))
+      local popY = Clamp(pinVy - 16, 28, max(28, MAP_H - popH - 6))
+      if cp._lastX ~= popX or cp._lastY ~= popY then
+        cp._lastX, cp._lastY = popX, popY
+        cp:ClearAllPoints(); cp:SetPoint(TL, QBM.canvas, TL, popX, -popY)
+      end
+      SetShown(cp, true)
     else
-      for i = 1, 3 do SetShown(st.chips[i], false) end
-      SetShown(st.moreBtn, false); SetShown(st.line1, true)
-      if selLoc then
-        SetTxt(st.line1, selLoc.name .. " · " .. FmtMoney(selLoc.displayPrice, QrZero(selLoc)))
-        SetTxt(st.line2, selLoc.qrAvailable and ("|cfffbbf24Quick Ride · " .. selLoc.qrCount .. " open|r") or ("|cff38bdf8" .. (selLoc.canBookNormal and "Normal list" or "Unavailable for instant book") .. "|r"))
-      else
-        local activeB = GetBounty()
-        SetTxt(st.line1, #locs > 0 and "Click a hub pin to select" or "No active locations yet")
-        SetTxt(st.line2, activeB and ("|cffc084fc" .. ActiveBountyText(activeB) .. "|r") or (#locs > 0 and "" or "Use Request a Ride above"))
-      end
+      QBM.CloseClusterPicker()
+    end
+
+    local st = QBM.strip
+    if selLoc then
+      SetTxt(st.line1, selLoc.name .. " · " .. FmtMoney(selLoc.displayPrice, QrZero(selLoc)))
+      SetTxt(st.line2, selLoc.qrAvailable and ("|cfffbbf24Quick Ride · " .. selLoc.qrCount .. " open|r") or ("|cff38bdf8" .. (selLoc.canBookNormal and "Normal list" or "Unavailable for instant book") .. "|r"))
+    else
+      local activeB = GetBounty()
+      SetTxt(st.line1, #locs > 0 and "Click a hub pin to select" or "No active locations yet")
+      SetTxt(st.line2, activeB and ("|cffc084fc" .. ActiveBountyText(activeB) .. "|r") or (#locs > 0 and "" or "Use Request a Ride above"))
     end
     st.drvBtn.loc = selLoc
     if selLoc then ApplyActBtn(st.actBtn, selLoc, inCombat, T); SetShown(st.drvBtn, true)

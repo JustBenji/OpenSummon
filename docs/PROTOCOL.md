@@ -1,58 +1,62 @@
-# OpenSummon Native Protocol (`OPENSUM` v1)
+# OpenSummons Native Protocol (`OPENSUM` v1)
 
-Clean-room, open, plain-text addon message protocol for *World of Warcraft: Forever* (`1.60.1`).
+Clean-room, open, plain-text addon message protocol for *World of Warcraft: Forever* (`1.60.1`). Addon folder: `OpenSummon/`.
 
 - **Addon Prefix:** `OPENSUM`
 - **Protocol Version:** `1`
-- **Delimiter:** `~` (values are sanitized to strip `~`, `\r`, `\n`, control chars, and `|`)
-- **Max Payload:** `255` bytes (beacon `D` trims `note` first, then UTF-8-safely caps at `<= 250` bytes)
+- **Delimiter:** `~` (`OS.Sanitize` replaces `[%c~|]` with spaces, collapses whitespace, trims, and caps each field at `64` bytes)
+- **Max Payload:** `255` bytes (beacon `D` trims `note` first, then UTF-8-safely caps at `<= 250` bytes; extreme non-note field lengths can clip trailing fields)
 - **Channels:** `OpenSummonH` (Horde), `OpenSummonA` (Alliance)
-- **Transport Gating:** `D`, `X`, and `Q` are accepted only on `CHANNEL` or `WHISPER` (spoofed `GUILD`/`PARTY`/`RAID` packets are dropped). Ride lifecycle packets (`R`, `A`, `N`, `C`, `P`, `S`, `L`, `Y`) are accepted only on `WHISPER` with an exact 6-ASCII-letter `id`.
-- **Rate Limiting:** Channel sends (`D`, `X`, `Q`) flow through the shared `OS.ChannelOutbox` (coalesced by `(prefix, kind)`, burst `4`, `1/s` rate). Whispers remain synchronous via `OS.SendAddonMsg`. Inbound `Q` queries observe a `15s` quiet window with `0.5..3.0s` jittered reply.
+- **Transport Gating:** `D`, `X`, `Q`, and `W` are accepted only on `CHANNEL` or `WHISPER` (spoofed `GUILD`/`PARTY`/`RAID` packets are dropped). `CHANNEL` packets are dropped unless stripped `chanName` matches the player's faction channel (`OpenSummonA`/`OpenSummonH`) case-insensitively. Ride lifecycle packets (`R`, `A`, `N`, `C`, `P`, `S`, `L`, `Y`, and whisper no-op `T`) are accepted only on `WHISPER` with an exact 6-ASCII-letter `id`.
+- **Rate Limiting:** Channel sends (`D`, `X`, `Q`, `W`) flow through `OS.ChannelOutbox` (`BURST = 6`, `RATE = 1/s`, `MAX_QUEUE = 40` drop-oldest, `2s` throttle backoff). `D` and `X` mutually cancel each other in queue; `W` coalesces by `(prefix, "W", lower(place))`. Channel `Q` replies observe a `15s` quiet window from `lastBroadcastAt` with `0.5..3.0s` jitter; `WHISPER` `Q` queries bypass the quiet window and reply synchronously via `WHISPER` `D` (`10s` per-sender / `2s` global cooldown).
 - **Format:** `<kind>~1~<f1>~<f2>~...`
 
 ## Packet Types
 
 | Kind | Direction | Fields (after `<kind>~1~`) | Purpose |
 |---|---|---|---|
-| `D` | Channel | `dest~mapID~x~y~price~state~seats~queue~faction~ver~note~avgSummon~realm` | Driver shift beacon (`mapID`/`x`/`y` blank when unknown; `seats` blank = unknown `nil`, `0` = full; `price = 0` = `Ask`) |
-| `X` | Channel | `dest` | Driver shift closed (bound strictly to authenticated `sender`) |
-| `Q` | Channel | `faction~ver` | Rider requests active beacons |
-| `R` | Whisper | `id~dest~price~note~ver` | Rider booking request (`id` = 6 ASCII letters) |
-| `A` | Whisper | `id~price~eta` | Driver accepts request |
-| `N` | Whisper | `id~reason` | Driver declines (`busy`, `full`, `closed`, `shards`, `price`, `blocked`, `combat`) |
+| `D` | Channel / Whisper (`Q` reply) | `dest~mapID~x~y~price~state~seats~queue~faction~ver~note~avgSummon~realm~quickRide~classLevel` | Driver shift beacon (15 fields). `x`/`y` are integer permille (`0..1000`); `state` is `open`/`busy`/`paused`/`offline`; `seats` blank = unknown `nil`, `0` = full; `price` in copper (`0` = `Free` on Quick Ride, else `Ask`); `avgSummon` is sent `""` and ignored on RX; `realm` is ignored on RX; `quickRide` is `"1"`/`""`; `classLevel` is `"WL:<lvl>"`/`""` |
+| `X` | Channel / Whisper | `dest` | Driver shift closed (bound strictly to `CHAT_MSG_ADDON` `sender` argument) |
+| `Q` | Channel / Whisper | `faction~ver` | Rider requests active beacons |
+| `W` | Channel / Whisper | `place~copper~faction~minsLeft` | Ride bounty broadcast (`copper` `0..500000`, `0` cancels; `minsLeft` `1..60`). Validated and counted in `stats.rx`; no driver inbox UI yet |
+| `R` | Whisper | `id~dest~price~note~ver~qrFlag` | Rider booking request (`id` = 6 ASCII letters; `qrFlag` = `"qr"` for Quick Ride, else `""`) |
+| `A` | Whisper | `id~price~eta` | Driver accepts request (`price` copper, `eta` seconds) |
+| `N` | Whisper | `id~reason` | Driver declines (`busy`, `full`, `closed`, `shards`, `price`, `blocked`, `combat`, `no_quickride`, `timeout`, `declined`, `kicked`, or auto-pause reason: `manual`, `dead`, `instance`, `taxi`, `afk`, `encounter`, `challenge`, `pvp`, `map`, `lockdown`) |
 | `C` | Whisper | `id` | Rider cancels request (sender-verified against queued rider key) |
-| `P` | Whisper | `id~position~eta` | Queue position update (sent only when position changes) |
-| `S` | Whisper | `id~stage[~payee~crew1..crew6]` | Ride stage update plus optional payee and up to 6 clicker crew names |
+| `P` | Whisper | `id~position~eta` | Queue position update (sent on change or every `60s` keep-alive to refresh `QUEUE_TIMEOUT = 150s`) |
+| `S` | Whisper | `id~stage[~payee~crew1..crew6]` | Ride stage update plus optional `payee` (verified trade target) and up to 6 clicker crew names (sent on `invited`, `ingroup`, `summoning`, `portal`, `paid`, `failed`) |
 | `L` | Whisper | `id` | Rider confirms landed at destination (sender-verified) |
 | `Y` | Whisper | `id` | Rider confirms summon dialog accepted (sender-verified) |
+| `T` | Whisper | `id~...` | Legacy no-op packet (silently ignored when `id` is valid; ratings removed) |
 
 ## Ride Stages (`S`)
 
-Stages advance monotonically using numeric `STAGE_RANK` (`Engine/Rider.lua`):
+Numeric `STAGE_RANK` in `OpenSummon/Engine/Rider.lua`:
 
 1. `queued` (`1`) — Request sent (`R`), awaiting driver acceptance (`A`).
 2. `accepted` (`2`) — Driver accepted (`A`); rider waits for party invite.
-3. `invited` (`3`) — Driver clicked Invite (`S~invited`, includes `payee` and `crew` names so the rider verifies crew party invites and trades).
-4. `summoning` (`4`) — Driver began casting *Ritual of Summoning* (confirmed via `UNIT_SPELLCAST_START`/`CHANNEL_START`).
-5. `portal` (`5`) — Summon portal active / awaiting clickers (mapped to/from `"waiting"` on the `WUBER` bridge).
-6. `summon_accepted` (`6`) — Rider clicked Accept Summon (`Y`).
-7. `arrived` (`7`) — Rider zoned into destination (`L`).
-8. `paid` (`8`) — Rider's manual trade completed (`UI_INFO_MESSAGE` matching `ERR_TRADE_COMPLETE` with verified driver or crew).
-9. `done` (`9`) — Driver marked ride complete (`S~done`).
+3. `invited` (`3`) — Driver invited rider (auto-invite ON by default or manual click); `S~invited` carries `payee` and `crew`.
+4. `ingroup` (`4`) — Rider joined party/raid (`S~ingroup` from driver-local `"joined"`).
+5. `summoning` (`5`) — Driver began casting *Ritual of Summoning* (`UNIT_SPELLCAST_START`).
+6. `portal` (`6`) — Summon portal active / awaiting clickers (`UNIT_SPELLCAST_CHANNEL_START`; mapped to/from `"waiting"` on the `WUBER` bridge).
+7. `summon_accepted` (`7`) — Rider clicked Accept Summon (`Y`).
+8. `arrived` (`8`) — Rider zoned into destination (`L` or 3s `INTRA_SUBZONE` check).
+9. `paid` (`9`) — Payment completed (`ERR_TRADE_COMPLETE`, manual `MarkPaid`, free arrival, or pre-payment).
+10. `done` (`10`) — Driver marked ride complete (`S~done`).
 
-## Blocklist Policy (Silent Drop)
+Additional non-ranked stage strings: `failed` (spell interrupt; allows retry) and `gift` (free ride notice). Note: `summoning`/`portal` may repeat when `STAGE_RANK < summon_accepted`, and `CANCEL_SUMMON` can regress `portal` to `ingroup`.
 
-When a Warlock driver receives an inbound `R` request, `Engine/Driver.lua` checks `OS.Block.IsBlocked(rawRider, "rider")` **before** shift state or queue checks. Requests from blocked riders are dropped silently:
+## Blocklist Policy (`OpenSummon/Core/Blocklist.lua`)
 
-- **Zero wire reply** (no `N~blocked` whisper is sent back).
-- Increments the local counter `OS.db.stats.blockedDrops`.
-- Blocklists are strictly client-local and are never broadcast over `OPENSUM` or `WUBER`.
+Roles are `both`, `driver`, and `rider`. Blocklists are strictly client-local and never broadcast.
+
+- **Inbound `R` from already-blocked rider:** `OpenSummon/Engine/Driver.lua` checks `OS.Block.IsBlocked(rawRider, "rider")` **before** shift state or queue checks and silently drops the request (zero wire reply, no `blockedDrops` counter).
+- **Manual `Block` on an already-queued rider (`OpenSummonQueueDrawer`):** Sends `N~blocked` and removes the queue entry before adding the player locally to the blocklist.
 
 ## Fairness Design
 
-The `OPENSUM` protocol deliberately omits every form of VIP flag, cryptographic founder proof, priority tier, or paid boost field. All peers carry identical wire weight.
+The `OPENSUM` protocol deliberately omits every form of VIP flag, cryptographic founder proof (such as Wuber's ignored `f[25]`/`f[33]`/`f[34]`/`VG` fields), priority tier, or paid boost field. All peers carry identical wire weight. See [FAIRNESS.md](../FAIRNESS.md).
 
 ## Wuber Interop (`WUBER` v1)
 
-See `Adapters/WuberBridge.lua` and `docs/ADAPTERS.md` for how OpenSummon interoperates with existing `WUBER` peers (including overflow channel walking, ruleset codes `A..J`, skipping outbound Wuber beacons below `50s`, and stripping VIP fields `f[25]`, `f[34]`, `Q f[3]`, and `VG` messages).
+See `OpenSummon/Adapters/WuberBridge.lua` and [ADAPTERS.md](ADAPTERS.md) for interop with the third-party `WUBER` addon (slots `1..400` / rounds `1..34`, ruleset codes `A..J`, skipping outbound Wuber beacons below `1g` / `10000` copper, and stripping VIP fields `f[25]`, `f[34]`, `Q f[3]`, and `VG`).

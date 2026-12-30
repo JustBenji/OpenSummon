@@ -5,7 +5,7 @@ OS.WorldMapPins = WMP
 local floor, min, max, pcall, type = math.floor, math.min, math.max, pcall, type
 local Num, OptNum, Str, IsSecret, FormatMoney = OS.Num, OS.OptNum, OS.Str, OS.IsSecret, OS.FormatMoney
 local GLOW_TEX, GOLD_DIVIDER = "Interface\\Cooldown\\star4", { 0.984, 0.749, 0.141, 0.30 }
-local CLUSTER_DIST, PIN_SZ, COALESC = 0.025, 26, 0.2
+local CLUSTER_DIST, PIN_SZ, PIN_W, PIN_H, DROP_SZ, COALESC = 0.025, 26, 40, 54, 54, 0.2
 local projCache, projSz, scratchVec = {}, 0, nil
 local worldCache, worldSz, worldOm, worldFn = {}, 0, nil, nil
 local lastBgAt, bgPend = -1, false
@@ -179,23 +179,30 @@ end
 
 local ResolvePinOffer
 
-local function ApplyPinHover(pin, t)
-  local c, o, baseW = pin.cluster, pin._offer, pin._priceBaseW or 46
+local function TintPin(pin, t)
+  local c, o = pin.cluster, pin._offer
   local isQr
   if o ~= nil then isQr = o.isQuick else isQr = c and c.hasQuickRide end
-  pin.icon:SetSize(PIN_SZ * (1 + t * 0.18), PIN_SZ * (1 + t * 0.18))
-  pin.glow:SetSize(42 + t * 20, 42 + t * 20)
-  pin.priceBg:SetSize(baseW + t * 4, 15 + t * 2)
-  if pin.glow.SetVertexColor then
-    if isQr then pin.glow:SetVertexColor(0.984, 0.749, 0.141, 0.22 + t * 0.62)
-    elseif c and c.hasOpen then pin.glow:SetVertexColor(0.76, 0.44, 1.0, 0.14 + t * 0.66)
-    else pin.glow:SetVertexColor(0.58, 0.56, 0.72, 0.08 + t * 0.42) end
+  if pin.drop and pin.drop.SetVertexColor then
+    if isQr then pin.drop:SetVertexColor(0.984 + t * 0.016, 0.749 + t * 0.151, 0.141 + t * 0.279, 1)
+    elseif c and c.hasOpen then pin.drop:SetVertexColor(0.58 + t * 0.20, 0.30 + t * 0.24, 0.94 + t * 0.06, 1)
+    else pin.drop:SetVertexColor(0.46 + t * 0.22, 0.46 + t * 0.22, 0.54 + t * 0.24, 1) end
+  end
+  if pin.glow and pin.glow.SetVertexColor then
+    if isQr then pin.glow:SetVertexColor(0.984, 0.749, 0.141, 0.22 + t * 0.56)
+    elseif c and c.hasOpen then pin.glow:SetVertexColor(0.76, 0.44, 1.0, 0.14 + t * 0.56)
+    else pin.glow:SetVertexColor(0.58, 0.56, 0.72, 0.08 + t * 0.36) end
+  end
+  if pin.icon and pin.icon.SetVertexColor then
+    if c and c.hasOpen then pin.icon:SetVertexColor(1, 1, 1, 1)
+    else local b = 0.62 + t * 0.25; pin.icon:SetVertexColor(b, b, b + 0.06, 1) end
   end
   if isQr then SetPriceBorder(pin, 0.984, 0.749, 0.141, 1.0)
-  elseif t > 0.05 then SetPriceBorder(pin, 0.88, 0.66, 1.0, 1.0)
-  else SetPriceBorder(pin, 0.659, 0.333, 0.969, 0.95) end
+  elseif t > 0.05 then SetPriceBorder(pin, 1.0, 0.86, 0.35, 1.0)
+  else SetPriceBorder(pin, 0.95, 0.78, 0.25, 0.95) end
   pin._hoverLevel = t
 end
+local ApplyPinHover = TintPin
 
 local function StepPinHover(self, el)
   local step = ((type(el) == "number" and el > 0 and el < 0.25) and el or 0.016) / 0.12
@@ -252,34 +259,50 @@ local function PinOnHide(self)
   end
 end
 
+local function OrientPin(pin, flip)
+  if pin._lastFlip == flip then return end
+  pin._lastFlip = flip
+  if pin.drop and pin.drop.SetTexCoord then
+    if flip then pin.drop:SetTexCoord(0, 1, 1, 0) else pin.drop:SetTexCoord(0, 1, 0, 1) end
+  end
+  if flip then
+    pin.icon:ClearAllPoints(); pin.icon:SetPoint("CENTER", pin, "BOTTOM", 0, 18)
+    pin.glow:ClearAllPoints(); pin.glow:SetPoint("CENTER", pin, "BOTTOM", 0, 18)
+    pin.priceBg:ClearAllPoints(); pin.priceBg:SetPoint("TOP", pin, "BOTTOM", 0, -1)
+  else
+    pin.icon:ClearAllPoints(); pin.icon:SetPoint("CENTER", pin, "TOP", 0, -18)
+    pin.glow:ClearAllPoints(); pin.glow:SetPoint("CENTER", pin, "TOP", 0, -18)
+    pin.priceBg:ClearAllPoints(); pin.priceBg:SetPoint("BOTTOM", pin, "TOP", 0, 1)
+  end
+end
+
 local function EnsurePin(idx, canvas)
   local pin = WMP.pins[idx]
   if pin or not IsFn(CreateFrame) then return pin end
   local T = OS.UITheme
   pin = CreateFrame("Button", "OpenSummonMapPin" .. idx, canvas)
-  pin:SetSize(PIN_SZ, PIN_SZ); pin:SetFrameStrata("HIGH")
-  if canvas.GetFrameLevel and pin.SetFrameLevel then pin:SetFrameLevel((canvas:GetFrameLevel() or 1) + 300) end
+  pin:SetSize(PIN_W, PIN_H); pin:SetFrameStrata("HIGH")
+  if canvas.GetFrameLevel and pin.SetFrameLevel then pin:SetFrameLevel(max(2600, (canvas:GetFrameLevel() or 1) + 300)) end
   pin:RegisterForClicks("LeftButtonUp")
   local glow = pin:CreateTexture(nil, "BACKGROUND", nil, -1)
   glow:SetTexture(GLOW_TEX)
   if glow.SetBlendMode then glow:SetBlendMode("ADD") end
   if glow.SetVertexColor then glow:SetVertexColor(0.680, 0.360, 1.000, 0.14) end
-  glow:SetSize(42, 42); glow:SetPoint("CENTER", pin, "CENTER", 0, 0)
-  local icon = pin:CreateTexture(nil, "ARTWORK")
-  icon:SetTexture(T.ASSETS.logo64); icon:SetSize(PIN_SZ, PIN_SZ); icon:SetPoint("CENTER", pin, "CENTER", 0, 0)
+  glow:SetSize(44, 44); glow:SetPoint("CENTER", pin, "TOP", 0, -18)
+  local drop = pin:CreateTexture(nil, "ARTWORK", nil, 0)
+  drop:SetTexture(T.ASSETS.pin_drop); drop:SetSize(DROP_SZ, DROP_SZ); drop:SetPoint("CENTER", pin, "CENTER", 0, 0)
+  local icon = pin:CreateTexture(nil, "ARTWORK", nil, 2)
+  icon:SetTexture(T.ASSETS.logo64); icon:SetSize(PIN_SZ, PIN_SZ); icon:SetPoint("CENTER", pin, "TOP", 0, -18)
   local pShadow = pin:CreateTexture(nil, "BACKGROUND", nil, -2)
   T.SetSolid(pShadow, { 0.02, 0.02, 0.05, 0.80 })
   local priceBg = CreateFrame("Frame", nil, pin, "BackdropTemplate")
-  priceBg:SetSize(46, 15); priceBg:SetPoint("TOP", pin, "BOTTOM", 0, -1)
-  T.PaintBackdrop(priceBg, { 0.067, 0.078, 0.125, 0.96 }, { 0.659, 0.333, 0.969, 0.95 })
-  local pSpec = priceBg:CreateTexture(nil, "OVERLAY", nil, 1)
-  T.SetSolid(pSpec, { 0.85, 0.72, 1.0, 0.30 })
-  pSpec:SetPoint("TOPLEFT", priceBg, "TOPLEFT", 1, -1); pSpec:SetPoint("TOPRIGHT", priceBg, "TOPRIGHT", -1, -1); pSpec:SetHeight(1)
+  priceBg:SetSize(46, 15); priceBg:SetPoint("BOTTOM", pin, "TOP", 0, 1)
+  T.PaintBackdrop(priceBg, { 0.067, 0.078, 0.125, 0.96 }, { 0.95, 0.78, 0.25, 0.95 }, "pill")
   pShadow:SetPoint("TOPLEFT", priceBg, "TOPLEFT", 1, -1); pShadow:SetPoint("BOTTOMRIGHT", priceBg, "BOTTOMRIGHT", 1, -2)
   local pText = priceBg:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   pText:SetPoint("CENTER", 0, 0)
-  pin.glow, pin.icon, pin.priceBg, pin.priceText, pin.priceShadow, pin.priceSpec = glow, icon, priceBg, pText, pShadow, pSpec
-  pin._hoverGoal, pin._hoverT, pin._hoverLevel = 0, 0, 0
+  pin.glow, pin.drop, pin.icon, pin.priceBg, pin.priceText, pin.priceShadow = glow, drop, icon, priceBg, pText, pShadow
+  pin._hoverGoal, pin._hoverT, pin._hoverLevel, pin._lastFlip = 0, 0, 0, false
   pin:SetScript("OnClick", PinOnClick); pin:SetScript("OnEnter", PinOnEnter)
   pin:SetScript("OnLeave", PinOnLeave); pin:SetScript("OnHide", PinOnHide)
   WMP.pins[idx] = pin
@@ -417,10 +440,12 @@ end
 local function PlacePin(pin, canvas, c, w, h, sc, lvl)
   if pin.SetFrameLevel and pin._lastLevel ~= lvl then pin._lastLevel = lvl; pin:SetFrameLevel(lvl) end
   if pin.SetScale and pin._lastScale ~= sc then pin._lastScale = sc; pin:SetScale(sc) end
-  local px, py = (c.x * w) / sc, -(c.y * h) / sc
-  if pin._lastCanvas ~= canvas or pin._lastPx ~= px or pin._lastPy ~= py then
-    pin._lastCanvas, pin._lastPx, pin._lastPy = canvas, px, py
-    pin:ClearAllPoints(); pin:SetPoint("CENTER", canvas, "TOPLEFT", px, py)
+  local flip = (c.y or 0.5) < 0.14
+  OrientPin(pin, flip)
+  local anchor, px, py = flip and "TOP" or "BOTTOM", (c.x * w) / sc, -(c.y * h) / sc
+  if pin._lastCanvas ~= canvas or pin._lastPx ~= px or pin._lastPy ~= py or pin._lastAnchor ~= anchor then
+    pin._lastCanvas, pin._lastPx, pin._lastPy, pin._lastAnchor = canvas, px, py, anchor
+    pin:ClearAllPoints(); pin:SetPoint(anchor, canvas, "TOPLEFT", px, py)
   end
 end
 
@@ -430,7 +455,7 @@ local function PopulatePopover(pop, pin, offer, mapID)
   WMP._popMeta = { mapID = mapID or WMP._lastMapID, x = pin.cluster and pin.cluster.x or nil, y = pin.cluster and pin.cluster.y or nil, isQr = o.isQuick and true or false, dKey = (o.driver and o.driver.key) or "" }
   local pStr, acc = FormatMoney(o.price, o.isQuick and "Free" or nil), o.isQuick and "gold" or "purple"
   T.SetWindowChromeAccent(pop, acc); T.SetSummonButtonAccent(pop.reqBtn, acc)
-  if pop.divider then T.SetSolid(pop.divider, o.isQuick and GOLD_DIVIDER or T.PALETTE.divider) end
+  if pop.divider then T.SetSolid(pop.divider, o.isQuick and GOLD_DIVIDER or { 0.62, 0.52, 0.30, 0.90 }) end
   pop.titleTxt:SetText("|cfff8fafc" .. OS.TruncUtf8(o.dest, 20) .. "|r")
   pop.priceTxt:SetText((o.isQuick and "|cfffbbf24" or "|cfff8fafc") .. pStr .. "|r")
   if o.isQuick then pop.badgeTxt:SetText("|cfffbbf24QUICK RIDE · " .. tostring(o.qrCount) .. " open|r")
@@ -512,10 +537,13 @@ function WMP.Refresh()
     local ap, pm = WMP._activePin, WMP._popMeta
     if (pm and pm.mapID and pm.mapID ~= mapID) or not ap or not ap:IsShown() or not IsPinInViewport(ap) then WMP.HidePopover() end
   end
-  local pinScale = 1
-  if IsFn(canvas.GetScale) then local ok, s = pcall(canvas.GetScale, canvas); s = ok and Fin(s) or nil; if s and s > 0 then pinScale = 1 / s end end
+  local pinScale, s = 1, nil
+  local sc = map.ScrollContainer
+  if sc and IsFn(sc.GetCanvasScale) then local ok, cs = pcall(sc.GetCanvasScale, sc); s = ok and Fin(cs) or nil end
+  if (not s or s <= 0) and IsFn(canvas.GetScale) then local ok, cs = pcall(canvas.GetScale, canvas); s = ok and Fin(cs) or nil end
+  if s and s > 0 then pinScale = max(0.15, min(4, 1 / s)) end
   local om = OpenMapAPI()
-  local level = ((canvas.GetFrameLevel and canvas:GetFrameLevel()) or 1) + 300
+  local level = max(2600, ((canvas.GetFrameLevel and canvas:GetFrameLevel()) or 1) + 300)
   if om and IsFn(om.ArtTopLevel) then local ok, top = pcall(om.ArtTopLevel); top = ok and Fin(top) or nil; if top and (top + 10) > level then level = min(9000, floor(top + 10)) end end
   local getVer = OS.AdapterHost and IsFn(OS.AdapterHost.GetDriversVersion) and OS.AdapterHost.GetDriversVersion or nil
   local dVer = getVer and getVer() or nil
@@ -564,14 +592,8 @@ function WMP.Refresh()
       if ht > 0 then pin._lastPw, pin._lastGlowMode = nil, nil; ApplyPinHover(pin, ht)
       else
         if pin._lastPw ~= pw then pin._lastPw = pw; pin.priceBg:SetWidth(pw) end
-        if isQr then SetPriceBorder(pin, 0.984, 0.749, 0.141, 1.0) else SetPriceBorder(pin, 0.659, 0.333, 0.969, 0.95) end
         local gm = isQr and 2 or (c.hasOpen and 1 or 0)
-        if pin.glow and pin.glow.SetVertexColor and pin._lastGlowMode ~= gm then
-          pin._lastGlowMode = gm
-          if gm == 2 then pin.glow:SetVertexColor(0.984, 0.749, 0.141, 0.22)
-          elseif gm == 1 then pin.glow:SetVertexColor(0.680, 0.360, 1.000, 0.14)
-          else pin.glow:SetVertexColor(0.58, 0.56, 0.72, 0.08) end
-        end
+        if pin._lastGlowMode ~= gm then pin._lastGlowMode = gm; TintPin(pin, 0) end
       end
       if not pin:IsShown() then pin:Show() end
     end
@@ -622,7 +644,11 @@ local function HookMap()
     if IsFn(map.OnMapChanged) then hooksecurefunc(map, "OnMapChanged", function() WMP.HidePopover(); WMP.Refresh() end) end
     if IsFn(map.SetMapID) then hooksecurefunc(map, "SetMapID", function() WMP.HidePopover(); WMP.Refresh() end) end
     local sc = map.ScrollContainer
-    if sc and IsFn(sc.OnCanvasScaleChanged) then hooksecurefunc(sc, "OnCanvasScaleChanged", WMP.Refresh) end
+    if sc then
+      for _, fn in ipairs({ "OnCanvasScaleChanged", "SetCanvasScale", "ZoomIn", "ZoomOut" }) do
+        if IsFn(sc[fn]) then hooksecurefunc(sc, fn, WMP.Refresh) end
+      end
+    end
   end
 end
 

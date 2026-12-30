@@ -42,6 +42,18 @@ local function GetGroupMembersSafe()
   return 0
 end
 local function SafeUnitConnected(unit) return (not IsFn(UnitIsConnected)) or SafeBoolCall(UnitIsConnected, unit) end
+local function IsRiderHere(unit)
+  if not unit or not SafeBoolCall(UnitIsVisible, unit) then return false end
+  if IsTbl(C_Map) and IsFn(C_Map.GetBestMapForUnit) then
+    local ok1, m1 = pcall(C_Map.GetBestMapForUnit, "player")
+    local ok2, m2 = pcall(C_Map.GetBestMapForUnit, unit)
+    local a = (ok1 and not IsSec(m1) and type(m1) == "number" and m1 > 0) and m1 or nil
+    local b = (ok2 and not IsSec(m2) and type(m2) == "number" and m2 > 0) and m2 or nil
+    if a and b and a ~= b then return false end
+  end
+  return true
+end
+local CheckArrivals, MarkRiderArrived
 local function CanInviteOrManage(reqGroup)
   if not (IsInGroupSafe() or IsInRaidSafe()) then return not reqGroup end
   return SafeBoolCall(UnitIsGroupLeader, "player") or SafeBoolCall(UnitIsGroupAssistant, "player")
@@ -149,6 +161,7 @@ function D.ScanRoster()
   if nextSeats ~= lastScanSeats or canInv ~= lastScanCanInv then lastScanSeats, lastScanCanInv, changed = nextSeats, canInv, true end
   local crewChanged = IsTbl(DrvDb().crew) and (D.SyncCrewStatuses(false, true, NeedCrewExternal()) and true or false) or false
   if evicted then BroadcastQueuePositions(); D.EvaluateAutoPause(); BroadcastShiftIfAvailabilityChanged() end
+  if #D.queue > 0 and not IsTM() and CheckArrivals then CheckArrivals(true) end
   if crewChanged or (changed and (D.state ~= "closed" or #D.queue > 0 or evicted)) then EmitChg() end
   return roster
 end
@@ -264,7 +277,9 @@ function D.ComputeSeats()
       members = max(1, cnt)
     end
   end
-  return max(0, cap - members - PrunePendingInvites())
+  local pend, rev = PrunePendingInvites()
+  if rev then OS.After(0, EmitChg) end
+  return max(0, cap - members - pend)
 end
 local cachedCoordsAt, cachedMapID, cachedX, cachedY = -1, 0, 0, 0
 local function CachedDriverCoords()
@@ -522,6 +537,7 @@ function D.AddCrew(name)
   EnsureDB()
   local clean, key, crew = Clean(name), Key(name), DrvDb().crew
   if key == "" then return false, "empty" end
+  if key == Key(OS.PlayerName()) then return false, "self" end
   for i = 1, #crew do if Key(crew[i]) == key then return false, "duplicate" end end
   if #crew >= 3 then return false, "max" end
   crew[#crew + 1] = clean
@@ -568,7 +584,7 @@ BroadcastQueuePositions = function(keepAlive)
     if (e.status == "pending" or e.status == "accepted") and (e.stage == "queued" or e.stage == "accepted") then
       pos = pos + 1
       if IsAddon(e.adapterId) and not (e.isQuickRide and e.stage == "queued") and (not keepAlive or e._lastPPos ~= pos or (now - (e._lastPAt or 0)) >= 60) then
-        if Host.SendQueuePos(e.adapterId, e.rawRider or e.rider, e.id, pos, pos * 45) then e._lastPPos, e._lastPAt = pos, now end
+        if Host.SendQueuePos(e.adapterId, e.rawRider or e.rider, e.id, pos, pos * 45, keepAlive and true or false) then e._lastPPos, e._lastPAt = pos, now end
       end
     end
   end
@@ -584,6 +600,28 @@ CrewNamesForStage = function()
 end
 local function SendStage(e, st)
   return (not IsAddon(e.adapterId)) or Host.SendStage(e.adapterId, e.rawRider or e.rider, e.id, st, QualifyOwnRealm(OS.PlayerName()), CrewNamesForStage())
+end
+MarkRiderArrived = function(e)
+  if not e or e.status ~= "accepted" or e.stage == "arrived" or e.stage == "paid" then return false end
+  e.stage = e.paid and "paid" or "arrived"
+  SendStage(e, e.stage)
+  if not e.paid then OS.PlayAlert("arrived") end
+  return true
+end
+CheckArrivals = function(noEmit)
+  if IsTM() or #D.queue == 0 then return false end
+  local changed = false
+  for i = 1, #D.queue do
+    local e = D.queue[i]
+    local st = e and e.stage
+    if e and e.status == "accepted" and (st == "portal" or st == "summon_accepted" or (st == "summoning" and D.castingReqId ~= e.id)) then
+      local m = D.rosterKeys[e.key]
+      local unit = (m and m.unit) or D.FindUnitToken(e.rawRider or e.rider)
+      if unit and IsRiderHere(unit) and MarkRiderArrived(e) then changed = true end
+    end
+  end
+  if changed and not noEmit then EmitChg() end
+  return changed
 end
 ClearEntryRefs = function(e)
   if not e then return end
@@ -743,6 +781,7 @@ function D.OnThanksClicked(reqId)
   return D.MarkDone(e.id)
 end
 function D.ReachabilityStatus()
+  if IsTM() then return { level = "ok", summary = "Test Mode" } end
   local now, d = Now(), DrvDb()
   local wb, na = Host.Get("wuber"), Host.Get("native")
   local wf = (wb and IsFn(wb.ReachFacts)) and wb.ReachFacts() or { enabled = false }
@@ -759,9 +798,12 @@ function D.ReachabilityStatus()
     level, summary = p and "warn" or "bad", p and "Paused" or "Unavailable"
     fixText = p and ("Paused" .. (D.pauseReason and (" (" .. D.pauseReason .. ")") or "") .. ". Click Resume when ready.") or "Click Start Summon Service in Drive."
   elseif not wf.enabled and not nf.enabled then level, summary, fixText = "bad", "No networks", "Enable Wuber Bridge or OPENSUM in Networks."
+  elseif (wf.enabled and wf.channelCapHit) or (nf.enabled and nf.channelCapHit) then level, summary, fixText = "bad", "Channels full", "Leave an unused channel (/leave <name>)."
   elseif seats <= 0 then level, summary, fixText = "bad", "Group full", "Free a seat or change Seats Mode in Settings."
   elseif (IsInGroupSafe() or IsInRaidSafe()) and not CanInviteOrManage(false) then level, summary, fixText = "warn", "Not leader", "Ask party leader for lead or assist."
   elseif wf.enabled and not priceOk then level, summary, fixText = "bad", "Price < 1g", "Raise price to 1g+ for Wuber visibility."
+  elseif (wf.enabled and wf.loginDeferred) or (nf.enabled and nf.loginDeferred) then level, summary, fixText = "check", "Joining...", "Waiting for default chat channels."
+  elseif wf.enabled and wf.wuberConflict then level, summary, fixText = "bad", "Wuber conflict", "Disable Wuber addon in AddOns and /reload."
   elseif wf.enabled and not wf.joined then level, summary, fixText = "bad", "Not on Wuber", "Type /join " .. Str(wf.channel, isA and "WuberRideA" or "WuberRideH")
   elseif nf.enabled and not nf.joined then level, summary, fixText = "bad", "Not on channel", "Type /join " .. Str(nf.channel, isA and "OpenSummonA" or "OpenSummonH")
   elseif (echoAge and echoAge <= 600) and ((otherAge and otherAge <= 300) or (riderAge and riderAge <= 900)) then level, summary = "ok", "Visible"
@@ -801,20 +843,23 @@ function D.NextButtonPlan(macroBuilder, selectedReqId)
   if selectedReqId then local sel = FindEntry(selectedReqId); if sel then Consider(sel) end end
   for i = 1, #q do Consider(q[i]) end
   joinedE = joinedE or joinedFbE
-  if paidE then
-    local tgt, uninv, stopPfx = OS.CompactTarget(paidE.rawRider or paidE.rider, true), "", "/stopmacro [combat]\n"
-    if dCfg.autoKickAfterThanks ~= false and (IsInGroupSafe() or IsInRaidSafe()) and CanInviteOrManage(true) and D.FindUnitToken(paidE.rawRider or paidE.rider) and tgt ~= "" then
+  local function BuildFinishMacro(e)
+    local tgt, uninv, stopPfx = OS.CompactTarget(e.rawRider or e.rider, true), "", "/stopmacro [combat]\n"
+    if dCfg.autoKickAfterThanks ~= false and (IsInGroupSafe() or IsInRaidSafe()) and CanInviteOrManage(true) and D.FindUnitToken(e.rawRider or e.rider) and tgt ~= "" then
       uninv = "/uninvite " .. tgt
     end
     local wPfx = (tgt ~= "") and ("/w " .. tgt .. " ") or ""
     local avail = max(0, 255 - #stopPfx - ((uninv ~= "" and (#uninv + 1) or 0) + #wPfx))
     local thanks = (wPfx ~= "" and avail > 0) and OS.FormatTemplate(Str(dCfg.thanksText, "Thanks for riding with OpenSummons!"), {
-      rider = paidE.rider, driver = OS.PlayerName(), dest = shiftDest, price = paidE.isQuickRide and FM(paidE.price, "Free") or (paidE.price or 0),
+      rider = e.rider, driver = OS.PlayerName(), dest = shiftDest, price = e.isQuickRide and FM(e.price, "Free") or (e.price or 0),
     }, avail) or ""
     local lines = {}
     if thanks ~= "" then lines[#lines + 1] = wPfx .. thanks end
     if uninv ~= "" then lines[#lines + 1] = uninv end
-    return Plan("thanks", "Thank " .. Tr(paidE.rider, 20) .. " & Finish", "Click: whispers thanks & finishes ride", (#lines > 0) and (stopPfx .. tconcat(lines, "\n")) or "", paidE.id)
+    return (#lines > 0) and (stopPfx .. tconcat(lines, "\n")) or ""
+  end
+  if paidE then
+    return Plan("thanks", "Thank " .. Tr(paidE.rider, 20) .. " & Finish", "Click: whispers thanks & finishes ride", BuildFinishMacro(paidE), paidE.id)
   end
   if D.tradeState and D.tradeState.open and D.tradeState.reqId then
     local te = FindEntry(D.tradeState.reqId)
@@ -828,7 +873,7 @@ function D.NextButtonPlan(macroBuilder, selectedReqId)
     return Plan(isP and "summon" or "wait", "Summon sent to " .. Tr(portalE.rider, 20), "Waiting for rider to accept summon", isP and mkMacro(portalE) or "", portalE.id)
   end
   if arrivedE then
-    if floor(Num(arrivedE.price, 0)) <= 0 then return Plan("thanks", "Finish free ride: " .. Tr(arrivedE.rider, 16), "Click to finish ride", "", arrivedE.id) end
+    if floor(Num(arrivedE.price, 0)) <= 0 then return Plan("thanks", "Finish free ride: " .. Tr(arrivedE.rider, 16), "Click to finish ride", BuildFinishMacro(arrivedE), arrivedE.id) end
     return Plan("wait", "Waiting for " .. Tr(arrivedE.rider, 18) .. "'s " .. FM(arrivedE.price), "Rider will trade you (or click Paid in row)", "", arrivedE.id)
   end
   local function QrPlan(e)
@@ -872,21 +917,20 @@ local function EnqueueAndMaybeAutoInvite(req)
         if OS.RecordSummon then OS.RecordSummon() end
         ClearEntryRefs(ex); tremove(D.queue, i); break
       elseif IsAddon(req.adapterId) and ex.adapterId == "whisper" then
+        if isQr or ex.stage == "arrived" or ex.stage == "paid" or IsRes() then return Reject("busy") end
+        local newP = Floor0(d.price, reqPrice)
+        if not Host.SendAccept(req.adapterId, rawRider, req.id, newP, 45) then return false end
         local oid = ex.id
-        ex.id, ex.adapterId, ex.rawRider, ex.isQuickRide = req.id, req.adapterId, rawRider, isQr
+        ex.id, ex.adapterId, ex.rawRider, ex.isQuickRide, ex.price = req.id, req.adapterId, rawRider, false, newP
         if reqDest ~= "" then ex.dest = reqDest end
-        ex.price = isQr and reqPrice or Floor0(d.price, reqPrice)
         if D.pendingSummonReqId == oid then D.pendingSummonReqId = ex.id end
         if D.castingReqId == oid then D.castingReqId = ex.id end
         if D.tradeState and D.tradeState.reqId == oid then D.tradeState.reqId = ex.id end
-        if not IsRes() then
-          Host.SendAccept(ex.adapterId, ex.rawRider or ex.rider, ex.id, ex.price, 45)
-          if ex.status == "pending" and not isQr then ex.status, ex.stage = "accepted", "accepted" end
-          local st = ex.stage
-          if st == "invited" or st == "summoning" or st == "portal" or st == "paid" then SendStage(ex, st)
-          elseif st == "joined" then SendStage(ex, "ingroup")
-          elseif st == "queued" or st == "accepted" then BroadcastQueuePositions() end
-        end
+        if ex.status == "pending" and d.autoInvite ~= false then ex.status, ex.stage = "accepted", "accepted" end
+        local st = ex.stage
+        if st == "invited" or st == "summoning" or st == "portal" or st == "paid" then SendStage(ex, st)
+        elseif st == "joined" then SendStage(ex, "ingroup")
+        elseif st == "queued" or st == "accepted" then BroadcastQueuePositions() end
         EmitChg(); return true
       end
       return Reject("busy")
@@ -1109,12 +1153,16 @@ end
 OS.On("DRIVER_UNREACHABLE", EvictUnreachableRider)
 RegEv("ADDON_RESTRICTION_STATE_CHANGED", function() if IsRes() then OnAvailEvent() else D.OnCombatExit() end end)
 RegEv("PLAYER_LOGOUT", function() if D.IsBroadcasting() then Host.CloseShift(D.GetShift()) end end)
+OS.Every(1, function() if #D.queue > 0 and not IsTM() then CheckArrivals() end end)
 OS.Every(30, function() if #D.queue > 0 and not IsRes() then BroadcastQueuePositions(true) end end)
 local function OnBagUpdate(ev)
   if D.state == "closed" then return end
-  local shards = OS.ShardCount()
-  if lastBagShardCount ~= nil and shards == lastBagShardCount and (ev ~= "BAG_UPDATE_DELAYED" or D.pauseReason ~= "shards") then return end
-  lastBagShardCount = shards; D.EvaluateAutoPause()
+  local shards, prev = OS.ShardCount(), lastBagShardCount
+  if prev ~= nil and shards == prev and (ev ~= "BAG_UPDATE_DELAYED" or D.pauseReason ~= "shards") then return end
+  lastBagShardCount = shards
+  local oldSt, oldR = D.state, D.pauseReason
+  D.EvaluateAutoPause()
+  if prev ~= shards and D.state == oldSt and D.pauseReason == oldR then EmitChg() end
 end
 RegEv("BAG_UPDATE", OnBagUpdate)
 RegEv("BAG_UPDATE_DELAYED", OnBagUpdate)
@@ -1212,6 +1260,8 @@ local function MatchTradeNpc()
   end
   if m then
     D.tradeState.reqId = m.id
+    local mst = m.stage
+    if mst == "portal" or mst == "summon_accepted" or (mst == "summoning" and D.castingReqId ~= m.id) then MarkRiderArrived(m) end
     if not D.tradeState.printed then
       D.tradeState.printed = true
       Print("Trade opened with " .. m.rider .. ". Verify " .. FM(m.price, m.isQuickRide and "Free" or nil) .. " manually before clicking Trade.")

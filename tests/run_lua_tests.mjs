@@ -1409,11 +1409,8 @@ const suites = [
         OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
         OS.FireWowEvent("PLAYER_LOGIN")
 
-        -- Verify Theme.lua mounted all 7 Media/*.tga texture paths cleanly
-        local expectedMedia = {
-          "corner.tga", "rail_h.tga", "rail_v.tga", "surface.tga",
-          "header_bg.tga", "summon_btn.tga", "logo64.tga",
-        }
+        -- Verify Native Classic WoW UI mounts logo64.tga & pin_drop.tga only
+        local expectedMedia = { "logo64.tga" }
         for i = 1, #expectedMedia do
           local suffix = "Interface\\\\AddOns\\\\OpenSummon\\\\Media\\\\" .. expectedMedia[i]
           local found = false
@@ -1727,10 +1724,7 @@ const suites = [
         OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
         OS.FireWowEvent("PLAYER_LOGIN")
 
-        -- Theme geometry: single-piece 512x32/32x512 rails covering 452x512 spans
-        local art = OS.UITheme.SKIN_ART
-        assert(art.railH[3] * art.railH[4] >= 452, "railH must span 452px unbroken")
-        assert(art.railV[3] * art.railV[4] >= 512, "railV must span 512px unbroken")
+        assert(OS.UITheme.IsClassic() == true and OS.UITheme.ASSETS.pin_drop ~= nil, "Native Classic WoW UI + pin_drop.tga must be active")
 
         assert(OS.db.rider.watched == nil and OS.Rider.DemandGaps == nil, "Deleted DC-01/DC-32b watched & DemandGaps must stay nil")
 
@@ -2252,7 +2246,7 @@ const suites = [
         -- Clicking golden CastButton accepts & auto-invites, and flips CastButton back to purple
         castBtn13._scripts["PostClick"](castBtn13, "LeftButton", false)
         assert(OS.Driver.queue[1].stage == "invited" and MockState.invited[#MockState.invited] == "Buy C", "Clicking Accept must invite rider")
-        assert(castBtn13._osAccent == "purple" and castBtn13._osSummonAsset == OS.UITheme.ASSETS.summon_btn, "CastButton must flip back to purple immediately after Accept")
+        assert(castBtn13._osAccent == "purple", "CastButton must flip back to purple immediately after Accept")
         OS.Driver.MarkDone("QrGood")
 
         -- 5s unaccepted timeout declines "timeout", turns QR OFF, and keeps normal shift OPEN
@@ -2676,7 +2670,7 @@ const suites = [
         assert(dr.moreLabel:IsShown() and dr.moreLabel:GetText():find("1-3 of 4", 1, true))
         dr._scripts["OnMouseWheel"](dr, -1)
         assert(OS.MainWindow.queueScrollOffset == 1 and dr.rows[3].reqId == "QRowDD", "Scroll wheel must reach rider #4")
-        assert(dr.rows[1].btn1.text:GetText() == "Done" and dr.rows[1].btn2.text:GetText() == "Trade" and dr.rows[1].btn3.text:GetText() == "Kick")
+        assert(dr.rows[1].btn1.text:GetText() == "Invite" and dr.rows[1].btn2.text:GetText() == "Whisper" and dr.rows[1].btn3.text:GetText() == "Decline")
 
         -- 8. Combat lockdown keeps non-secure Mini HUD/Queue Drawer live, uses overlay, re-syncs cleanly after combat
         MockState.combat = true
@@ -2906,7 +2900,7 @@ const suites = [
 
         -- 2. Official WoW Azeroth mapID = 947 tile loader + fallback + cropped UV projection
         local QBM = OS.QuickBookMenu
-        assert(QBM.LoadOfficialMap() == false and QBM.officialMapLoaded == false and QBM.usingOfficialMap == nil, "Must fall back to mini_azeroth.tga when art layers unavailable")
+        assert(QBM.LoadOfficialMap() == false and QBM.officialMapLoaded == false and QBM.usingOfficialMap == nil, "Must fall back to native rockBg when art layers unavailable")
         assert(QBM.fallbackMapTex:IsShown(), "Fallback texture must show when art layers missing")
 
         MockState.mapArtLayers = {
@@ -3134,11 +3128,11 @@ const suites = [
         assert(p1.badgeBg == nil and p1.badgeText == nil, "Seats number badge must be removed")
         -- canvasScale = 0.5 => pinScale = 2 => offset (0.5*1000)/2 = 250, -(0.4*500)/2 = -100
         assert(p1._lastPoint[4] == 250 and p1._lastPoint[5] == -100, "Pin coords must divide by pinScale, got " .. tostring(p1._lastPoint[4]) .. "," .. tostring(p1._lastPoint[5]))
-        assert(p1.glow ~= nil and p1.priceShadow ~= nil and p1.priceSpec ~= nil, "Prettier price pill & glow halo must exist")
+        assert(p1.glow ~= nil and p1.drop ~= nil and p1.priceShadow ~= nil, "Teardrop pin, price pill & glow halo must exist")
         p1._scripts["OnEnter"](p1)
-        assert(p1._hoverGoal == 1, "Pin hover OnEnter must animate glow & grow")
+        assert(p1._hoverGoal == 1, "Pin hover OnEnter must animate glow")
         p1._scripts["OnUpdate"](p1, 0.2)
-        assert(p1._hoverLevel == 1 and p1.icon:GetWidth() > 26, "Pin icon must grow slightly on hover")
+        assert(p1._hoverLevel == 1 and p1.icon:GetWidth() == 26, "Pin icon must stay fixed at 26px on hover (zero resize artifacts)")
         p1._scripts["OnLeave"](p1)
         assert(p1._hoverGoal == 0, "Pin hover OnLeave must reverse animation")
         -- OpenMapAPI stitched projection
@@ -3150,9 +3144,9 @@ const suites = [
         }
         OS.WorldMapPins.Refresh()
         assert(p1._lastPoint[4] == 125 and p1._lastPoint[5] == -125, "Stitched OpenMapAPI projection must apply")
-        assert(p1:GetFrameLevel() >= 410, "OpenMapAPI ArtTopLevel must raise pin frame level")
+        assert(p1:GetFrameLevel() >= 2600, "Teardrop pin frame level must stay above WoW icons (>=2600)")
         OpenMapAPI = nil
-        -- Inline World Map Pin Popover (Golden Quick Ride & Normal + Request Summon + Browse)
+        -- Inline World Map Pin Popover (Quick Ride & Normal + Request Summon + Browse)
         OS.AdapterHost.ClearSightings()
         OS.AdapterHost.ReportDriver("native", { name = "Qr Pin Lock", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.4, price = 40000, state = "open", seats = 2, queue = 0, quickRide = true, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
         OS.WorldMapPins.Refresh()
@@ -3160,10 +3154,10 @@ const suites = [
         local qp1 = OS.WorldMapPins.pins[1]
         qp1._scripts["OnClick"](qp1)
         local pop = OS.WorldMapPins.popover
-        assert(OS.UITheme.ASSETS.corner_gold and OS.UITheme.ASSETS.rail_h_gold and OS.UITheme.ASSETS.rail_v_gold and OS.UITheme.ASSETS.summon_btn_gold, "Theme.ASSETS must register all 4 gold textures")
+        assert(OS.UITheme.ASSETS.logo64 and OS.UITheme.ASSETS.pin_drop, "Theme.ASSETS must register logo64 & pin_drop")
         assert(pop ~= nil and pop:IsShown() and not OS.MainWindow.frame:IsShown(), "Pin click must open inline popover without hijacking MainWindow")
-        assert(pop._osChrome ~= nil and pop.topAccent == nil, "Popover must use rune chrome with no flat topAccent")
-        assert(pop._osChrome._accent == "gold" and pop.reqBtn._osSummonAsset == OS.UITheme.ASSETS.summon_btn_gold, "Quick Ride pin must switch popover chrome and summon button to gold assets")
+        assert(pop._osChrome ~= nil and pop.topAccent == nil, "Popover must use chrome with no flat topAccent")
+        assert(pop._osChrome._accent == "gold" and pop.reqBtn._osAccent == "gold", "Quick Ride pin must switch popover chrome and summon button to gold accent")
         assert(pop.offer.isQuick == true and pop.reqBtn.text:GetText() == "Request Summon", "Quick Ride pin must show Golden Request Summon popover")
         local function assertNoLvl20Leak(txt, where)
           local s = tostring(txt or "")
@@ -3172,7 +3166,7 @@ const suites = [
         end
         assertNoLvl20Leak(pop.badgeTxt:GetText(), "WorldMapPopover.badgeTxt")
         assertNoLvl20Leak(pop.reqBtn.sub and pop.reqBtn.sub:GetText(), "WorldMapPopover.reqBtn.sub")
-        assert(pop.reqBtn._osAnimStyle == "apple_spring" and pop.reqBtn._osAttention == true, "Popover Request Summon must use spring + attention cue")
+        assert(pop.reqBtn._osGlowReady == true and pop.reqBtn._osAttention == true, "Popover Request Summon must have hover/attention cue")
         -- Check QuickBook strip, Ride plan subtext, and ineligible Drive/MiniHud button labels
         OS.MainWindow.selectedLocationKey = "orgrimmar"
         OS.MainWindow.SetRideMode("qb_map")
@@ -3216,17 +3210,14 @@ const suites = [
         OS.WorldMapPins.Refresh()
         qp1._scripts["OnClick"](qp1)
         assert(pop:IsShown() and pop.offer.isQuick == false and pop.reqBtn.text:GetText() == "Request Summon")
-        assert(pop._osChrome._accent == "purple" and pop.reqBtn._osSummonAsset == OS.UITheme.ASSETS.summon_btn, "Normal pin must switch popover chrome and summon button to purple assets")
+        assert(pop._osChrome._accent == "purple" and pop.reqBtn._osAccent == "purple", "Normal pin must switch popover chrome and summon button to purple accent")
         pop.reqBtn._scripts["OnClick"](pop.reqBtn)
         assert(not pop:IsShown() and OS.Rider.active ~= nil and OS.Rider.active.isQuickRide == false and OS.MainWindow.riderHud:IsShown())
         OS.Rider.Cancel()
         OS.WorldMapPins.HideAll()
         WorldMapFrame = nil
 
-        -- 8. StepBar bespoke TGA assets, continent tag removal & OpenSummonRiderHud flow
-        local T = OS.UITheme
-        assert(T.ASSETS.step_track and T.ASSETS.step_fill and T.ASSETS.step_nodes, "Theme.ASSETS must register step_track/step_fill/step_nodes")
-
+        -- 8. Native Classic WoW StepBar, continent tag removal & OpenSummonRiderHud flow
         -- Zero [Kal]/[EK]/[WF] continent tags in QuickBook list rows & map strip
         OS.AdapterHost.ClearSightings()
         OS.AdapterHost.ReportDriver("native", { name = "Org Tag", dest = "Orgrimmar", price = 50000, state = "open", seats = 2, faction = "H" })
@@ -3246,28 +3237,13 @@ const suites = [
         local rh = OS.MainWindow.riderHud
         assert(rh ~= nil and rh:IsShown() and not OS.MainWindow.frame:IsShown(), "Booking must hide MainWindow and show OpenSummonRiderHud")
         assert(rh:GetWidth() == 420 and rh:GetHeight() == 168 and rh.actionBtn:GetWidth() == 400 and rh.actionBtn:GetHeight() == 62, "RiderHud must be 420x168 with 400x62 CTA")
-        assert(rh.actionBtn ~= nil and rh.actionBtn._osHoverRim == nil and rh.stepBar ~= nil and rh.stepBar._compact == false)
-        assert(rh.actionBtn._osAttentionStyle == "apple_breathe_sheen" and rh.actionBtn._osAttention == false, "Waiting RiderHud CTA must NOT pulse attention")
-        assert(rh.stepBar.trackLeft ~= nil and rh.stepBar.trackMid ~= nil and rh.stepBar.trackRight ~= nil and rh.stepBar.trackTip ~= nil)
+        assert(rh.actionBtn ~= nil and rh.actionBtn._osAttention == false, "Waiting RiderHud CTA must NOT pulse attention")
+        assert(rh.stepBar.classicTrackBg ~= nil and rh.stepBar.trackMid ~= nil and rh.stepBar.trackTip ~= nil)
         assert(rh.stepBar.currentStep == 1 and rh.cancelBtn:IsShown() and rh.stepBar.nodes[1].label:GetText() == "Requested")
-
-        -- Verify 2x2 rune medallion atlas UVs (purple active, upcoming, done emerald, gold active) + black lit numbers
-        local n1uv = rh.stepBar.nodes[1].art._texCoord
-        local n2uv = rh.stepBar.nodes[2].art._texCoord
-        assert(n1uv[1] == 0 and n1uv[2] == 0.5 and n1uv[3] == 0.5 and n1uv[4] == 1, "Step 1 purple active UV mismatch")
-        assert(n2uv[1] == 0 and n2uv[2] == 0.5 and n2uv[3] == 0 and n2uv[4] == 0.5, "Step 2 upcoming UV mismatch")
         assert(rh.stepBar.nodes[1]:GetWidth() == 34 and rh.stepBar.nodes[2]:GetWidth() == 28, "Active node must be pillSize+6 (34/28)")
-        local a1c = rh.stepBar.nodes[1].num._textColor
-        assert(a1c and a1c[1] < 0.1 and a1c[2] < 0.1 and a1c[3] < 0.1, "Active lit gem number must be black")
+        assert(rh.stepBar.nodes[1].ring ~= nil and rh.stepBar.nodes[1].ring._texture == OS.UITheme.WOW.goldRing, "Classic StepBar nodes must use GoldRing")
 
-        -- StepBar purple step 3 + emerald done UV check (gold StepBar accent removed per Gold-Only UI)
         rh.stepBar:SetState(3, OS.StepBar.RIDER_LABELS, "purple", nil)
-        local g1uv = rh.stepBar.nodes[1].art._texCoord
-        local g3uv = rh.stepBar.nodes[3].art._texCoord
-        assert(g1uv[1] == 0.5 and g1uv[2] == 1 and g1uv[3] == 0 and g1uv[4] == 0.5, "Done node must use emerald UV")
-        assert(g3uv[1] == 0 and g3uv[2] == 0.5 and g3uv[3] == 0.5 and g3uv[4] == 1, "Active step 3 node must use purple UV")
-        local d1c = rh.stepBar.nodes[1].num._textColor
-        assert(d1c and d1c[1] < 0.1 and d1c[2] < 0.1 and d1c[3] < 0.1, "Done lit gem number must be black")
         assert(rh.stepBar.trackTip:IsShown(), "trackTip spark must show while 0 < progress < 1")
 
         -- Re-open MainWindow hides RiderHud; closing restores RiderHud
@@ -3294,39 +3270,24 @@ const suites = [
         MockState.playerTradeMoney = 50000
         OS.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
         assert(rh.stepBar.currentStep == 5 and not rh.stepBar.trackTip:IsShown(), "Paid ride must reach step 5 and hide trackTip")
-        -- BUG-CREW6-04: Step 5 green hover glow applies immediately on frame 0 without waiting for OnUpdate
-        local gc5 = rh.actionBtn._osHoverGlow and rh.actionBtn._osHoverGlow._vertexColor
-        assert(gc5 and math.abs(gc5[1] - 0.204) <= 0.02 and math.abs(gc5[2] - 0.827) <= 0.02 and math.abs(gc5[3] - 0.600) <= 0.02,
-          "BUG-CREW6-04: Step 5 must apply green glow synchronously before OnUpdate")
         rh.actionBtn._scripts["OnClick"](rh.actionBtn)
         assert(OS.Rider.active == nil and not rh:IsShown() and rh.actionBtn._osAttention == false, "Clicking Finish on RiderHud must clear ride, attention & hide HUD")
 
-        -- 9. Unified Apple-HIG spring + click press + attention cue + Concept A cards + Ride/QuickBook scrollbars
-        assert(T.ASSETS.card_list and T.ASSETS.card_map and T.ASSETS.card_quickride, "Theme.ASSETS must register Concept A card TGAs")
+        -- 9. Native Classic WoW Choice cards & Ride/QuickBook scrollbars
         local ccBtns = { rp.chooseWrap.btns.list, rp.chooseWrap.btns.map, rp.chooseWrap.btns.quick }
-        local ccAssets = { T.ASSETS.card_list, T.ASSETS.card_map, T.ASSETS.card_quickride }
         local ccSizes = { { 396, 90 }, { 396, 90 }, { 464, 126 } }
         for i = 1, #ccBtns do
           local cb = ccBtns[i]
-          assert(cb:GetWidth() == ccSizes[i][1] and cb:GetHeight() == ccSizes[i][2] and cb._osCardAsset == ccAssets[i], "Concept A card #" .. i .. " size/asset mismatch")
-          assert(cb._osAnimStyle == "apple_spring" and cb._osGlowReady == true and cb._osHoverRim == nil, "Concept A card #" .. i .. " must use apple_spring with no rim")
-          assert(cb._scripts["OnEnter"] ~= nil and cb._hooks["OnEnter"] ~= nil and cb._hooks["OnMouseDown"] ~= nil and cb._hooks["OnMouseUp"] ~= nil and cb._hooks["OnLeave"] ~= nil,
-            "Concept A card #" .. i .. " must keep AttachTip and spring hooks")
+          assert(cb:GetWidth() == ccSizes[i][1] and cb:GetHeight() == ccSizes[i][2] and cb._osClassicCard ~= nil, "Classic choice card #" .. i .. " size/frame mismatch")
+          assert(cb._osGlowReady == true and cb._scripts["OnEnter"] ~= nil and cb._hooks["OnEnter"] ~= nil and cb._hooks["OnMouseDown"] ~= nil and cb._hooks["OnMouseUp"] ~= nil and cb._hooks["OnLeave"] ~= nil,
+            "Classic choice card #" .. i .. " must keep AttachTip and button hooks")
         end
         assert(rp.chooseWrap.btns.quick:GetWidth() > rp.chooseWrap.btns.list:GetWidth() and rp.chooseWrap.btns.quick:GetHeight() > rp.chooseWrap.btns.list:GetHeight(),
           "Quick Ride hero card must be bigger than List and Map")
-        rp.chooseWrap.btns.quick._scripts["OnMouseDown"](rp.chooseWrap.btns.quick)
-        for _ = 1, 6 do if rp.chooseWrap.btns.quick._scripts["OnUpdate"] then rp.chooseWrap.btns.quick._scripts["OnUpdate"](rp.chooseWrap.btns.quick, 0.02) end end
-        assert(rp.chooseWrap.btns.quick._osHoverLevel < 0, "Concept A Quick Ride press must dip inward")
-        rp.chooseWrap.btns.quick._scripts["OnMouseUp"](rp.chooseWrap.btns.quick)
         rp.chooseWrap.btns.quick._scripts["OnClick"](rp.chooseWrap.btns.quick)
-        assert(OS.MainWindow.rideMode == "qb_list", "Clicking Concept A Quick Ride card must switch to qb_list")
+        assert(OS.MainWindow.rideMode == "qb_list", "Clicking Quick Ride card must switch to qb_list")
 
         assert(rp.pingBtn._osPressReady == true and rp.pingBtn._hooks["OnMouseDown"] ~= nil, "Regular buttons must have click press feedback")
-        rp.pingBtn._scripts["OnMouseDown"](rp.pingBtn)
-        assert(rp.pingBtn._osPressShade:IsShown() and not rp.pingBtn._osTopSpec:IsShown(), "Regular button MouseDown must show recessed press shade")
-        rp.pingBtn._scripts["OnMouseUp"](rp.pingBtn)
-        assert(not rp.pingBtn._osPressShade:IsShown() and rp.pingBtn._osTopSpec:IsShown(), "Regular button MouseUp must restore top specular highlight")
         local castBtn = MockState.frames["OpenSummonCastButton"]
         OS.Driver.Open("Orgrimmar", 50000, 3, "")
         assert(castBtn._osAttention == false, "Idle CastButton must NOT pulse attention")
@@ -3343,22 +3304,9 @@ const suites = [
         local ctas = { rp.rideActionBtn, OS.MainWindow.panels.drive.startServiceBtn, castBtn, rh.actionBtn }
         for i = 1, #ctas do
           local b = ctas[i]
-          assert(b._osAnimStyle == "apple_spring" and b._osAttentionStyle == "apple_breathe_sheen" and b._osGlowReady == true and b._osHoverRim == nil, "CTA #" .. i .. " must use apple_spring + apple_breathe_sheen with no rim")
-          assert(b._scripts["OnEnter"] ~= nil and b._hooks["OnEnter"] ~= nil and b._hooks["OnMouseDown"] ~= nil and b._hooks["OnMouseUp"] ~= nil and b._hooks["OnLeave"] ~= nil,
-            "CTA #" .. i .. " must keep both AttachTip and spring hooks")
+          assert(b._osGlowReady == true and b._scripts["OnEnter"] ~= nil and b._hooks["OnEnter"] ~= nil and b._hooks["OnMouseDown"] ~= nil and b._hooks["OnMouseUp"] ~= nil and b._hooks["OnLeave"] ~= nil,
+            "CTA #" .. i .. " must keep both AttachTip and button hooks")
         end
-        local rb = rp.rideActionBtn
-        local rbDrv = rb._osAnimDriver or rb
-        rb._scripts["OnEnter"](rb)
-        rbDrv._scripts["OnUpdate"](rbDrv, 0.05)
-        assert(rb._osHoverLevel > 0.5, "Apple spring hover must pop quickly (>0.5 in 50ms), got " .. tostring(rb._osHoverLevel))
-        rb._scripts["OnMouseDown"](rb)
-        for _ = 1, 6 do if rbDrv._scripts["OnUpdate"] then rbDrv._scripts["OnUpdate"](rbDrv, 0.02) end end
-        assert(rb._osHoverLevel < 0, "Apple spring press must dip negative on MouseDown, got " .. tostring(rb._osHoverLevel))
-        rb._scripts["OnMouseUp"](rb)
-        rb._scripts["OnLeave"](rb)
-        for _ = 1, 30 do if rbDrv._scripts["OnUpdate"] then rbDrv._scripts["OnUpdate"](rbDrv, 0.016) end end
-        assert(rb._osHoverLevel == 0, "Apple spring leave must settle cleanly to 0, got " .. tostring(rb._osHoverLevel))
 
         -- Ride Driver List scrollbar: hidden <=10 drivers (464px), shown >10 (452px) + scroll wheel
         OS.AdapterHost.ClearSightings()
@@ -3695,7 +3643,7 @@ const suites = [
         assert(OS.db.ui.point == "TOPLEFT" and OS.db.ui.x == 120 and OS.db.ui.y == -80, "B-49/T-03: SaveWindowPos must persist GetPoint(1)")
 
         local castBtn4 = MockState.frames["OpenSummonCastButton"]
-        assert(castBtn4._osAnimDriver ~= nil and castBtn4:GetScript("OnUpdate") == nil, "B-52: Protected CastButton must route OnUpdate to _osAnimDriver")
+        assert(castBtn4:GetScript("OnUpdate") == nil, "B-52: Protected CastButton must never mount OnUpdate")
 
         OS.Driver.Open("Orgrimmar", 50000, 3, "")
         OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~PosDrw~Orgrimmar~50000~~0.2.6~", "WHISPER", "Drawer Rider")
@@ -3819,7 +3767,7 @@ const suites = [
         OS.MainWindow.Create()
 
         -- 1. Version bump & default ruleset == ""
-        assert(OS.VERSION == "0.3.2", "v0.3.2 OS.VERSION must be 0.3.2, got " .. tostring(OS.VERSION))
+        assert(OS.VERSION == "0.3.3", "v0.3.3 OS.VERSION must be 0.3.3, got " .. tostring(OS.VERSION))
         assert(OS.DEFAULTS.driver.ruleset == "", "OS.DEFAULTS.driver.ruleset must default to empty string, got " .. tostring(OS.DEFAULTS.driver.ruleset))
 
         -- 2. ERR_DECLINE_GROUP_S sends N~declined and removes queue entry
@@ -3959,7 +3907,7 @@ const suites = [
         assert(pop._template == "BackdropTemplate", "OpenSummonMapPopover must use BackdropTemplate, got " .. tostring(pop._template))
         assert(pop._backdrop ~= nil, "OpenSummonMapPopover must apply a backdrop spec")
         assert(pop._bgColor ~= nil and (pop._bgColor[4] or 0) >= 0.9, "OpenSummonMapPopover must set opaque backdrop color (alpha >= 0.9)")
-        assert(pop._osChrome ~= nil and pop._osChrome.surface ~= nil, "OpenSummonMapPopover must create stone surface texture")
+        assert(pop._osChrome ~= nil and pop._backdrop.bgFile == OS.UITheme.WOW.chatBg, "OpenSummonMapPopover must use Classic WoW opaque backdrop")
         OS.WorldMapPins.HidePopover()
         OS.WorldMapPins.HideAll()
         WorldMapFrame:Hide()

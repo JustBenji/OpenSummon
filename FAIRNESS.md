@@ -10,34 +10,42 @@ OpenSummons makes one verifiable promise: **no hidden favorites, ever.**
 - Zero price-bypass routing: a more expensive driver can never jump ahead of a cheaper driver because of a network flag.
 - Zero remote control lists, global blocklists, or external telemetry feeds.
 
-## Exact Sort Order (`Core/FairSort.lua`)
+## Exact Sort Order (`OpenSummon/Core/FairSort.lua`)
 
-When displaying or Quick-Booking drivers going to the same destination, OpenSummons compares two drivers `a` and `b` in this exact, fixed order:
+When displaying or booking drivers going to the same destination, OpenSummons compares two drivers `a` and `b` in this exact, fixed order:
 
-1. **Recent let-down penalty (local only, 24h TTL):** Drivers you locally flagged as having let you down sort last while their 24-hour timestamp is active (clearable in the **Blocklist** sub-view).
+1. **Recent let-down penalty (local only, 24h TTL):** Drivers you locally flagged as having let you down sort last while their 24-hour timestamp is active (clearable in the **Blocklist** tab).
 2. **Local favorites (local only):** Drivers you personally clicked `Fav` on sort first. Nobody else can put a driver here.
 3. **Availability state (`FairSort.StateRank`):**
    - Rank `1`: `open` with `queue == 0` (and `seats == nil` or `seats > 0`)
    - Rank `2`: `open` with `queue > 0` (and `seats == nil` or `seats > 0`)
-   - Rank `3`: `open` with explicit `seats == 0` (full party/raid; note `seats == nil` is treated as unknown, never full)
+   - Rank `3`: `open` with explicit `seats == 0` (full party/raid; `seats == nil` is treated as unknown, never full)
    - Rank `4`: `busy`
    - Rank `5`: `paused`
-4. **Price (ascending):** Lower copper price ranks higher. Drivers with a listed price (`> 0`) rank ahead of unpriced (`0`, displayed as `Ask`) rows. On an exact timestamp tie during merge, a Wuber bridge price never overwrites a structured native `OPENSUM` price.
+   - Rank `6`: unknown / offline fallback
+4. **Price (ascending):** Lower copper price ranks higher. For normal listings, priced drivers (`> 0`) rank ahead of unpriced (`0`, displayed as `Ask`) rows. On an exact timestamp tie during merge, a Wuber bridge price never overwrites a structured native `OPENSUM` price.
 5. **Queue length (ascending):** Shorter queue ranks higher.
 6. **Structured network preference:** Structured addon listings (`[OS]`, `[W]`) rank ahead of passive read-only `[Chat]` rows when state, price, and queue are equal.
 7. **Deterministic hourly tie-hash (`TieHash`):** When all objective fields match, a deterministic pure-Lua 5.1 hash of `(driverKey, destination, currentHour)` rotates ties evenly across every driver once per hour so nobody permanently sits at index 1.
 8. **Canonical key:** Alphabetical canonical `driverKey` as the final total-order tie-breaker.
 
+## Quick Ride Pricing & Hub Sorting (`FairSort.QuickRidePrice`, `FairSort.SortLocations`)
+
+- **Free (`0c`) Choice 1:** Native `OPENSUM` Warlocks (level 20+) who opt into Quick Ride at `0c` with `autoInvite` ON, `queue == 0`, `seats > 0`, and leader/solo form Choice 1 ahead of paid Quick Ride hubs (subject to a local 10-minute per-driver `freeCooldown` if an accepted Free Quick Ride fails to summon or is cancelled).
+- **Dynamic paid curve (`10s..2g`):** Uses `min(supplyCurve, median)` clamped to `[1000, 20000]` copper (`10s` step down past 10 competing Warlocks: `max(1000, 5000 - floor((n - 10) / 2) * 1000)`).
+- **Hub sorting (`SortLocations`):** Non-penalized hubs sort ahead of `allPenalized` hubs, then Free/paid Quick Ride hubs, then normal hubs.
+- **Fair pick:** Quick Ride picks randomly (Fisher-Yates) from eligible drivers, preferring clean drivers before locally let-down drivers.
+
 ## Cross-Network Bridge Policy & Live Verification
 
-When OpenSummons listens on the `WUBER` wire protocol (`Adapters/WuberBridge.lua`), it:
+When OpenSummons listens on the `WUBER` wire protocol (`OpenSummon/Adapters/WuberBridge.lua`), it:
 
 - Binds `D` sightings and `X` removals strictly to the authenticated addon message `sender` (ignoring attempts to spoof another player via field `17`).
-- Reads standard neutral interop fields (destination, coordinates, price, seats, queue, state, average summon time, note, team, danger, guild house).
+- Reads standard neutral interop fields (destination, coordinates, price, seats, queue, state, note).
 - **Explicitly ignores** beacon field `25` (status flag), beacon field `34` (proof flag), `Q` field `3`, and channel kind `VG`, and never passes `wuberHour` (field `33`) into `FairSort`.
 - Increments local counters (`ignoredVigFlags`, `ignoredVigProofs`) whenever third-party priority flags or `VG` packets are discarded.
 
-Starting in v0.2.0, the standalone Fairness tab was removed to keep the main navigation lean (`Ride` | `Drive` | `Networks`). Live fairness counters (`Ignored VIP: X flags / Y proofs | Tie hour: H`) are shown in the **Networks** tab footer and can be printed anytime via `/os fairness`.
+Navigation uses 5 top-level tabs (`Ride` | `Drive` | `Networks` | `Blocklist (N)` | `Settings`). Live ignored-VIP counts can be printed anytime via `/os fairness`.
 
 ## Automated Enforcement
 

@@ -90,6 +90,7 @@ end
 local function DispatchWhisper(target, text)
   local w, m = Clean(target), San(text, 220)
   if w == "" or m == "" then return false, "invalid" end
+  if w:find("-", 1, true) and IsFn(OS.CompactTarget) then local ct = OS.CompactTarget(w); if ct ~= "" then w = ct end end
   if OS.IsTestMode() then OS.Print("[Test Mode] Blocked whisper to " .. w .. ": " .. OS.TruncUtf8(m, 80)); return true, "test_mode" end
   local ok, err = TrySendChat(m, "WHISPER", w, false)
   if ok then stats.tx = stats.tx + 1; return true end
@@ -142,7 +143,7 @@ function Chat.TryWhisperBack(who, destKey)
 
   local kw = San(dCfg.whisperKeyword or "summon", 20)
   if kw == "" then kw = "summon" end
-  local msg = myDest .. " summon (" .. OS.FormatMoney(dCfg.price or 0) .. ") - whisper \"" .. kw .. "\" for an invite!"
+  local msg = myDest .. " summon (" .. OS.FormatMoney(dCfg.price or 0, dCfg.acceptQuickRides and "Free" or nil) .. ") - whisper \"" .. kw .. "\" for an invite!"
   local ok, err = DispatchWhisper(clean, msg)
   if not ok then return false, err end
   repliedAt[key], whisperSentTimes[#whisperSentTimes + 1] = nowE, nowE
@@ -203,8 +204,9 @@ function Chat.PostServicesAd(adText, channelIdOverride)
   local dCfg = OS.db.driver or {}
   local tpl = (adText ~= nil and Str(adText, "") ~= "") and adText or dCfg.adText or "WTS Summon to {dest} - {price} (OpenSummons)"
   local sh = (OS.Driver and IsFn(OS.Driver.GetShift)) and OS.Driver.GetShift() or {}
+  local sp = sh.price ~= nil and sh.price or dCfg.price or 0
   local msg = OS.FormatTemplate(tpl, {
-    dest = sh.dest or dCfg.dest or "", price = sh.price ~= nil and sh.price or dCfg.price or 0, driver = OS.PlayerName(),
+    dest = sh.dest or dCfg.dest or "", price = (sp == 0 and dCfg.acceptQuickRides) and "Free" or sp, driver = OS.PlayerName(),
   }, 200)
   if msg == "" then return false, "empty" end
   local cid, cname = 0, ""

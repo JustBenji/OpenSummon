@@ -19,24 +19,8 @@ MAX_CODE_BYTES = 540 * 1024
 MAX_MEDIA_BYTES = 1600 * 1024
 
 EXPECTED_MEDIA = (
-    "corner.tga",
-    "corner_gold.tga",
-    "rail_h.tga",
-    "rail_h_gold.tga",
-    "rail_v.tga",
-    "rail_v_gold.tga",
-    "surface.tga",
-    "header_bg.tga",
-    "summon_btn.tga",
-    "summon_btn_gold.tga",
     "logo64.tga",
-    "mini_azeroth.tga",
-    "step_track.tga",
-    "step_fill.tga",
-    "step_nodes.tga",
-    "card_list.tga",
-    "card_map.tga",
-    "card_quickride.tga",
+    "pin_drop.tga",
 )
 
 BANNED_NAMES = (

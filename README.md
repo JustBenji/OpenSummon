@@ -1,51 +1,54 @@
 # OpenSummons
 
-> **"They are the app. We are the phone."**
+> **"They are the app. We are the phone."** *(One universal addon that connects to multiple summon networks at once.)*
 
 A lean, clean-room, MIT-licensed universal summoning addon for *World of Warcraft: Forever* (`1.60.1`, `Interface: 16001`).
 
 OpenSummons lets riders and warlock drivers see, compare, and coordinate summons across multiple independent addon networks and public chat in one fair, transparent window — with **zero VIP overrides, zero hardcoded players, and zero hidden routing**.
 
+- **CurseForge Project ID:** `1917668`
+- **Repository:** https://github.com/JustBenji/OpenSummons
+- **Specs:** [FAIRNESS.md](FAIRNESS.md) · [docs/PROTOCOL.md](docs/PROTOCOL.md) · [docs/ADAPTERS.md](docs/ADAPTERS.md)
+
 ## Why OpenSummons Exists
 
-Existing summoning addons often lock players into a single closed network or ship opaque ranking rules. OpenSummons is written from scratch under the MIT License with three design principles:
+1. **Universal ("Phone + Pluggable Apps"):** Runs its own open `OPENSUM` protocol and loads pluggable network adapters — including a clean-room read/write bridge to the third-party `WUBER` addon (with dynamic overflow channel discovery) and public chat parsing, plus stubs for future adapters.
+2. **Provably Fair (Zero-VIP):** Every player's sort position comes strictly from transparent, client-side rules in [FAIRNESS.md](FAIRNESS.md), enforced by automated tests.
+3. **Lean & ToS-Safe:** Native Classic WoW UI with only the OpenSummons emblem and World Map teardrop pin (`2` TGA textures, `logo64.tga` + `pin_drop.tga`, `29,038 B`). Protected actions — casting *Ritual of Summoning*, opening Trade, kicking, and posting `/Services` ads — always require a real player click. Default-ON convenience helpers (`autoInvite`, `autoAcceptInvite`, `autoLeaveOnCancel`, `autoKickAfterThanks` after clicking `Thank & Finish`) plus automated Wuber whisper discovery (`<= 12/min`), whisper `Q` replies, bounty whispers, and opt-in `Whisper-Back /Services` are documented openly below.
 
-1. **Universal ("Phone + Pluggable Apps"):** OpenSummons runs its own open `OPENSUM` protocol and loads pluggable network adapters (including a clean-room read/write `WUBER` wire bridge with live overflow channel discovery and passive public `/Services` chat parsing, plus clean stubs for future adapters).
-2. **Provably Fair (Zero-VIP):** Every player's sort position comes strictly from transparent, client-side rules documented in [FAIRNESS.md](FAIRNESS.md) and enforced by automated tests.
-3. **Lean & ToS-Safe:** No media bloat, no automatic trades, no background whispers, no protected-API bypasses. Every invite, summon cast, accept, kick, trade opener, and `/Services` ad post happens from a real player click.
+## Features (v0.3.2)
 
-## Features (v0.2.0)
-
-- **Ride tab:** Searchable destination list (`Where to?` + Clear `X`, `Max` price filter, `Open now` filter, 20s-throttled `Ping`), scrollable cross-network deduplicated driver list (mouse wheel past 10 rows), `Quick Book` with up to 3 automatic open-driver fallbacks, `Watch` demand gaps, local `Fav` and `Block`, and a stage-contextual active ride banner (`queuePos`, `eta`, `Accept Invite`, `Accept Summon`, `Trade`, `Leave Party`, `Cancel` / `End Ride`).
-- **Drive tab:** Shift controls (`Open` / `Pause` / `Resume` / `Close`) with manual vs automatic pause separation (combat, death, low Soul Shards, AFK, taxi, instances), `Dest` / `Price` / `Seats` (`Auto` / `Raid` / `Manual`) / `Note` fields with an inline Wuber `< 50s` skip hint, real `GROUP_ROSTER_UPDATE` 3-window clicker crew roster with click-only `Invite Crew`, manual `/Services` ad poster with `Wait MM:SS` cooldown, and a selectable unified queue with max-3 contextual actions per stage (`Accept`/`Decline`/`Block`, `Invite`/`Whisper`/`Decline`, `Done`/`Trade`/`Kick`).
-- **Combat-safe Floating Summon Button & Keybinds (`Bindings.xml`):** `OpenSummonCastButton` is a visible `UIParent` `SecureActionButtonTemplate` shown only while a driver shift is open (deferred cleanly to `PLAYER_REGEN_ENABLED` if toggled in combat), dynamically targeting the selected queued rider and casting localized *Ritual of Summoning* with optional `/p` callout trimmed first to `<= 255` bytes. Bindable under *ESC -> Key Bindings -> AddOns -> OpenSummon*.
-- **Networks tab:** Per-adapter toggles and live counters (`OPENSUM` native, `WUBER` bridge with live channel status e.g. `Ch: WuberRouteH`, passive `PublicChat` with `Ads` parsed & `/Services` posts right on the row, plus disabled-by-default stubs for Demon Dash, Odd Jobs, and MUBER Forever) and a footer displaying live `Ignored VIP` flags/proofs and hourly tie-rotation counters.
-- **Blocklist & Settings sub-views:** Client-local blocklist (silent drop for blocked riders, local hide for blocked drivers, plus one-click `Clear Let-Downs`), alert sounds/flash, auto-pause, `minShards`, `autoLeaveOnCancel`, `partyCallout`, `showMinimap`, `ruleset` (`EU-PvE`..`US-HC`), `/Services` cooldown, and ad/party callout templates.
-- **Minimap Button & Slash Commands:** Live numeric badge (queued requests while driving, else open drivers), gentle border alert highlight, right-click to open `Settings`, `/os minimap` to toggle visibility, and `/os` / `/opensummon` / `/opensummons` (`toggle`, `ride`, `drive`, `networks`, `blocklist`, `settings`, `fairness`, `open`, `pause`, `resume`, `close`, `status`).
+- **Ride tab:** Three-mode chooser (`List` | `Map` | `Quick Ride`), `Where to?` search + `X` clear, `Refresh` button, scrollable deduplicated driver list (mouse wheel + scrollbar), cropped Azeroth hub map, `Quick Ride` (5 tries, 6s failover; Free `0c` Choice 1 or dynamic `10s..2g` curve) vs normal `QuickBook` (3 tries), `Request a Ride` bounty card, World Map Pins with solid popover, active ride banner (`Cancel` + 5-step `StepBar`), bottom `OpenSummonRideActionBtn`, and detached `OpenSummonRiderHud`.
+- **Drive tab:** Shift Setup (`Destination`, `Current Location`, `Price`, `Note`, `Quick Rides` opt-in, `Whisper back` opt-in), 3-slot Clicker Crew with Friends/Guild pre-invite status + `Invite Crew`, and `Start Summon Service` / `Return to Mini HUD`.
+- **Driver Mini HUD & Queue Drawer:** Shift controls (`Pause`/`Resume`, `Stop Service`, `Post Ad` with `Wait MM:SS` cooldown, `Whisper: ON/OFF`, `QR: ON/OFF`, `Reachability` badge), 5-step `StepBar`, and 3-row scrollable `OpenSummonQueueDrawer` (`Accept`/`Decline`/`Block`, `Invite`/`Whisper`/`Decline`, `Paid`/`Trade`/`Kick`, `Done`/`Whisper`/`Kick`).
+- **Combat-safe Summon Button & Keybinds (`Bindings.xml`):** `OpenSummonCastButton` (`UIParent` `SecureActionButtonTemplate`) stays shown while driving or paused (deferred to `PLAYER_REGEN_ENABLED` if toggled in combat), handling `invite` (including 5s Quick Ride accept), `summon` (with `/p` or `/ra` callout trimmed to `<= 255` bytes), `thanks` (`/w` + `/uninvite` when `autoKickAfterThanks` is ON), `wait`, and `idle`. Bindable under *ESC -> Key Bindings -> AddOns -> OpenSummons*.
+- **Networks tab:** 6 adapter rows (`OPENSUM` native, `WUBER` bridge with live channel status, `PublicChat` with `Ads` / `/Services` counts, plus disabled-by-default stubs for Demon Dash, Odd Jobs, and MUBER Forever) and per-row one-click `Fix` buttons. Header status button opens `OpenSummonReachModal` diagnostics. Use `/os fairness` for ignored-VIP counts.
+- **Blocklist & Settings tabs:** 5 top-level tabs (`Ride`, `Drive`, `Networks`, `Blocklist (N)`, `Settings`). Blocklist manages local silent-drop rider/driver blocks and `Clear Let-Downs`. Settings includes `Auto-Invite Riders`, `Whisper-Back /Services`, `Auto-Thank Driver (Rider)`, `Alert Sounds & Flash`, `Auto-Pause Driver Shift`, `Auto-Leave Party on Cancel`, `Party Callout in Macro`, `Show Minimap Button`, `Show World Map Pins`, `Realm Ruleset` (`Auto` / `EU-PvE..US-HC`), `Seats Mode` (`Auto`/`Raid`/`Manual` + count), `Min Shards`, `CD(s)` (`300..1800s`), `Whisper word`, ad/party templates, local ride/summon history, `Save Settings`, and `Test Mode (UI Sandbox)`.
+- **Minimap Button & Slash Commands:** Live numeric badge (queue count when driving, else open drivers), border pulse on driver queue or rider `pendingInviteFrom`/`pendingSummon`, right-click for `Settings`, and `/os` / `/opensummon` / `/opensummons`: `show`, `toggle`, `ride`, `qb`, `locations`, `map`, `drive`, `mini`, `reach`, `testmode`, `mappins`, `networks`, `blocklist`, `block`, `settings`, `config`, `minimap`, `fairness`, `open`, `available`, `pause`, `resume`, `close`, `unavailable`, `status`.
 
 ## Safety Note on Other Addons
 
-Before installing other third-party summoning addons (such as community-linked forks or *Summoners Union* packs), always inspect the `.toc` and `.lua` files for unexpected external scripts, unverified trade hooks, or auto-whisper spam. In accordance with Blizzard's World of Warcraft Terms of Service and UI Add-On Development Policy, OpenSummons never automates trades or protected actions and never calls `AcceptTrade`, `SetTradeMoney`, `PickupTradeMoney`, `AddTradeMoney`, or `RunMacroText` — every invite, summon cast, accept, trade opener, and `/Services` post happens from a real player click.
+Before installing other third-party summoning addons (such as community-linked forks or *Summoners Union* packs), always inspect `.toc` and `.lua` files for unexpected external scripts, unverified trade hooks, or auto-whisper spam. In accordance with Blizzard's Terms of Service (ToS) and UI Add-On Development Policy, OpenSummons never automates trades or protected actions and never calls `AcceptTrade`, `SetTradeMoney`, `PickupTradeMoney`, `AddTradeMoney`, or `RunMacroText`.
 
 ## Install / Deploy
 
-Run the included PowerShell deploy script to mirror `OpenSummon\` into your WoW Forever `Interface\AddOns\OpenSummon\` folder:
+- **Players (recommended):** Install from **CurseForge** (Project ID `1917668`) or download the latest release ZIP from [GitHub Releases](https://github.com/JustBenji/OpenSummons/releases), extract into `<WoW>\_forever_\Interface\AddOns\OpenSummon`, and run `/reload` (or restart WoW).
+- **Developers (`deploy.ps1`):** Note that `scripts\deploy.ps1` **deletes all existing files** in the target `OpenSummon` folder before copying, and `-TargetDir` must end with `\OpenSummon`:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
-```
-
-By default, the script deploys to `%WOW_FOREVER_ADDONS%\OpenSummon` if that environment variable is set, or `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\OpenSummon`. For a custom WoW install path, pass `-TargetDir`:
-
-```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -TargetDir "<WoW>\_forever_\Interface\AddOns\OpenSummon"
 ```
 
+Run `/reload` in-game after deploying.
+
 ## Verify Locally
 
+Requires **Python 3** and **Node.js**:
+
 ```powershell
-python tests\fairness_audit.py
-node tests\run_lua_tests.mjs
+python tests\fairness_audit.py   # Static zero-VIP, ToS-API, TOC, and byte-budget checks
+node tests\run_lua_tests.mjs     # Fengari Lua 5.1 unit & multi-client integration tests
 ```
 
 ## License

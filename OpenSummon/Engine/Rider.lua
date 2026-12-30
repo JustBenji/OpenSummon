@@ -759,7 +759,7 @@ OS.On("RIDE_EVENT", function(evt)
     local rawP = OS.OptNum(evt.price)
     local ap, rp = (rawP and rawP >= 0) and min(999999999, floor(rawP)) or 0, PosInt(a.requestedPrice ~= nil and a.requestedPrice or a.price)
     local cap = (a.maxPrice ~= nil) and PosInt(a.maxPrice) or rp
-    if (cap > 0 or a.isQuickRide) and ap > cap then
+    if ((cap > 0 or a.isQuickRide) and ap > cap) or (cap == 0 and not a.isQuickRide and ap > 500000) then
       Print("Warning: " .. a.driver .. " quoted " .. FM(ap) .. " (higher than allowed). Request cancelled.")
       local wp, hs = PeerInGroup(a), Rider.pendingSummon
       SendCancelRec(a)
@@ -818,7 +818,10 @@ OS.On("RIDE_EVENT", function(evt)
       local nr = Rank(ns)
       if nr > 0 then
         if nr >= SR.accepted then
-          if a.status == "requested" and (a.priceVerified or nr >= SR.ingroup) then ClearTimers(); a.status = "accepted" end
+          if a.status == "requested" and (a.priceVerified or nr >= SR.ingroup) then
+            ClearTimers(); a.status = "accepted"
+            if IsFreeQr(a) then ArmFreeQrTimeout(a.id) else qb = nil end
+          end
           if nr >= SR.ingroup and not IsFreeQr(a) then qb = nil end
         end
         local cr = Rank(a.stage)
@@ -852,7 +855,7 @@ RegEv("GROUP_ROSTER_UPDATE", function()
     if (a.status == "requested" or rk < SR.ingroup or Rider.pendingInviteFrom ~= nil) and PeerInGroup(a) then
       if a.status == "requested" and a.startedInGroup then return end
       local ch = false
-      if a.status == "requested" then ClearTimers(); if not IsFreeQr(a) then qb = nil end; a.status = "accepted"; ch = true end
+      if a.status == "requested" then ClearTimers(); if IsFreeQr(a) then ArmFreeQrTimeout(a.id) else qb = nil end; a.status = "accepted"; ch = true end
       if Rider.pendingInviteFrom ~= nil then Rider.pendingInviteFrom = nil; ch = true end
       if a.stage ~= "failed" and rk < SR.ingroup then a.stage = "ingroup"; if not IsFreeQr(a) then qb = nil end; ch = true end
       if ch then SaveAct(); EmitR() end
@@ -1099,6 +1102,15 @@ function Rider.RequestRideBounty(place, copper)
 end
 
 OS.On("DRIVERS_CHANGED", function() local b = Rider.GetRideBounty(); if b and HasOpenDriver(b.placeKey or b.place) then Rider.CancelRideBounty("driver_available") end end)
+
+function Rider.ResetTestState()
+  ClearTimers(); StopArrTmr(); qb = nil; ClearPending(true); Rider.active = nil
+end
+
+OS.Every(30, function()
+  local a = Rider.active
+  if a and Epoch() > Num(a.expiresAt, 0) then ClearTimers(); StopArrTmr(); qb = nil; ClearPending(true); Rider.active = nil; SaveAct(); EmitR() end
+end)
 
 OS.Every(60, function()
   if IsTM() or OS.PlayerIsDead() then return end
