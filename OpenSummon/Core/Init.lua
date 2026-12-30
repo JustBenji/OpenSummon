@@ -4,35 +4,33 @@ _G.OpenSummon = OS
 
 local type, pcall, pairs, tostring, tonumber, next, select = type, pcall, pairs, tostring, tonumber, next, select
 local floor, max, min, huge = math.floor, math.max, math.min, math.huge
-local tconcat, tremove, sbyte = table.concat, table.remove, string.byte
+local tconcat, tremove, sbyte, schar = table.concat, table.remove, string.byte, string.char
+local function IsFn(v) return type(v) == "function" end
+local function IsTbl(v) return type(v) == "table" end
+local function IsStr(v) return type(v) == "string" end
+local function IsNum(v) return type(v) == "number" end
+local function Trim(s) return s:match("^%s*(.-)%s*$") or "" end
 
-OS.NAME = addonName or "OpenSummon"
-OS.DISPLAY_NAME = "OpenSummons"
-OS.VERSION = "0.3.1"
-OS.PROTO = 1
-OS.SOUL_SHARD_ID = 6265
+OS.NAME, OS.DISPLAY_NAME, OS.PROTO, OS.SOUL_SHARD_ID = addonName or "OpenSummon", "OpenSummons", 1, 6265
+OS.VERSION = "0.3.2"
 
 local function IsSecret(v)
-  if v == nil then return false end
-  if type(issecretvalue) == "function" then
+  if v ~= nil and type(issecretvalue) == "function" then
     local ok, res = pcall(issecretvalue, v)
     if ok and res then return true end
   end
   return false
 end
+local function NS(v) return not IsSecret(v) end
 OS.IsSecret = IsSecret
+function OS.Plain(v, fb) if IsSecret(v) then return fb end; return v end
 
-function OS.Plain(v, fallback)
-  if IsSecret(v) then return fallback end
-  return v
-end
-
-local function Str(v, fallback)
-  if IsSecret(v) then return fallback or "" end
+local function Str(v, fb)
+  if IsSecret(v) then return fb or "" end
   local t = type(v)
   if t == "string" then return v end
   if t == "number" or t == "boolean" then return tostring(v) end
-  return fallback or ""
+  return fb or ""
 end
 OS.Str = Str
 
@@ -43,20 +41,14 @@ local function OptNum(v)
   return n
 end
 OS.OptNum = OptNum
-
-local function Num(v, fallback)
-  local n = OptNum(v)
-  if n == nil then return fallback or 0 end
-  return n
-end
+local function Num(v, fb) local n = OptNum(v); if n == nil then return fb or 0 end; return n end
 OS.Num = Num
 
 function OS.TruncUtf8(s, maxBytes)
-  local str, limit = Str(s, ""), floor(Num(maxBytes, 0))
-  if limit <= 0 then return "" end
-  if #str <= limit then return str end
-  local cut = limit
-  local nb = sbyte(str, cut + 1)
+  local str, lim = Str(s, ""), floor(Num(maxBytes, 0))
+  if lim <= 0 then return "" end
+  if #str <= lim then return str end
+  local cut, nb = lim, sbyte(str, lim + 1)
   if nb and nb >= 128 and nb <= 191 then
     while cut > 0 do
       local b = sbyte(str, cut)
@@ -68,111 +60,150 @@ function OS.TruncUtf8(s, maxBytes)
 end
 
 function OS.Sanitize(v, maxLen)
-  local s = Str(v, ""):gsub("[%c~|]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
-  if maxLen and #s > maxLen then s = OS.TruncUtf8(s, maxLen):match("^%s*(.-)%s*$") or "" end
+  local s = Trim(Str(v, ""):gsub("[%c~|]", " "):gsub("%s+", " "))
+  if maxLen and #s > maxLen then s = Trim(OS.TruncUtf8(s, maxLen)) end
   return s
 end
 
 local function CleanFull(s)
   if s == "" or not s:find("[%c~|%s]") then return s end
-  return s:gsub("[%c~|]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
+  return Trim(s:gsub("[%c~|]", " "):gsub("%s+", " "))
 end
-
 function OS.FullName(name) return CleanFull(Str(name, "")) end
 
-local cachedRealmRaw, cachedRealmSuffixes = nil, nil
-local function GetRealmSuffixes()
+local function FoldLower(s)
+  local low = s:lower()
+  if not low:find("[\195\208]") then return low end
+  return (low:gsub("([\195\208])([\128-\191])", function(a, b)
+    local b1, b2 = sbyte(a), sbyte(b)
+    if b1 == 195 then if b2 >= 128 and b2 <= 158 and b2 ~= 151 then return "\195" .. schar(b2 + 32) end
+    elseif b2 == 129 then return "\209\145"
+    elseif b2 >= 144 and b2 <= 159 then return "\208" .. schar(b2 + 32)
+    elseif b2 >= 160 and b2 <= 175 then return "\209" .. schar(b2 - 32) end
+  end))
+end
+
+local function RawRealmVal(fn)
+  if not IsFn(fn) then return "" end
+  local ok, r = pcall(fn)
+  return (ok and NS(r) and IsStr(r) and r ~= "") and r or ""
+end
+
+local function SplitDash(s)
+  local d = s:find("-", 1, true)
+  if not d then return nil end
+  return Trim(s:sub(1, d - 1)), Trim(s:sub(d + 1))
+end
+
+local cRR, cRC = nil, nil
+local function GetOwnRealmComp()
   local own = OS.PlayerRealm()
-  if not own or own == "" or own == "Unknown" then return nil end
-  if own == cachedRealmRaw and cachedRealmSuffixes then return cachedRealmSuffixes end
-  local low = own:lower()
-  local suf = { "-" .. low }
-  local ns = low:gsub("[%s']+", "")
-  if ns ~= "" and ns ~= low then suf[#suf + 1] = "-" .. ns end
-  local cp = low:gsub("[%s'%-]+", "")
-  if cp ~= "" and cp ~= ns and cp ~= low then suf[#suf + 1] = "-" .. cp end
-  cachedRealmRaw, cachedRealmSuffixes = own, suf
-  return suf
+  if own == "" or own == "Unknown" then return nil end
+  if own ~= cRR then cRR, cRC = own, FoldLower(own):gsub("[%s'%-]+", "") end
+  return cRC ~= "" and cRC or nil
 end
 
 local function StripOwnRealm(full)
   if not full:find("-", 1, true) then return full, false end
-  local suf = GetRealmSuffixes()
-  if not suf then return full, false end
-  local low = full:lower()
-  for i = 1, #suf do
-    local s = suf[i]
-    local sl = #s
-    if #low > sl and low:sub(#low - sl + 1) == s then
-      local base = full:sub(1, #full - sl):match("^%s*(.-)%s*$") or ""
-      if base ~= "" then return base, true end
+  local w, st = full, false
+  local tail = Trim(w:gsub("%-[Cc][Aa][Mm][Ww][Oo][Ww][%w%s_%-]*$", ""))
+  if tail ~= "" and tail ~= w then w, st = tail, true end
+  local oc = GetOwnRealmComp()
+  if oc then
+    local pos = 1
+    while true do
+      local d = w:find("-", pos, true)
+      if not d then break end
+      local b, r = Trim(w:sub(1, d - 1)), Trim(w:sub(d + 1))
+      if b ~= "" and r ~= "" and FoldLower(r):gsub("[%s'%-]+", "") == oc then return b, true end
+      pos = d + 1
     end
   end
-  return full, false
+  return w, st
 end
 
 function OS.CleanName(name)
   local full = OS.FullName(name)
   if full == "" then return "" end
-  local cleaned = StripOwnRealm(full)
-  return cleaned
+  return (StripOwnRealm(full))
 end
 
 function OS.Key(name)
   local s = Str(name, "")
-  if s == "" or not s:find("[%c~|%s%-%u]") then return s end
+  if s == "" then return "" end
+  if not s:find("[%c~|%s%-\195\208]") then return s:lower() end
   local full = CleanFull(s)
   if full == "" then return "" end
-  local cleaned, stripped = StripOwnRealm(full)
-  return (stripped and cleaned or full):lower()
+  local low = FoldLower((StripOwnRealm(full)))
+  local b, r = SplitDash(low)
+  if b then
+    r = r:gsub("[%s'%-]+", "")
+    if b ~= "" and r ~= "" then return b .. "-" .. r end
+  end
+  return low
+end
+
+function OS.CompactTarget(name, forSlash)
+  local s = OS.CleanName(name)
+  if s == "" then return "" end
+  local b, r = SplitDash(s)
+  if b then
+    r = r:gsub("[%s'%-]+", "")
+    if b ~= "" and r ~= "" then return b .. "-" .. r end
+    return b ~= "" and b or s
+  end
+  return forSlash and (s:gsub("%s+", "-")) or s
+end
+
+function OS.UnitFullNameKey(unit)
+  if not IsFn(UnitName) then return nil, nil end
+  local ok, nm, r = pcall(UnitName, unit)
+  if not ok or IsSecret(nm) or not IsStr(nm) or nm == "" then return nil, nil end
+  local full = nm
+  if NS(r) and IsStr(r) and r ~= "" then
+    full = nm .. ((RawRealmVal(GetRealmName) == "" and RawRealmVal(GetNormalizedRealmName) == "") and " " or "-") .. r
+  end
+  local k = OS.Key(full)
+  return k ~= "" and k or nil, full
 end
 
 function OS.Split(str, delim)
   local out, s = {}, Str(str, "")
   if s == "" then return out end
-  local sep, start, idx = delim or "~", 1, 1
+  local sep, st, i = delim or "~", 1, 1
   while true do
-    local pos = s:find(sep, start, true)
-    if not pos then out[idx] = s:sub(start); break end
-    out[idx], start, idx = s:sub(start, pos - 1), pos + #sep, idx + 1
+    local p = s:find(sep, st, true)
+    if not p then out[i] = s:sub(st); break end
+    out[i], st, i = s:sub(st, p - 1), p + #sep, i + 1
   end
   return out
 end
 
-local idCounter, ID_ALPHA = 0, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+local idC, ID_A = 0, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 function OS.NewId()
-  idCounter = idCounter + 1
-  local seed, chars = floor((OS.Now() * 1000) % 2147483647) + idCounter * 7919, {}
+  idC = idC + 1
+  local seed, ch = floor((OS.Now() * 1000) % 2147483647) + idC * 7919, {}
   for i = 1, 6 do
     seed = (seed * 1103515245 + 12345) % 2147483647
-    local pos = (seed % #ID_ALPHA) + 1
-    chars[i] = ID_ALPHA:sub(pos, pos)
+    local p = (seed % #ID_A) + 1
+    ch[i] = ID_A:sub(p, p)
   end
-  return tconcat(chars)
+  return tconcat(ch)
 end
 
 function OS.Now()
-  if type(GetTime) == "function" then
-    local ok, t = pcall(GetTime)
-    if ok and not IsSecret(t) and type(t) == "number" then return t end
-  end
-  if type(time) == "function" then return time() end
-  return 0
+  if IsFn(GetTime) then local ok, t = pcall(GetTime); if ok and NS(t) and IsNum(t) then return t end end
+  return IsFn(time) and time() or 0
 end
-
 function OS.Epoch()
-  if type(time) == "function" then
-    local ok, t = pcall(time)
-    if ok and not IsSecret(t) and type(t) == "number" then return t end
-  end
+  if IsFn(time) then local ok, t = pcall(time); if ok and NS(t) and IsNum(t) then return t end end
   return floor(OS.Now())
 end
-
 function OS.CurrentHour() return floor(OS.Epoch() / 3600) end
 
-function OS.FormatMoney(copper, zeroLabel)
+function OS.FormatMoney(copper, zLbl)
   local c = floor(Num(copper, 0))
-  if c <= 0 then return zeroLabel or "Ask" end
+  if c <= 0 then return zLbl or "Ask" end
   local g, s, cp = floor(c / 10000), floor((c % 10000) / 100), c % 100
   if g > 0 then return s > 0 and (g .. "g " .. s .. "s") or (g .. "g") end
   if s > 0 then return cp > 0 and (s .. "s " .. cp .. "c") or (s .. "s") end
@@ -180,385 +211,360 @@ function OS.FormatMoney(copper, zeroLabel)
 end
 
 function OS.ParseMoney(text)
-  local s = Str(text, ""):lower():match("^%s*(.-)%s*$") or ""
+  local s = Trim(Str(text, ""):lower())
   if s == "" or s == "ask" or s == "free" or s == "0" or s:sub(1, 1) == "-" then return 0 end
   local prev
-  repeat
-    prev = s
-    s = s:gsub("(%d),(%d%d%d)(%D)", "%1%2%3"):gsub("(%d),(%d%d%d)$", "%1%2")
-  until s == prev
+  repeat prev = s; s = s:gsub("(%d),(%d%d%d)(%D)", "%1%2%3"):gsub("(%d),(%d%d%d)$", "%1%2") until s == prev
   s = s:gsub(",", ".")
-  local total, matched = 0, false
-  local function Add(pat, mult)
-    local m = s:match(pat)
-    if not m then return end
-    local v = OptNum(m)
-    if v and v > 0 then total = total + min(999999999, floor(v * mult + (mult > 1 and 0.5 or 0))) end
-    matched = true
+  local tot, hit = 0, false
+  local function Add(pat, m)
+    local x = s:match(pat)
+    if not x then return end
+    local v = OptNum(x)
+    if v and v > 0 then tot = tot + min(999999999, floor(v * m + (m > 1 and 0.5 or 0))) end
+    hit = true
   end
-  Add("(%d+%.?%d*)%s*g", 10000)
-  Add("(%d+%.?%d*)%s*s", 100)
-  Add("(%d+)%s*c", 1)
-  if not matched then
-    local plain = OptNum(s)
-    if plain and plain > 0 then total = min(999999999, floor(plain * 10000 + 0.5)) end
-  end
-  if total ~= total or total == huge or total == -huge then return 0 end
-  return max(0, min(999999999, total))
+  Add("(%d+%.?%d*)%s*g", 10000); Add("(%d+%.?%d*)%s*s", 100); Add("(%d+)%s*c", 1)
+  if not hit then local pl = OptNum(s); if pl and pl > 0 then tot = min(999999999, floor(pl * 10000 + 0.5)) end end
+  if tot ~= tot or tot == huge or tot == -huge then return 0 end
+  return max(0, min(999999999, tot))
 end
 
-local TPL_KEYS = { rider = true, driver = true, dest = true, price = true }
-function OS.FormatTemplate(tpl, vars, maxBytes)
-  local raw = Str(tpl, ""):gsub("[%c|]", " ")
-  local v = type(vars) == "table" and vars or {}
-  local out = raw:gsub("{(%a+)}", function(key)
-    if not TPL_KEYS[key] then return "{" .. key .. "}" end
-    local val = v[key]
+local TPL_K = { rider = true, driver = true, dest = true, price = true }
+function OS.FormatTemplate(tpl, vars, maxB)
+  local raw, v = Str(tpl, ""):gsub("[%c|]", " "), IsTbl(vars) and vars or {}
+  local out = raw:gsub("{(%a+)}", function(k)
+    if not TPL_K[k] then return "{" .. k .. "}" end
+    local val = v[k]
     if val == nil then return "" end
-    if key == "price" and type(val) == "number" then return OS.FormatMoney(val) end
-    return Str(val, ""):gsub("[%c|]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
+    if k == "price" and IsNum(val) then return OS.FormatMoney(val) end
+    return Trim(Str(val, ""):gsub("[%c|]", " "):gsub("%s+", " "))
   end)
-  out = out:gsub("[%c|]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
-  if maxBytes and maxBytes > 0 then out = OS.TruncUtf8(out, maxBytes) end
-  return out
+  out = Trim(out:gsub("[%c|]", " "):gsub("%s+", " "))
+  return (maxB and maxB > 0) and OS.TruncUtf8(out, maxB) or out
 end
 
-local RESTRICTION_ORDERED = {
-  { key = "Combat", code = 0, reason = "combat" },
-  { key = "Encounter", code = 1, reason = "encounter" },
-  { key = "ChallengeMode", code = 2, reason = "challenge" },
-  { key = "PvPMatch", code = 3, reason = "pvp" },
-  { key = "Map", code = 4, reason = "map" },
-}
-local RESTRICTION_REASONS = { [0] = "combat", [1] = "encounter", [2] = "challenge", [3] = "pvp", [4] = "map" }
+local R_DEF = { { "Combat", 0, "combat" }, { "Encounter", 1, "encounter" }, { "ChallengeMode", 2, "challenge" }, { "PvPMatch", 3, "pvp" }, { "Map", 4, "map" } }
+local R_RSN = { [0] = "combat", "encounter", "challenge", "pvp", "map" }
 
 local function SafeFlag(fn, arg)
-  if type(fn) ~= "function" then return false end
+  if not IsFn(fn) then return false end
   local ok, v
   if arg ~= nil then ok, v = pcall(fn, arg) else ok, v = pcall(fn) end
-  return (ok and not IsSecret(v) and v) and true or false
+  return (ok and NS(v) and v) and true or false
 end
-
 function OS.InCombat() return SafeFlag(InCombatLockdown) or SafeFlag(UnitAffectingCombat, "player") end
 
 function OS.PlayerClassAndLevel()
   local cls, lvl = "", 0
-  if type(UnitClass) == "function" then
-    local ok, _, cfile = pcall(UnitClass, "player")
-    if ok and not IsSecret(cfile) and type(cfile) == "string" then cls = cfile:upper() end
-  end
-  if type(UnitLevel) == "function" then
-    local ok, l = pcall(UnitLevel, "player")
-    if ok and not IsSecret(l) and type(l) == "number" and l == l then lvl = max(0, floor(l)) end
-  end
+  if IsFn(UnitClass) then local ok, _, c = pcall(UnitClass, "player"); if ok and NS(c) and IsStr(c) then cls = c:upper() end end
+  if IsFn(UnitLevel) then local ok, l = pcall(UnitLevel, "player"); if ok and NS(l) and IsNum(l) and l == l then lvl = max(0, floor(l)) end end
   return cls, lvl
 end
+function OS.IsQuickRideEligible() local c, l = OS.PlayerClassAndLevel(); return c == "WARLOCK" and l >= 20 end
 
-function OS.IsQuickRideEligible()
-  local cls, lvl = OS.PlayerClassAndLevel()
-  return cls == "WARLOCK" and lvl >= 20
-end
-
-local cachedRestrictEnum, cachedRestrictList = nil, nil
-local function GetRestrictionList(enumTbl)
-  if cachedRestrictList ~= nil and cachedRestrictEnum == enumTbl then return cachedRestrictList end
-  local list, checked = {}, {}
-  for i = 1, #RESTRICTION_ORDERED do
-    local item = RESTRICTION_ORDERED[i]
-    local code = OptNum(enumTbl and enumTbl[item.key] or nil) or item.code
-    checked[code] = true
-    list[#list + 1] = { code = code, reason = item.reason }
+local cRE, cRL = nil, nil
+local function GetRestrList(et)
+  if cRL ~= nil and cRE == et then return cRL end
+  local list, chk = {}, {}
+  for i = 1, #R_DEF do
+    local d = R_DEF[i]
+    local c = OptNum(et and et[d[1]] or nil) or d[2]
+    chk[c], list[#list + 1] = true, { code = c, reason = d[3] }
   end
-  if enumTbl then
-    for name, rawCode in pairs(enumTbl) do
-      local code = OptNum(rawCode)
-      if code ~= nil and not checked[code] then
-        checked[code] = true
-        list[#list + 1] = { code = code, reason = RESTRICTION_REASONS[code] or tostring(name):lower() }
-      end
+  if et then
+    for nm, rc in pairs(et) do
+      local c = OptNum(rc)
+      if c ~= nil and not chk[c] then chk[c], list[#list + 1] = true, { code = c, reason = R_RSN[c] or tostring(nm):lower() } end
     end
   end
-  cachedRestrictEnum, cachedRestrictList = enumTbl, list
+  cRE, cRL = et, list
   return list
 end
 
 function OS.IsRestricted()
   if OS.InCombat() then return true, "combat" end
-  if type(C_RestrictedActions) == "table" and type(C_RestrictedActions.IsAddOnRestrictionActive) == "function" then
-    local enumTbl = (type(Enum) == "table" and not IsSecret(Enum)
-      and type(Enum.AddOnRestrictionType) == "table" and not IsSecret(Enum.AddOnRestrictionType))
-      and Enum.AddOnRestrictionType or nil
-    local list = GetRestrictionList(enumTbl)
+  if IsTbl(C_ChatInfo) and SafeFlag(C_ChatInfo.InChatMessagingLockdown) then return true, "lockdown" end
+  if IsTbl(C_RestrictedActions) and IsFn(C_RestrictedActions.IsAddOnRestrictionActive) then
+    local et = (IsTbl(Enum) and NS(Enum) and IsTbl(Enum.AddOnRestrictionType) and NS(Enum.AddOnRestrictionType)) and Enum.AddOnRestrictionType or nil
+    local list = GetRestrList(et)
     for i = 1, #list do
-      local item = list[i]
-      local ok, active = pcall(C_RestrictedActions.IsAddOnRestrictionActive, item.code)
-      if ok and not IsSecret(active) and active then return true, item.reason end
+      local ok, act = pcall(C_RestrictedActions.IsAddOnRestrictionActive, list[i].code)
+      if ok and NS(act) and act then return true, list[i].reason end
     end
   end
   return false, nil
 end
 
 function OS.PlayerName()
-  if type(UnitName) == "function" then
-    local ok, name = pcall(UnitName, "player")
-    if ok then return OS.CleanName(name) end
-  end
+  if IsFn(UnitName) then local ok, n = pcall(UnitName, "player"); if ok then return OS.CleanName(n) end end
   return "Unknown"
 end
 
 function OS.PlayerFaction()
-  if type(UnitFactionGroup) == "function" then
+  if IsFn(UnitFactionGroup) then
     local ok, g = pcall(UnitFactionGroup, "player")
-    if ok and not IsSecret(g) then
-      if g == "Horde" or g == "H" then return "H"
-      elseif g == "Alliance" or g == "A" then return "A" end
-    end
+    if ok and NS(g) then if g == "Horde" or g == "H" then return "H" elseif g == "Alliance" or g == "A" then return "A" end end
   end
-  return "H"
+  return ""
 end
 
-local lastRawRealm, lastCleanRealm = nil, nil
+local lRR, lCR = nil, ""
 function OS.PlayerRealm()
-  if type(GetRealmName) == "function" then
-    local ok, r = pcall(GetRealmName)
-    if ok and not IsSecret(r) and type(r) == "string" and r ~= "" then
-      if r ~= lastRawRealm then lastRawRealm, lastCleanRealm = r, OS.Sanitize(r, 32) end
-      return lastCleanRealm
-    end
-  end
-  return "Unknown"
+  local r = RawRealmVal(GetNormalizedRealmName)
+  if r == "" then r = RawRealmVal(GetRealmName) end
+  if r == "" then return "" end
+  if r ~= lRR then lRR, lCR = r, OS.Sanitize(r) end
+  return lCR
 end
 
 function OS.ServerId()
-  if type(UnitGUID) == "function" then
+  if IsFn(UnitGUID) then
     local ok, raw = pcall(UnitGUID, "player")
-    if ok and not IsSecret(raw) then
-      local guid = OS.Plain(raw, nil)
-      if type(guid) == "string" then
-        local sid = guid:match("^Player%-(%d+)%-")
-        local id = sid and tonumber(sid) or nil
-        if id and id > 0 and id < 10000000 then return id end
-      end
+    if ok and NS(raw) then
+      local g = OS.Plain(raw, nil)
+      if IsStr(g) then local id = tonumber(g:match("^Player%-(%d+)%-") or ""); if id and id > 0 and id < 10000000 then return id end end
     end
   end
   return nil
 end
 
-function OS.PlayerIsDead() return SafeFlag(UnitIsDeadOrGhost, "player") end
-
-function OS.PlayerInInstance()
-  if type(IsInInstance) == "function" then
-    local ok, v, t = pcall(IsInInstance)
-    if ok and not IsSecret(v) and v then return true, Str(t, "instance") end
+function OS.DetectRuleset()
+  local sv = OS.db and OS.db.driver and Trim(Str(OS.db.driver.ruleset, "")) or ""
+  if sv ~= "" then return sv end
+  local wh = _G.WuberHelperData
+  if IsTbl(wh) and NS(wh) and IsTbl(wh.servers) and NS(wh.servers) then
+    local sid = OS.ServerId()
+    if sid then local rs = Trim(Str(wh.servers[sid] or wh.servers[tostring(sid)], "")); if rs ~= "" then return rs end end
   end
-  return false, nil
+  return ""
 end
 
+function OS.PlayerIsDead() return SafeFlag(UnitIsDeadOrGhost, "player") end
+function OS.PlayerInInstance()
+  if IsFn(IsInInstance) then local ok, v, t = pcall(IsInInstance); if ok and NS(v) and v then return true, Str(t, "instance") end end
+  return false, nil
+end
 function OS.PlayerOnTaxi() return SafeFlag(UnitOnTaxi, "player") end
 function OS.PlayerIsAFK() return SafeFlag(UnitIsAFK, "player") end
 
-local function TryItemCount(fn)
-  if type(fn) ~= "function" then return nil end
-  local ok, n = pcall(fn, OS.SOUL_SHARD_ID)
-  if ok and not IsSecret(n) then return Num(n, 0) end
-end
+local function TryIC(fn) if IsFn(fn) then local ok, n = pcall(fn, OS.SOUL_SHARD_ID); if ok and NS(n) then return Num(n, 0) end end end
+function OS.ShardCount() return TryIC(GetItemCount) or (IsTbl(C_Item) and TryIC(C_Item.GetItemCount)) or 0 end
 
-function OS.ShardCount()
-  return TryItemCount(GetItemCount) or (type(C_Item) == "table" and TryItemCount(C_Item.GetItemCount)) or 0
-end
-
-local ALERT_SOUNDS = {
-  request = { kit = "TELL_MESSAGE", fallback = 3081 },
-  invite  = { kit = "IG_PLAYER_INVITE", fallback = 880 },
-  summon  = { kit = "READY_CHECK", fallback = 8960 },
-  arrived = { kit = "IG_QUEST_LIST_COMPLETE", fallback = 878 },
-  cancel  = { kit = "IG_QUEST_LIST_CLOSE", fallback = 876 },
-}
-
+local SOUNDS = { request = { "TELL_MESSAGE", 3081 }, invite = { "IG_PLAYER_INVITE", 880 }, summon = { "READY_CHECK", 8960 }, arrived = { "IG_QUEST_LIST_COMPLETE", 878 }, cancel = { "IG_QUEST_LIST_CLOSE", 876 } }
 function OS.PlayAlert(kind)
   if not (OS.db and OS.db.driver and OS.db.driver.sounds) then return false end
-  local e = ALERT_SOUNDS[Str(kind, ""):lower()] or ALERT_SOUNDS.request
-  local id = (type(SOUNDKIT) == "table" and type(SOUNDKIT[e.kit]) == "number") and SOUNDKIT[e.kit] or e.fallback
-  if type(PlaySound) == "function" then pcall(PlaySound, id, "Master") end
-  if type(FlashClientIcon) == "function" then pcall(FlashClientIcon) end
+  local e = SOUNDS[Str(kind, ""):lower()] or SOUNDS.request
+  local id = (IsTbl(SOUNDKIT) and IsNum(SOUNDKIT[e[1]])) and SOUNDKIT[e[1]] or e[2]
+  if IsFn(PlaySound) then pcall(PlaySound, id, "Master") end
+  if IsFn(FlashClientIcon) then pcall(FlashClientIcon) end
   return true
 end
 
-function OS.RegisterPrefix(prefix)
-  local fn = (type(C_ChatInfo) == "table" and type(C_ChatInfo.RegisterAddonMessagePrefix) == "function" and C_ChatInfo.RegisterAddonMessagePrefix)
-    or (type(RegisterAddonMessagePrefix) == "function" and RegisterAddonMessagePrefix)
-  if fn then pcall(fn, prefix); return true end
+function OS.RegisterPrefix(pfx)
+  local fn = (IsTbl(C_ChatInfo) and IsFn(C_ChatInfo.RegisterAddonMessagePrefix) and C_ChatInfo.RegisterAddonMessagePrefix) or (IsFn(RegisterAddonMessagePrefix) and RegisterAddonMessagePrefix)
+  if fn then pcall(fn, pfx); return true end
   return false
 end
 
-local function IsThrottleResult(res)
-  if type(res) ~= "number" then return false end
-  local e = type(Enum) == "table" and Enum.SendAddonMessageResult or nil
-  if type(e) == "table" and ((e.AddonMessageThrottle ~= nil and res == e.AddonMessageThrottle)
-    or (e.ChannelThrottle ~= nil and res == e.ChannelThrottle)) then return true end
+local function IsThr(res)
+  if not IsNum(res) then return false end
+  local e = IsTbl(Enum) and Enum.SendAddonMessageResult or nil
+  if IsTbl(e) and ((e.AddonMessageThrottle ~= nil and res == e.AddonMessageThrottle) or (e.ChannelThrottle ~= nil and res == e.ChannelThrottle)) then return true end
   return res == 3 or res == 8
 end
 
-local function EvalSendResult(ok, res)
+local function EvalSend(ok, res)
   if not ok then return false, "error" end
   if IsSecret(res) then return false, "secret" end
-  local e = type(Enum) == "table" and Enum.SendAddonMessageResult or nil
-  local okCode = (type(e) == "table" and type(e.Success) == "number") and e.Success or 0
-  if res == nil or res == true or res == okCode then return true, nil end
-  if IsThrottleResult(res) then return false, "throttle" end
-  local lockCode = (type(e) == "table" and type(e.AddOnMessageLockdown) == "number") and e.AddOnMessageLockdown or 11
-  if res == lockCode then return false, "restricted" end
+  local e = IsTbl(Enum) and Enum.SendAddonMessageResult or nil
+  if res == nil or res == true or res == ((IsTbl(e) and IsNum(e.Success)) and e.Success or 0) then return true, nil end
+  if IsThr(res) then return false, "throttle" end
+  if res == ((IsTbl(e) and IsNum(e.AddOnMessageLockdown)) and e.AddOnMessageLockdown or 11) then return false, "restricted" end
+  if res == ((IsTbl(e) and IsNum(e.InvalidChannel)) and e.InvalidChannel or 7) then return false, "invalid_channel" end
   return false, res == false and "failed" or tostring(res)
 end
 
-function OS.IsTestMode()
-  return (OS.db and OS.db.ui and OS.db.ui.testMode == true) and true or false
-end
+function OS.IsTestMode() return (OS.db and OS.db.ui and OS.db.ui.testMode == true) and true or false end
 
-function OS.SendAddonMsg(prefix, msg, chatType, target)
-  local payload = Str(msg, "")
-  if #payload == 0 or #payload > 255 then return false, "length" end
+function OS.SendAddonMsg(pfx, msg, ct, tgt)
+  local p = Str(msg, "")
+  if #p == 0 or #p > 255 then return false, "length" end
   if OS.IsTestMode() then return true, "test_mode" end
   if OS.IsRestricted() then return false, "restricted" end
-  local fn = (type(C_ChatInfo) == "table" and type(C_ChatInfo.SendAddonMessage) == "function" and C_ChatInfo.SendAddonMessage)
-    or (type(SendAddonMessage) == "function" and SendAddonMessage)
-  if fn then return EvalSendResult(pcall(fn, prefix, payload, chatType, target)) end
+  local fn = (IsTbl(C_ChatInfo) and IsFn(C_ChatInfo.SendAddonMessage) and C_ChatInfo.SendAddonMessage) or (IsFn(SendAddonMessage) and SendAddonMessage)
+  if fn then return EvalSend(pcall(fn, pfx, p, ct, tgt)) end
   return false, "unavailable"
 end
 
-local function CheckChanDisabled(id, ok, ...)
-  if not ok then return false end
-  local n = select("#", ...)
-  if n < 3 then return false end
-  local third = select(3, ...)
-  if IsSecret(third) or type(third) ~= "boolean" then return false end
-  for i = 1, n - 2, 3 do
-    local cid, _, dis = select(i, ...)
-    if not IsSecret(cid) and cid == id then return not IsSecret(dis) and dis == true end
+local function ReadChanList()
+  if not IsFn(GetChannelList) then return nil, 3 end
+  local ok, list = pcall(function() return { GetChannelList() } end)
+  if not ok or not IsTbl(list) then return nil, 3 end
+  return list, (#list >= 3 and (IsSecret(list[3]) or type(list[3]) == "boolean")) and 3 or 2
+end
+
+local function IsChDis(id)
+  local list, step = ReadChanList()
+  if not list or step ~= 3 then return false end
+  for i = 1, #list - 2, 3 do
+    local cid = list[i]
+    if NS(cid) and cid == id then local d = list[i + 2]; return IsSecret(d) or d == true end
   end
   return false
 end
 
-local function IsChannelDisabled(id)
-  if type(GetChannelList) ~= "function" then return false end
-  return CheckChanDisabled(id, pcall(GetChannelList))
+OS.channelCap = 20
+function OS.GetChannelSlotStats()
+  local list, step = ReadChanList()
+  local cnt, dis = 0, 0
+  if list then
+    for i = 1, #list, step do
+      local id = list[i]
+      if IsSecret(id) or (IsNum(id) and id > 0) then
+        cnt = cnt + 1
+        if step == 3 and (IsSecret(list[i + 2]) or list[i + 2] == true) then dis = dis + 1 end
+      end
+    end
+  end
+  local cap = max(1, floor(Num(OS.channelCap, 20)))
+  return { count = cnt, disabled = dis, cap = cap, free = max(0, cap - cnt), full = cnt >= cap }
 end
+function OS.NoteChannelCapHit() OS.channelCap = max(1, OS.GetChannelSlotStats().count); return OS.channelCap end
 
-function OS.GetChannelIdByName(channelName)
-  if type(GetChannelName) == "function" then
-    local ok, id, name = pcall(GetChannelName, channelName)
-    if ok and not IsSecret(id) and type(id) == "number" and id > 0 then
-      if IsChannelDisabled(id) then return 0, nil end
-      return id, Str(name, channelName)
+function OS.GetChannelIdByName(ch)
+  if IsFn(GetChannelName) then
+    local ok, id, nm = pcall(GetChannelName, ch)
+    if ok and NS(id) and IsNum(id) and id > 0 then
+      if IsChDis(id) then return 0, nil end
+      return id, Str(nm, ch)
     end
   end
   return 0, nil
 end
 
-local function ChannelBaseName(rawName)
-  local s = Str(rawName, ""):gsub("^%d+%.%s*", "")
-  return ((s:match("^(.-)%s*%-%s*") or s):match("^%s*(.-)%s*$") or ""):lower()
-end
+local function ChanBase(raw) local s = Str(raw, ""):gsub("^%d+%.%s*", ""); return FoldLower(Trim(s:match("^(.-)%s*%-%s*") or s)) end
 
-local SERVICES_BASES = {
-  ["trade (services)"] = true, ["handel (dienste)"] = true, ["commerce (services)"] = true,
-  ["comercio (servicios)"] = true, ["comércio (serviços)"] = true,
-  ["торговля (услуги)"] = true, ["Торговля (Услуги)"] = true,
-}
+local SB = {}
+for _, k in pairs({
+  "services", "trade (services)", "handel (dienste)", "handel (dienstleistungen)", "dienste", "dienstleistungen",
+  "commerce (services)", "comercio (servicios)", "servicios", "comércio (serviços)", "serviços",
+  "торговля (услуги)", "Торговля (услуги)", "Торговля (Услуги)", "услуги", "Услуги",
+}) do SB[k] = true end
+OS.SERVICES_BASES = SB
 
-local function BaseMatchesNeedle(base, needle)
-  return base == needle or (needle == "services" and SERVICES_BASES[base] == true)
-end
+local function BaseMatch(b, ndl) return b == ndl or (ndl == "services" and SB[b] == true) end
 
-function OS.GetChannelIdBySubstr(substr)
-  local needle = (Str(substr, ""):match("^%s*(.-)%s*$") or ""):lower()
-  if needle == "" then return 0, nil end
-  if type(GetChannelName) == "function" then
+function OS.GetChannelIdBySubstr(sub)
+  local ndl = FoldLower(Trim(Str(sub, "")))
+  if ndl == "" then return 0, nil end
+  if IsFn(GetChannelName) then
     for i = 1, 20 do
-      local ok, id, name = pcall(GetChannelName, i)
-      if ok and not IsSecret(id) and not IsSecret(name)
-        and type(id) == "number" and id > 0 and type(name) == "string"
-        and BaseMatchesNeedle(ChannelBaseName(name), needle) and not IsChannelDisabled(id) then
-        return id, name
-      end
+      local ok, id, nm = pcall(GetChannelName, i)
+      if ok and NS(id) and NS(nm) and IsNum(id) and id > 0 and IsStr(nm) and BaseMatch(ChanBase(nm), ndl) and not IsChDis(id) then return id, nm end
     end
-    local ok, id, name = pcall(GetChannelName, substr)
-    if ok and not IsSecret(id) and not IsSecret(name) and type(id) == "number" and id > 0 then
-      local nm = Str(name, substr)
-      if BaseMatchesNeedle(ChannelBaseName(nm), needle) and not IsChannelDisabled(id) then return id, nm end
+    local ok, id, nm = pcall(GetChannelName, sub)
+    if ok and NS(id) and NS(nm) and IsNum(id) and id > 0 then
+      local s = Str(nm, sub)
+      if BaseMatch(ChanBase(s), ndl) and not IsChDis(id) then return id, s end
     end
   end
-  if type(GetChannelList) == "function" then
-    local ok, list = pcall(function() return { GetChannelList() } end)
-    if ok and type(list) == "table" then
-      local step = (#list >= 3 and not IsSecret(list[3]) and type(list[3]) == "boolean") and 3 or 2
-      for i = 1, #list, step do
-        local id, name, disabled = list[i], list[i + 1], (step == 3 and list[i + 2])
-        if not IsSecret(disabled) and not disabled and not IsSecret(id) and not IsSecret(name)
-          and type(id) == "number" and id > 0 and type(name) == "string" and BaseMatchesNeedle(ChannelBaseName(name), needle) then
-          return id, name
-        end
-      end
+  local list, step = ReadChanList()
+  if list then
+    for i = 1, #list, step do
+      local id, nm, dis = list[i], list[i + 1], (step == 3 and list[i + 2] or false)
+      if NS(dis) and not dis and NS(id) and NS(nm) and IsNum(id) and id > 0 and IsStr(nm) and BaseMatch(ChanBase(nm), ndl) then return id, nm end
     end
   end
   return 0, nil
 end
 
-local function CanMutateChannel()
-  if OS.IsRestricted() then return false end
-  local inInst, instType = OS.PlayerInInstance()
-  return not (inInst and (instType == "pvp" or instType == "arena"))
+local function IsAddCh(ch) local l = Trim(Str(ch, ""):gsub("^%d+%.%s*", "")):lower(); return l:sub(1, 10) == "opensummon" or l:sub(1, 5) == "wuber" end
+local function CanMutCh() if OS.IsRestricted() then return false end; local ii, t = OS.PlayerInInstance(); return not (ii and (t == "pvp" or t == "arena")) end
+
+local pLeaves = {}
+local function FlushLeaves()
+  if OS.IsTestMode() or not CanMutCh() or not IsFn(LeaveChannelByName) then return end
+  for k, ch in pairs(pLeaves) do pLeaves[k] = nil; if IsAddCh(ch) then pcall(LeaveChannelByName, ch) end end
 end
 
-function OS.JoinChan(channelName)
+function OS.JoinChan(ch)
+  if IsSecret(ch) then return 0, "invalid" end
+  local nm = Trim(Str(ch, ""))
+  if nm == "" then return 0, "invalid" end
   if OS.IsTestMode() then return 99 end
-  local id = OS.GetChannelIdByName(channelName)
-  if id > 0 then return id end
-  if not CanMutateChannel() then return 0 end
-  local fn = (type(JoinTemporaryChannel) == "function" and JoinTemporaryChannel) or (type(JoinChannelByName) == "function" and JoinChannelByName)
-  if fn then pcall(fn, channelName) end
-  return OS.GetChannelIdByName(channelName)
+  local rawId = 0
+  if IsFn(GetChannelName) then local ok, rid = pcall(GetChannelName, nm); if ok and NS(rid) and IsNum(rid) and rid > 0 then rawId = rid end end
+  if rawId > 0 and not IsChDis(rawId) then return rawId end
+  if rawId == 0 and OS.GetChannelSlotStats().full then return 0, "channel_cap" end
+  if not CanMutCh() then return 0, "restricted" end
+  pLeaves[nm:lower()] = nil
+  local fn = (IsFn(JoinTemporaryChannel) and JoinTemporaryChannel) or (IsFn(JoinChannelByName) and JoinChannelByName)
+  if fn then pcall(fn, nm) end
+  return OS.GetChannelIdByName(nm)
 end
 
-function OS.LeaveChan(channelName)
+function OS.LeaveChan(ch)
+  local nm = Trim(Str(ch, ""))
+  if nm == "" or not IsAddCh(nm) then return false end
   if OS.IsTestMode() then return true end
-  if not CanMutateChannel() then return false end
-  local name = Str(channelName, "")
-  if name == "" or type(LeaveChannelByName) ~= "function" then return false end
-  return pcall(LeaveChannelByName, name) and true or false
+  if not CanMutCh() then pLeaves[nm:lower()] = nm; return false end
+  pLeaves[nm:lower()] = nil
+  return IsFn(LeaveChannelByName) and (pcall(LeaveChannelByName, nm) and true or false) or false
+end
+
+local cfOn, nfFmt, nfPat = false, nil, nil
+OS._suppressNotFoundUntil = 0
+local function ChatFn(uK, gF) return (IsTbl(ChatFrameUtil) and IsFn(ChatFrameUtil[uK]) and ChatFrameUtil[uK]) or (IsFn(gF) and gF) or nil end
+
+local function EnsureChatFilters()
+  if cfOn then return end
+  local addFn = ChatFn("AddMessageEventFilter", ChatFrame_AddMessageEventFilter)
+  if not addFn then return end
+  cfOn = true
+  pcall(addFn, "CHAT_MSG_CHANNEL_NOTICE", function(_, _, _, _, _, cf, _, _, _, _, cb) return IsAddCh(cb) or IsAddCh(cf) end)
+  pcall(addFn, "CHAT_MSG_SYSTEM", function(_, _, msg)
+    if OS.Now() >= Num(OS._suppressNotFoundUntil, 0) then return false end
+    local txt = Str(msg, "")
+    if txt == "" then return false end
+    local fmt = OS.Plain(_G.ERR_CHAT_PLAYER_NOT_FOUND_S)
+    if not IsStr(fmt) or fmt == "" then fmt = "No player named '%s' is currently playing." end
+    if fmt ~= nfFmt then nfFmt, nfPat = fmt, "^" .. fmt:gsub("%%[1-9]?%$?s", "\1"):gsub("([%^%$%(%)%.%[%]%*%+%-%?%%])", "%%%1"):gsub("\1", ".+") .. "$" end
+    return txt:match(nfPat) ~= nil
+  end)
+end
+EnsureChatFilters()
+
+function OS.HideAddonChannel(ch)
+  EnsureChatFilters()
+  local nm = Trim(Str(ch, ""))
+  if nm == "" or not IsAddCh(nm) then return false end
+  local remFn = ChatFn("RemoveChannel", ChatFrame_RemoveChannel)
+  if not remFn then return false end
+  for i = 1, max(1, floor(Num(NUM_CHAT_WINDOWS, 10))) do
+    local cf = rawget(_G, "ChatFrame" .. i)
+    if IsTbl(cf) then pcall(remFn, cf, nm) end
+  end
+  return true
 end
 
 local function SafeCall(fn, ...)
   local ok, err = pcall(fn, ...)
-  if not ok then
-    local errs = _G.__OS_TEST_ERRORS
-    if type(errs) == "table" then errs[#errs + 1] = tostring(err) end
-  end
+  if not ok then local errs = _G.__OS_TEST_ERRORS; if IsTbl(errs) then errs[#errs + 1] = tostring(err) end end
   return ok, err
 end
 
-local busListeners = {}
-function OS.On(eventName, fn)
-  if type(fn) ~= "function" then return end
-  local list = busListeners[eventName]
-  if not list then list = {}; busListeners[eventName] = list end
-  list[#list + 1] = fn
+local busL = {}
+function OS.On(ev, fn)
+  if not IsFn(fn) then return end
+  local l = busL[ev]; if not l then l = {}; busL[ev] = l end; l[#l + 1] = fn
 end
-
-function OS.Emit(eventName, ...)
-  local list = busListeners[eventName]
-  if not list then return end
-  for i = 1, #list do SafeCall(list[i], ...) end
-end
+function OS.Emit(ev, ...) local l = busL[ev]; if l then for i = 1, #l do SafeCall(l[i], ...) end end end
 
 local function DeepCopyDefaults(dst, src)
   for k, v in pairs(src) do
-    if type(v) == "table" then
-      if type(dst[k]) ~= "table" then dst[k] = {} end
-      DeepCopyDefaults(dst[k], v)
-    elseif dst[k] == nil then
-      dst[k] = v
-    end
+    if IsTbl(v) then if not IsTbl(dst[k]) then dst[k] = {} end; DeepCopyDefaults(dst[k], v)
+    elseif dst[k] == nil then dst[k] = v end
   end
 end
 
@@ -566,8 +572,7 @@ OS.DEFAULTS = {
   version = OS.VERSION, schemaVersion = 2, blocklist = {},
   adapters = { native = true, wuber = true, chat = true, demondash = false, oddjobs = false, muber = false },
   driver = {
-    dest = "Orgrimmar", price = 100000, seats = 3, seatsMode = "auto",
-    ruleset = (type(GetCurrentRegion) == "function" and OptNum(select(2, pcall(GetCurrentRegion))) == 1) and "US-PvE" or "EU-PvE",
+    dest = "Orgrimmar", price = 100000, seats = 3, seatsMode = "auto", ruleset = "",
     minShards = 1, note = "", autoPause = true, holdInCombat = false,
     adText = "WTS Summon to {dest} - {price} (OpenSummons)", adCooldown = 900,
     partyCallout = true, partyText = "Summoning {rider} to {dest} - click the portal!",
@@ -581,301 +586,235 @@ OS.DEFAULTS = {
     thanksText = "Thanks for the summon!", bounty = nil,
   },
   history = { rides = 0, summons = 0 },
-  stats = {
-    ignoredVigProofs = 0, ignoredVigFlags = 0, chatAdsSeen = 0,
-    servicesPosts = 0, lastServicesPostAt = 0, wuberLiveChannel = {},
-  },
+  stats = { ignoredVigProofs = 0, ignoredVigFlags = 0, chatAdsSeen = 0, servicesPosts = 0, lastServicesPostAt = 0, wuberLiveChannel = {} },
   ui = { minimapAngle = 220, point = "CENTER", x = 0, y = 0, activeTab = "ride", showMinimap = true, showMapPins = true, testMode = false },
 }
 
 local function MigrateDB(db)
-  if type(db) ~= "table" then return db end
+  if not IsTbl(db) then return db end
   db._osDefaultsApplied = nil
-  local ver = floor(Num(db.schemaVersion, 1))
-  if ver < 2 then
+  if floor(Num(db.schemaVersion, 1)) < 2 then
     db.version, db.schemaVersion = OS.VERSION, 2
-    if type(db.ui) == "table" and db.ui.activeTab == "fairness" then db.ui.activeTab = "ride" end
-    if type(db.blocklist) ~= "table" then db.blocklist = {} end
-    if type(db.rider) == "table" then
-      if type(db.rider.hidden) == "table" then
-        local backup = type(db.rider._hiddenBackupV1) == "table" and db.rider._hiddenBackupV1 or {}
-        local nowE = OS.Epoch()
+    if IsTbl(db.ui) and db.ui.activeTab == "fairness" then db.ui.activeTab = "ride" end
+    if not IsTbl(db.blocklist) then db.blocklist = {} end
+    if IsTbl(db.rider) then
+      local nowE = OS.Epoch()
+      if IsTbl(db.rider.hidden) then
+        local bk = IsTbl(db.rider._hiddenBackupV1) and db.rider._hiddenBackupV1 or {}
         for k, v in pairs(db.rider.hidden) do
           if v then
-            backup[k] = v
+            bk[k] = v
             local key = OS.Key(k)
-            if key ~= "" and type(db.blocklist[key]) ~= "table" then
-              db.blocklist[key] = { name = tostring(k), role = "driver", note = "", ts = nowE }
-            end
+            if key ~= "" and not IsTbl(db.blocklist[key]) then db.blocklist[key] = { name = tostring(k), role = "driver", note = "", ts = nowE } end
           end
         end
-        db.rider._hiddenBackupV1, db.rider.hidden = backup, {}
+        db.rider._hiddenBackupV1, db.rider.hidden = bk, {}
       end
-      if type(db.rider.letDown) == "table" then
-        local nowE = OS.Epoch()
+      if IsTbl(db.rider.letDown) then
         for k, v in pairs(db.rider.letDown) do
-          if v == true then db.rider.letDown[k] = nowE
-          elseif type(v) ~= "number" then db.rider.letDown[k] = nil end
+          if v == true then db.rider.letDown[k] = nowE elseif not IsNum(v) then db.rider.letDown[k] = nil end
         end
       end
     end
-  else
-    db.version = OS.VERSION
-  end
-  if type(db.rider) == "table" and type(db.rider.freeCooldown) ~= "table" then db.rider.freeCooldown = {} end
-  if type(db.driver) == "table" then
+  else db.version = OS.VERSION end
+  if IsTbl(db.rider) and not IsTbl(db.rider.freeCooldown) then db.rider.freeCooldown = {} end
+  if IsTbl(db.driver) then
     if db.driver.price ~= nil then db.driver.price = max(0, floor(Num(db.driver.price, 100000))) end
     if db.driver.minShards ~= nil then db.driver.minShards = max(0, floor(Num(db.driver.minShards, 1))) end
     if db.driver.adCooldown ~= nil then db.driver.adCooldown = max(300, min(1800, floor(Num(db.driver.adCooldown, 900)))) end
   end
-  if type(db.blocklist) == "table" then
-    for k, v in pairs(db.blocklist) do if type(v) ~= "table" then db.blocklist[k] = nil end end
-  end
+  if IsTbl(db.blocklist) then for k, v in pairs(db.blocklist) do if not IsTbl(v) then db.blocklist[k] = nil end end end
   return db
 end
 
 function OS.EnsureDB()
   local db = _G.OpenSummonDB
-  if type(db) ~= "table" then db = {}; _G.OpenSummonDB = db end
+  if not IsTbl(db) then db = {}; _G.OpenSummonDB = db end
   if OS.db == db and db._osDefaultsApplied == true and db.schemaVersion == 2
-    and type(db.driver) == "table" and type(db.rider) == "table" and type(db.rider.freeCooldown) == "table"
-    and type(db.stats) == "table" and type(db.ui) == "table"
-    and type(db.blocklist) == "table" and type(db.adapters) == "table" and type(db.history) == "table" then
-    return db
-  end
+    and IsTbl(db.driver) and IsTbl(db.rider) and IsTbl(db.rider.freeCooldown) and IsTbl(db.stats) and IsTbl(db.ui)
+    and IsTbl(db.blocklist) and IsTbl(db.adapters) and IsTbl(db.history) then return db end
   if db.schemaVersion == nil and next(db) ~= nil then MigrateDB(db) end
   DeepCopyDefaults(db, OS.DEFAULTS)
   db._osDefaultsApplied, OS.db = true, db
   return db
 end
 
-local function IncHistory(k)
+local function IncHist(k)
   OS.EnsureDB()
-  local h = OS.db.history
-  if type(h) ~= "table" then h = { rides = 0, summons = 0 }; OS.db.history = h end
-  h[k] = floor(Num(h[k], 0)) + 1
-  return h[k]
+  local h = OS.db.history; if not IsTbl(h) then h = { rides = 0, summons = 0 }; OS.db.history = h end
+  h[k] = floor(Num(h[k], 0)) + 1; return h[k]
 end
-function OS.RecordRide() return IncHistory("rides") end
-function OS.RecordSummon() return IncHistory("summons") end
+function OS.RecordRide() return IncHist("rides") end
+function OS.RecordSummon() return IncHist("summons") end
 
 function OS.Print(msg)
   local line = "|cff38bdf8" .. OS.DISPLAY_NAME .. "|r: " .. Str(msg, "")
-  if type(DEFAULT_CHAT_FRAME) == "table" and type(DEFAULT_CHAT_FRAME.AddMessage) == "function" then
-    DEFAULT_CHAT_FRAME:AddMessage(line)
-  elseif type(print) == "function" then
-    print(line)
-  end
+  if IsTbl(DEFAULT_CHAT_FRAME) and IsFn(DEFAULT_CHAT_FRAME.AddMessage) then DEFAULT_CHAT_FRAME:AddMessage(line)
+  elseif IsFn(print) then print(line) end
 end
 
-local eventHandlers, frame = {}, nil
-if type(CreateFrame) == "function" then
+local evH, frame = {}, nil
+if IsFn(CreateFrame) then
   frame = CreateFrame("Frame", "OpenSummonEventFrame")
-  frame:SetScript("OnEvent", function(_, event, ...)
-    local list = eventHandlers[event]
-    if not list then return end
-    for i = 1, #list do SafeCall(list[i], event, ...) end
-  end)
+  frame:SetScript("OnEvent", function(_, ev, ...) local l = evH[ev]; if l then for i = 1, #l do SafeCall(l[i], ev, ...) end end end)
 end
 
-function OS.RegisterEvent(event, fn)
-  if type(fn) ~= "function" then return end
-  local list = eventHandlers[event]
-  if not list then
-    list = {}
-    eventHandlers[event] = list
-    if frame and type(frame.RegisterEvent) == "function" then pcall(frame.RegisterEvent, frame, event) end
-  end
-  list[#list + 1] = fn
+function OS.RegisterEvent(ev, fn)
+  if not IsFn(fn) then return end
+  local l = evH[ev]
+  if not l then l = {}; evH[ev] = l; if frame and IsFn(frame.RegisterEvent) then pcall(frame.RegisterEvent, frame, ev) end end
+  l[#l + 1] = fn
 end
+function OS.FireWowEvent(ev, ...) local l = evH[ev]; if l then for i = 1, #l do SafeCall(l[i], ev, ...) end end end
 
-function OS.FireWowEvent(event, ...)
-  local list = eventHandlers[event]
-  if not list then return end
-  for i = 1, #list do SafeCall(list[i], event, ...) end
-end
-
-local tickers, afterQueue = {}, {}
-function OS.Every(interval, fn)
-  if type(fn) ~= "function" then return nil end
-  local entry = { interval = interval or 5, fn = fn, last = OS.Now() }
-  tickers[#tickers + 1] = entry
-  if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-    pcall(C_Timer.NewTicker, entry.interval, function() SafeCall(fn) end)
-  end
-  return entry
+local tks, aftQ = {}, {}
+function OS.Every(iv, fn)
+  if not IsFn(fn) then return nil end
+  local e = { interval = iv or 5, fn = fn, last = OS.Now() }
+  tks[#tks + 1] = e
+  if IsTbl(C_Timer) and IsFn(C_Timer.NewTicker) then pcall(C_Timer.NewTicker, e.interval, function() SafeCall(fn) end) end
+  return e
 end
 
 function OS.After(delay, fn)
-  if type(fn) ~= "function" then return nil end
+  if not IsFn(fn) then return nil end
   local d = max(0, Num(delay, 0))
-  local entry = { due = OS.Now() + d, fn = fn, fired = false, cancelled = false }
-  function entry.Cancel() entry.cancelled = true end
-  local function RunOnce()
-    if entry.fired or entry.cancelled then return end
-    entry.fired = true
-    SafeCall(entry.fn)
-  end
-  entry._run = RunOnce
-  if type(C_Timer) == "table" and type(C_Timer.After) == "function" and pcall(C_Timer.After, d, RunOnce) then return entry end
-  if #afterQueue >= 64 then
+  local e = { due = OS.Now() + d, fn = fn, fired = false, cancelled = false }
+  function e.Cancel() e.cancelled = true end
+  local function Run() if not e.fired and not e.cancelled then e.fired = true; SafeCall(e.fn) end end
+  e._run = Run
+  if IsTbl(C_Timer) and IsFn(C_Timer.After) and pcall(C_Timer.After, d, Run) then return e end
+  if #aftQ >= 64 then
     local keep = {}
-    for i = 1, #afterQueue do
-      local a = afterQueue[i]
-      if not a.fired and not a.cancelled then keep[#keep + 1] = a end
-    end
-    afterQueue = keep
+    for i = 1, #aftQ do local a = aftQ[i]; if not a.fired and not a.cancelled then keep[#keep + 1] = a end end
+    aftQ = keep
   end
-  afterQueue[#afterQueue + 1] = entry
-  return entry
+  aftQ[#aftQ + 1] = e
+  return e
 end
 
 function OS.RunTickers()
   local now = OS.Now()
-  for i = 1, #tickers do
-    local t = tickers[i]
-    if now - t.last >= t.interval then t.last = now; SafeCall(t.fn) end
-  end
-  if #afterQueue > 0 then
-    local dueList, keep = {}, {}
-    for i = 1, #afterQueue do
-      local a = afterQueue[i]
-      if not a.fired and not a.cancelled then
-        if now >= a.due then dueList[#dueList + 1] = a else keep[#keep + 1] = a end
-      end
+  for i = 1, #tks do local t = tks[i]; if now - t.last >= t.interval then t.last = now; SafeCall(t.fn) end end
+  if #aftQ > 0 then
+    local due, keep = {}, {}
+    for i = 1, #aftQ do
+      local a = aftQ[i]
+      if not a.fired and not a.cancelled then if now >= a.due then due[#due + 1] = a else keep[#keep + 1] = a end end
     end
-    afterQueue = keep
-    for i = 1, #dueList do dueList[i]._run() end
+    aftQ = keep
+    for i = 1, #due do due[i]._run() end
   end
 end
 
 local Outbox = { BURST = 6, RATE = 1, MAX_QUEUE = 40 }
 OS.ChannelOutbox = Outbox
+local obTok, obLast, obBackoff, obQ, obByK, obPend = Outbox.BURST, OS.Now(), 0, {}, {}, false
 
-local outboxTokens, outboxLastRefill, outboxBackoffUntil = Outbox.BURST, OS.Now(), 0
-local outboxQueue, outboxByKey, outboxDrainPending = {}, {}, false
-
-local function RefillOutbox()
-  local now = OS.Now()
-  if now > outboxLastRefill then
-    outboxTokens = min(Outbox.BURST, outboxTokens + (now - outboxLastRefill) * Outbox.RATE)
-  end
-  outboxLastRefill = now
-end
-
-local function ScheduleOutboxDrain(delay)
-  if outboxDrainPending then return end
-  outboxDrainPending = true
-  OS.After(max(0.25, Num(delay, 1)), function() outboxDrainPending = false; Outbox.Drain() end)
-end
-
-local function PopHead(item)
-  tremove(outboxQueue, 1)
-  outboxByKey[item.key] = nil
-end
+local function RefillOB() local now = OS.Now(); if now > obLast then obTok, obLast = min(Outbox.BURST, obTok + (now - obLast) * Outbox.RATE), now end end
+local function SchedOB(d) if not obPend then obPend = true; OS.After(max(0.25, Num(d, 1)), function() obPend = false; Outbox.Drain() end) end end
+local function PopHead(it) tremove(obQ, 1); obByK[it.key] = nil end
 
 function Outbox.Drain()
-  RefillOutbox()
   local now = OS.Now()
-  if #outboxQueue == 0 then return 0 end
-  if now < outboxBackoffUntil then ScheduleOutboxDrain(outboxBackoffUntil - now); return 0 end
+  if #obQ == 0 then return 0 end
+  if now < obBackoff then SchedOB(obBackoff - now); return 0 end
+  RefillOB()
   local sent = 0
-  while #outboxQueue > 0 and outboxTokens >= 1 do
-    local item = outboxQueue[1]
-    local target, ok, err = item.target, false, nil
-    if item.chatType == "CHANNEL" and item.channelName and not OS.IsTestMode() then
-      target = OS.GetChannelIdByName(item.channelName)
-      if target <= 0 then err = "left" end
-    end
-    if not err then ok, err = OS.SendAddonMsg(item.prefix, item.msg, item.chatType, target) end
-    if ok then
-      PopHead(item)
-      outboxTokens, sent = max(0, outboxTokens - 1), sent + 1
-    elseif err == "throttle" then
-      outboxTokens, outboxBackoffUntil = 0, OS.Now() + 2
-      ScheduleOutboxDrain(2); break
-    elseif err == "restricted" then
-      ScheduleOutboxDrain(1); break
+  while #obQ > 0 and obTok >= 1 do
+    local it = obQ[1]
+    if it.adapterId and not (OS.AdapterHost and OS.AdapterHost.IsEnabled(it.adapterId)) then
+      PopHead(it)
+    elseif not OS.IsTestMode() and OS.IsRestricted() then
+      SchedOB(1); break
     else
-      PopHead(item)
+      local tgt, ok, err = it.target, false, nil
+      if it.chatType == "CHANNEL" and it.channelName and not OS.IsTestMode() then
+        tgt = OS.GetChannelIdByName(it.channelName)
+        if tgt <= 0 then err = "left" end
+      end
+      if not err then ok, err = OS.SendAddonMsg(it.prefix, it.msg, it.chatType, tgt) end
+      if ok then
+        PopHead(it); obTok, sent = max(0, obTok - 1), sent + 1
+      elseif err == "throttle" then
+        if it.chatType == "CHANNEL" then PopHead(it) end
+        local t = OS.Now()
+        obTok, obBackoff, obLast = 0, t + 2, t + 1
+        SchedOB(2); break
+      elseif err == "restricted" then
+        SchedOB(1); break
+      elseif err == "invalid_channel" then
+        PopHead(it)
+        if IsFn(it.onInvalidChan) then SafeCall(it.onInvalidChan, it.channelName) end
+      else PopHead(it) end
     end
   end
-  if #outboxQueue > 0 and outboxTokens < 1 then ScheduleOutboxDrain((1 - outboxTokens) / Outbox.RATE) end
+  if #obQ > 0 and obTok < 1 then SchedOB((1 - obTok) / Outbox.RATE) end
   return sent
 end
 
-function Outbox.Enqueue(prefix, kind, msg, chatType, target, channelName)
-  local payload = Str(msg, "")
-  if #payload == 0 or #payload > 255 then return false, "length" end
-  local pfx, knd = Str(prefix, ""), Str(kind, "")
-  if knd == "D" or knd == "X" then
-    local oppKey = pfx .. ":" .. (knd == "D" and "X" or "D")
-    local opp = outboxByKey[oppKey]
-    if opp then
-      outboxByKey[oppKey] = nil
-      for i = #outboxQueue, 1, -1 do if outboxQueue[i] == opp then tremove(outboxQueue, i); break end end
-    end
-  end
-  local ckey = knd == "W" and (pfx .. ":W:" .. (payload:match("^W~[^~]*~([^~]*)") or ""):lower()) or (pfx .. ":" .. knd)
-  local chName = (type(channelName) == "string" and channelName ~= "") and channelName or nil
-  local existing = outboxByKey[ckey]
-  if existing then
-    existing.msg, existing.chatType, existing.target, existing.channelName = payload, chatType, target, chName
-    for i = 1, #outboxQueue do if outboxQueue[i] == existing then tremove(outboxQueue, i); break end end
-    outboxQueue[#outboxQueue + 1] = existing
+function Outbox.Enqueue(pfx, kind, msg, ct, tgt, chName, opts, onInv)
+  local pay = Str(msg, "")
+  if #pay == 0 or #pay > 255 then return false, "length" end
+  local aid, invFn = nil, nil
+  if IsTbl(opts) then aid, invFn = opts.adapterId, opts.onInvalidChan
   else
-    if #outboxQueue >= Outbox.MAX_QUEUE then
-      local dropped = tremove(outboxQueue, 1)
-      if dropped then outboxByKey[dropped.key] = nil end
-    end
-    local entry = { key = ckey, prefix = prefix, kind = kind, msg = payload, chatType = chatType, target = target, channelName = chName }
-    outboxQueue[#outboxQueue + 1], outboxByKey[ckey] = entry, entry
+    if IsStr(opts) and opts ~= "" then aid = opts end
+    if IsFn(onInv) then invFn = onInv end
+  end
+  local ps, ks = Str(pfx, ""), Str(kind, "")
+  if ks == "D" or ks == "X" then
+    local okKey = ps .. ":" .. (ks == "D" and "X" or "D")
+    local opp = obByK[okKey]
+    if opp then obByK[okKey] = nil; for i = #obQ, 1, -1 do if obQ[i] == opp then tremove(obQ, i); break end end end
+  end
+  local ckey = ks == "W" and (ps .. ":W:" .. (pay:match("^W~[^~]*~([^~]*)") or ""):lower()) or (ps .. ":" .. ks)
+  local cn = (IsStr(chName) and chName ~= "") and chName or nil
+  local ex = obByK[ckey]
+  if ex then
+    ex.msg, ex.chatType, ex.target, ex.channelName, ex.adapterId, ex.onInvalidChan = pay, ct, tgt, cn, aid, invFn
+    for i = 1, #obQ do if obQ[i] == ex then tremove(obQ, i); break end end
+    obQ[#obQ + 1] = ex
+  else
+    if #obQ >= Outbox.MAX_QUEUE then local d = tremove(obQ, 1); if d then obByK[d.key] = nil end end
+    local e = { key = ckey, prefix = pfx, kind = kind, msg = pay, chatType = ct, target = tgt, channelName = cn, adapterId = aid, onInvalidChan = invFn }
+    obQ[#obQ + 1], obByK[ckey] = e, e
   end
   return true, Outbox.Drain()
 end
 
-function Outbox.DropShiftBeacons()
-  local removed = 0
-  for i = #outboxQueue, 1, -1 do
-    local item = outboxQueue[i]
-    if item and (item.kind == "D" or (type(item.msg) == "string" and item.msg:sub(1, 2) == "D~")) then
-      tremove(outboxQueue, i)
-      if item.key then outboxByKey[item.key] = nil end
-      removed = removed + 1
-    end
-  end
-  return removed
+local function PurgeOB(pred)
+  local n = 0
+  for i = #obQ, 1, -1 do local it = obQ[i]; if it and pred(it) then tremove(obQ, i); if it.key then obByK[it.key] = nil end; n = n + 1 end end
+  return n
 end
+function Outbox.PurgeAdapter(id) return id and PurgeOB(function(x) return x.adapterId == id end) or 0 end
+function Outbox.DropShiftBeacons() return PurgeOB(function(x) return x.kind == "D" or (IsStr(x.msg) and x.msg:sub(1, 2) == "D~") end) end
+function Outbox.Size() return #obQ end
+function Outbox.Clear() obQ, obByK, obPend = {}, {}, false end
+function Outbox.Reset() Outbox.Clear(); obTok, obLast, obBackoff = Outbox.BURST, OS.Now(), 0 end
 
-function Outbox.Size() return #outboxQueue end
-function Outbox.Clear() outboxQueue, outboxByKey, outboxDrainPending = {}, {}, false end
-function Outbox.Reset()
-  Outbox.Clear()
-  outboxTokens, outboxLastRefill, outboxBackoffUntil = Outbox.BURST, OS.Now(), 0
-end
-
-local function FlushDeferredAndDrain()
-  if OS.Driver and type(OS.Driver.OnCombatExit) == "function" then OS.Driver.OnCombatExit() end
-  if OS.AdapterHost and type(OS.AdapterHost.FlushCombatDeferred) == "function" then OS.AdapterHost.FlushCombatDeferred() end
+local function FlushAll()
+  FlushLeaves()
+  if OS.Driver and IsFn(OS.Driver.OnCombatExit) then OS.Driver.OnCombatExit() end
+  if OS.AdapterHost and IsFn(OS.AdapterHost.FlushCombatDeferred) then OS.AdapterHost.FlushCombatDeferred() end
   Outbox.Drain()
 end
 
 OS.Every(1, function()
-  local hasDef = OS.AdapterHost and type(OS.AdapterHost.HasCombatDeferred) == "function" and OS.AdapterHost.HasCombatDeferred()
-  if (#outboxQueue > 0 or hasDef) and not OS.IsRestricted() then FlushDeferredAndDrain() end
+  local hasDef = next(pLeaves) ~= nil or (OS.AdapterHost and IsFn(OS.AdapterHost.HasCombatDeferred) and OS.AdapterHost.HasCombatDeferred())
+  if (#obQ > 0 or hasDef) and not OS.IsRestricted() then FlushAll() end
 end)
-OS.RegisterEvent("PLAYER_REGEN_ENABLED", FlushDeferredAndDrain)
+OS.RegisterEvent("PLAYER_REGEN_ENABLED", FlushAll)
+OS.RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED", function() if not OS.IsRestricted() then FlushAll() end end)
 
 OS.db = {}
 DeepCopyDefaults(OS.db, OS.DEFAULTS)
 
 OS.RegisterEvent("ADDON_LOADED", function(_, name)
   if Str(name, "") == OS.NAME then
-    if type(_G.OpenSummonDB) ~= "table" then _G.OpenSummonDB = {} end
-    MigrateDB(_G.OpenSummonDB)
-    OS.EnsureDB()
-    OS.Emit("DB_READY", OS.db)
+    if not IsTbl(_G.OpenSummonDB) then _G.OpenSummonDB = {} end
+    MigrateDB(_G.OpenSummonDB); OS.EnsureDB(); OS.Emit("DB_READY", OS.db)
   end
 end)
-
-OS.RegisterEvent("PLAYER_LOGIN", function() OS.EnsureDB() end)
+OS.RegisterEvent("PLAYER_LOGIN", function() OS.EnsureDB(); EnsureChatFilters() end)

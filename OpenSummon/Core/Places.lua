@@ -80,6 +80,8 @@ local CATALOG = {
   P("the drowned city", "The Drowned City", "dungeon", "N", "Stranglethorn Vale", { "drowned city" }),
   P("the hall of thanes", "The Hall of Thanes", "dungeon", "N", "Ironforge", { "hall of thanes" }),
   P("the shaper's terrace", "The Shaper's Terrace", "dungeon", "N", "Un'Goro Crater", { "shapers terrace" }),
+  P("the barrow deeps", "The Barrow Deeps", "dungeon", "N", "Winterspring", { "barrow deeps" }),
+  P("hyjal summit", "Hyjal Summit", "raid", "N", "Mount Hyjal"),
   -- Dungeons
   P("ragefire chasm", "Ragefire Chasm", "dungeon", "H", "Orgrimmar", { "rfc" }),
   P("wailing caverns", "Wailing Caverns", "dungeon", "N", "The Barrens", { "wc" }),
