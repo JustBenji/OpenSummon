@@ -1,7 +1,7 @@
 local _, OS = ...
 local Theme = {}
 OS.UITheme = Theme
-local floor, max, min, type = math.floor, math.max, math.min, type
+local floor, max, min, cos, type = math.floor, math.max, math.min, math.cos, type
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 local MEDIA, IF, B = "Interface\\AddOns\\OpenSummon\\Media\\", "Interface\\", "Interface\\Buttons\\"
 local TL, TR, BL, BR, CT, LT, RT = "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT", "CENTER", "LEFT", "RIGHT"
@@ -148,36 +148,71 @@ function Theme.SetButtonHover(btn, hov)
  if not btn then return end
  if btn._osIsTab then if btn._osWowTab then Sh(btn._osWowTab.H, hov and not btn._osTabActive) end
  elseif btn._osCardTracked then if btn._osClassicCard then Sh(btn._osClassicCard.hl, hov and not btn._osDimmed) end
- elseif btn._osWowBtn then Sh(btn._osWowBtn.H, hov and not btn._osDimmed and (not btn.IsEnabled or btn:IsEnabled())) end
+ elseif btn._osWowBtn and btn._osWowBtn.H then
+  local on = hov and not btn._osDimmed and (not btn.IsEnabled or btn:IsEnabled())
+  if on then if btn._osWowBtn.H.SetAlpha then btn._osWowBtn.H:SetAlpha(1) end; btn._osWowBtn.H:Show()
+  else btn._osWowBtn.H:Hide() end
+ end
+end
+local function IsBtnVis(f)
+ if type(f.IsVisible) == FN then return f:IsVisible() and true or false end
+ return not f.IsShown or f:IsShown()
 end
 function Theme.AttachGlowHover(btn, opts)
  if not btn or btn._osGlowReady then return btn end
- opts = type(opts) == "table" and opts or {}
- local hov, pr, attn = false, false, false
+ local hov, pr, attn, pulseT, pulsing, acc = false, false, false, 0, false, 0
+ local drv = (type(CreateFrame) == FN) and CreateFrame("Frame", nil, btn) or btn
+ btn._osAnimDriver = drv
  local function Paint()
   if btn._osCardTracked then
    if btn._osClassicCard then Sh(btn._osClassicCard.hl, hov and not btn._osDimmed) end
    return
   end
   local wb, pd = btn._osWowBtn, pr and not btn._osDimmed
-  if wb then Sh(wb.H, (hov or attn) and not btn._osDimmed) end
+  if wb and wb.H then
+   if btn._osDimmed then wb.H:Hide()
+   elseif hov then if wb.H.SetAlpha then wb.H:SetAlpha(1) end; wb.H:Show()
+   elseif attn then
+    local w = 0.5 - 0.5 * cos(pulseT * 3.6)
+    if w < 0.04 then wb.H:Hide()
+    else if wb.H.SetAlpha then wb.H:SetAlpha(0.08 + w * 0.78) end; wb.H:Show() end
+   else wb.H:Hide() end
+  end
   if btn._osPressed ~= pd then btn._osPressed = pd; PaintWB(btn, btn._osDimmed and "subtle" or (btn._osAccent == "gold" and "gold" or "primary"), pd, true) end
   if btn.text then Pt(btn.text, CT, btn, CT, pd and 1 or 0, 6 + (pd and -1 or 0)) end
   if btn.sub then Pt(btn.sub, CT, btn, CT, pd and 1 or 0, -10 + (pd and -1 or 0)) end
  end
+ local function StopPulse()
+  if pulsing then pulsing, acc = false, 0; if drv and drv.SetScript then drv:SetScript("OnUpdate", nil) end end
+ end
+ local function StepPulse(_, el)
+  if not attn or btn._osDimmed or not IsBtnVis(btn) then StopPulse(); Paint(); return end
+  acc = acc + ((type(el) == "number" and el > 0 and el < 0.25) and el or 0.016)
+  if acc < 0.03 then return end
+  pulseT, acc = pulseT + acc, 0
+  if not hov then Paint() end
+ end
+ local function SyncPulse()
+  if attn and not btn._osDimmed and not btn._osCardTracked and IsBtnVis(btn) then
+   if not pulsing then pulsing, acc = true, 0.03; if drv and drv.SetScript then drv:SetScript("OnUpdate", StepPulse) end end
+  else StopPulse() end
+ end
  btn._osSetAttention = function(act)
   local on = act and true or false
-  if attn == on then return end
-  attn, btn._osAttention = on, on; Paint()
+  if attn == on then SyncPulse(); return end
+  attn, btn._osAttention = on, on
+  pulseT = on and 0.45 or 0
+  Paint(); SyncPulse()
  end
- btn._osSyncDim = function() if btn._osDimmed then hov, pr = false, false end; Paint() end
+ btn._osSyncDim = function() if btn._osDimmed then hov, pr = false, false end; Paint(); SyncPulse() end
  Paint(); btn._osHoverLevel, btn._osAttention, btn._osGlowReady = 0, false, true
  if btn.HookScript then
+  btn:HookScript("OnShow", function() SyncPulse(); Paint() end)
   btn:HookScript("OnEnter", function() if not btn._osDimmed then hov = true; btn._osHoverLevel = 1; Paint() end end)
   btn:HookScript("OnLeave", function() hov, pr, btn._osHoverLevel = false, false, 0; Paint() end)
   btn:HookScript("OnMouseDown", function() if not btn._osDimmed then pr = true; Paint() end end)
   btn:HookScript("OnMouseUp", function() pr = false; Paint() end)
-  btn:HookScript("OnHide", function() hov, pr, btn._osHoverLevel = false, false, 0; Paint() end)
+  btn:HookScript("OnHide", function() hov, pr, btn._osHoverLevel = false, false, 0; StopPulse(); Paint() end)
  end
  return btn
 end
@@ -192,13 +227,16 @@ function Theme.AttachButtonPress(btn)
   if btn.text then Pt(btn.text, CT, btn, CT, 0, 0) end
   PaintWB(btn, btn._osVariant, false, false)
  end
+ btn:HookScript("OnEnter", function() Theme.SetButtonHover(btn, true) end)
  btn:HookScript("OnMouseDown", function()
   if btn._osIsTab then return end
   pr, btn._osPressed = true, true
   if btn.text then Pt(btn.text, CT, btn, CT, 1, -1) end
   PaintWB(btn, btn._osVariant, true, false)
  end)
- btn:HookScript("OnMouseUp", Rest); btn:HookScript("OnLeave", Rest); btn:HookScript("OnHide", Rest)
+ btn:HookScript("OnMouseUp", Rest)
+ btn:HookScript("OnLeave", function() Theme.SetButtonHover(btn, false); Rest() end)
+ btn:HookScript("OnHide", function() Theme.SetButtonHover(btn, false); Rest() end)
 end
 function Theme.CreateScrollbar(parent, width, height, onChange)
  local w, h = width or 8, max(30, height or 200)

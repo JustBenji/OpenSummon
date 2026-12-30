@@ -3166,7 +3166,7 @@ const suites = [
         end
         assertNoLvl20Leak(pop.badgeTxt:GetText(), "WorldMapPopover.badgeTxt")
         assertNoLvl20Leak(pop.reqBtn.sub and pop.reqBtn.sub:GetText(), "WorldMapPopover.reqBtn.sub")
-        assert(pop.reqBtn._osGlowReady == true and pop.reqBtn._osAttention == true, "Popover Request Summon must have hover/attention cue")
+        assert(pop.reqBtn._osGlowReady == true and pop.reqBtn._osAttention == false, "Popover Request Summon must have hover cue only (not pre-highlighted)")
         -- Check QuickBook strip, Ride plan subtext, and ineligible Drive/MiniHud button labels
         OS.MainWindow.selectedLocationKey = "orgrimmar"
         OS.MainWindow.SetRideMode("qb_map")
@@ -3767,7 +3767,7 @@ const suites = [
         OS.MainWindow.Create()
 
         -- 1. Version bump & default ruleset == ""
-        assert(OS.VERSION == "0.3.3", "v0.3.3 OS.VERSION must be 0.3.3, got " .. tostring(OS.VERSION))
+        assert(OS.VERSION == "0.3.4", "v0.3.4 OS.VERSION must be 0.3.4, got " .. tostring(OS.VERSION))
         assert(OS.DEFAULTS.driver.ruleset == "", "OS.DEFAULTS.driver.ruleset must default to empty string, got " .. tostring(OS.DEFAULTS.driver.ruleset))
 
         -- 2. ERR_DECLINE_GROUP_S sends N~declined and removes queue entry

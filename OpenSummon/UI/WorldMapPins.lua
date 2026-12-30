@@ -471,7 +471,7 @@ local function PopulatePopover(pop, pin, offer, mapID)
     else pop.reqBtn.sub:SetText("Driver paused · browse below") end
   end
   T.SetSummonButtonDim(pop.reqBtn, not (o.isQuick or o.canBook or o.isChat))
-  T.SetButtonAttention(pop.reqBtn, o.isQuick or o.canBook, acc)
+  T.SetButtonAttention(pop.reqBtn, false)
   pop.browseBtn.text:SetText(o.count > 1 and ("Browse drivers (" .. o.count .. ")") or "Browse list")
   pop:ClearAllPoints()
   if (pin.cluster.x or 0) > 0.65 then pop:SetPoint("TOPRIGHT", pin, "TOPLEFT", -10, 16)

@@ -10,7 +10,7 @@ local function IsStr(v) return type(v) == "string" end
 local function IsNum(v) return type(v) == "number" end
 local function Trim(s) return s:match("^%s*(.-)%s*$") or "" end
 OS.NAME, OS.DISPLAY_NAME, OS.PROTO, OS.SOUL_SHARD_ID = addonName or "OpenSummon", "OpenSummons", 1, 6265
-OS.VERSION = "0.3.3"
+OS.VERSION = "0.3.4"
 local function IsSecret(v)
  if v ~= nil and type(issecretvalue) == "function" then
   local ok, res = pcall(issecretvalue, v)
