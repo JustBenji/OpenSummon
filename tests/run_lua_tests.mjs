@@ -2457,13 +2457,16 @@ const suites = [
         assert(T.ASSETS.card_list and T.ASSETS.card_map and T.ASSETS.card_quickride, "Theme.ASSETS must register Concept A card TGAs")
         local ccBtns = { rp.chooseWrap.btns.list, rp.chooseWrap.btns.map, rp.chooseWrap.btns.quick }
         local ccAssets = { T.ASSETS.card_list, T.ASSETS.card_map, T.ASSETS.card_quickride }
+        local ccSizes = { { 396, 90 }, { 396, 90 }, { 464, 126 } }
         for i = 1, #ccBtns do
           local cb = ccBtns[i]
-          assert(cb:GetWidth() == 446 and cb:GetHeight() == 106 and cb._osCardAsset == ccAssets[i], "Concept A card #" .. i .. " size/asset mismatch")
+          assert(cb:GetWidth() == ccSizes[i][1] and cb:GetHeight() == ccSizes[i][2] and cb._osCardAsset == ccAssets[i], "Concept A card #" .. i .. " size/asset mismatch")
           assert(cb._osAnimStyle == "apple_spring" and cb._osGlowReady == true and cb._osHoverRim == nil, "Concept A card #" .. i .. " must use apple_spring with no rim")
           assert(cb._scripts["OnEnter"] ~= nil and cb._hooks["OnEnter"] ~= nil and cb._hooks["OnMouseDown"] ~= nil and cb._hooks["OnMouseUp"] ~= nil and cb._hooks["OnLeave"] ~= nil,
             "Concept A card #" .. i .. " must keep AttachTip and spring hooks")
         end
+        assert(rp.chooseWrap.btns.quick:GetWidth() > rp.chooseWrap.btns.list:GetWidth() and rp.chooseWrap.btns.quick:GetHeight() > rp.chooseWrap.btns.list:GetHeight(),
+          "Quick Ride hero card must be bigger than List and Map")
         rp.chooseWrap.btns.quick._hooks["OnMouseDown"](rp.chooseWrap.btns.quick)
         for _ = 1, 6 do if rp.chooseWrap.btns.quick._scripts["OnUpdate"] then rp.chooseWrap.btns.quick._scripts["OnUpdate"](rp.chooseWrap.btns.quick, 0.02) end end
         assert(rp.chooseWrap.btns.quick._osHoverLevel < 0, "Concept A Quick Ride press must dip inward")

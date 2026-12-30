@@ -683,15 +683,15 @@ local function BuildRideTab(p)
   cw:SetPoint("TOPLEFT", p, "TOPLEFT", 8, -40)
   MakeLabel(cw, "|cfff8fafcChoose how to find a summon|r", "GameFontNormalLarge", 0, -10, "TOP")
   local choices = {
-    { key = "list", title = "List", sub = "Browse every active driver and price", mode = "drivers", asset = Theme.ASSETS.card_list, accent = "purple", y = -40 },
-    { key = "map", title = "Map", sub = "Pick a hub on the Azeroth map", mode = "qb_map", asset = Theme.ASSETS.card_map, accent = "purple", y = -160 },
-    { key = "quick", title = "Quick Ride", sub = "Fair-price hubs · 50s - 2g", mode = "qb_list", asset = Theme.ASSETS.card_quickride, accent = "gold", y = -280 },
+    { key = "list", title = "List", sub = "Browse every active driver and price", mode = "drivers", asset = Theme.ASSETS.card_list, accent = "purple", w = 396, h = 90, y = -42 },
+    { key = "map", title = "Map", sub = "Pick a hub on the Azeroth map", mode = "qb_map", asset = Theme.ASSETS.card_map, accent = "purple", w = 396, h = 90, y = -144 },
+    { key = "quick", title = "Quick Ride", sub = "Fair-price hubs · 50s - 2g", mode = "qb_list", asset = Theme.ASSETS.card_quickride, accent = "gold", w = 464, h = 126, y = -250 },
   }
   cw.btns = {}
   for i = 1, #choices do
     local ch = choices[i]
     local cb = CreateFrame("Button", nil, cw, "BackdropTemplate")
-    cb:SetSize(446, 106)
+    cb:SetSize(ch.w, ch.h)
     cb:SetPoint("TOP", cw, "TOP", 0, ch.y)
     cb._osCardTitle = ch.title
     cb:SetScript("OnClick", function() UI.SetRideMode(ch.mode) end)
