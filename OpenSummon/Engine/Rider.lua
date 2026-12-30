@@ -1185,6 +1185,17 @@ OS.RegisterEvent("PARTY_INVITE_REQUEST", function(_, sender)
   if Rider.active and IsAuthorizedPeer(Rider.active, sender) then
     Rider.pendingInviteFrom = clean
     OS.PlayAlert("invite")
+    OS.EnsureDB()
+    local autoOk = (OS.db.rider and OS.db.rider.autoAcceptInvite ~= false)
+      and not IsInGroupSafe() and not IsInRaidSafe()
+      and not OS.InCombat() and not OS.IsRestricted()
+    if autoOk then
+      local accepted = Rider.AcceptPendingInvite()
+      if accepted then
+        OS.Print("Auto-accepted invite from " .. clean .. ".")
+        return
+      end
+    end
     OS.Print("Invite received from " .. clean .. ". Click Accept Invite in OpenSummon.")
     OS.Emit("RIDER_CHANGED")
   end

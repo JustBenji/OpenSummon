@@ -2,6 +2,7 @@
 local _, OS = ...
 local UI = {
   activeTab = "ride",
+  rideMode = "choose",
   driverScrollOffset = 0,
   blockScrollOffset = 0,
   queueScrollOffset = 0,
@@ -570,11 +571,47 @@ BuildCastButton = function()
   return btn
 end
 
--- Ride Tab (1-button Ride flow + inline 5-star rating) -------------------------
+-- Ride Tab (3-way List | Map | Quick Ride switcher + 1-button flow) ----------
 local function BuildRideTab(p)
-  local fc = MakeCard(p, 464, 58, 8, -6)
-  p.filterBox = MakeBox(fc, 332, 22)
-  p.filterBox:SetPoint("TOPLEFT", fc, "TOPLEFT", 8, -8)
+  -- 3 full-width top mode buttons (152 + 4 + 152 + 4 + 152 = 464px)
+  p.modeListBtn = MakeBtn(p, "List", 152, 24, function() UI.SetRideMode("drivers") end, "default", "List", "Browse all active summon drivers.")
+  p.modeListBtn:SetPoint("TOPLEFT", p, "TOPLEFT", 8, -6)
+  p.modeMapBtn = MakeBtn(p, "Map", 152, 24, function() UI.SetRideMode("qb_map") end, "default", "Map", "View active summon hubs on the Azeroth map.")
+  p.modeMapBtn:SetPoint("LEFT", p.modeListBtn, "RIGHT", 4, 0)
+  p.modeQuickBtn = MakeBtn(p, "Quick Ride", 152, 24, function() UI.SetRideMode("qb_list") end, "default", "Quick Ride", "Fair-price Quick Ride hub list.")
+  p.modeQuickBtn:SetPoint("LEFT", p.modeMapBtn, "RIGHT", 4, 0)
+
+  -- First-login 3-choice landing screen
+  local cw = CreateFrame("Frame", nil, p)
+  cw:SetSize(464, 360)
+  cw:SetPoint("TOPLEFT", p, "TOPLEFT", 8, -44)
+  MakeLabel(cw, "|cfff8fafcChoose how to find a summon|r", "GameFontNormalLarge", 0, -34, "TOP")
+  local choices = {
+    { key = "list", title = "List", sub = "Browse every active driver and price", mode = "drivers", var = "default", y = -86 },
+    { key = "map", title = "Map", sub = "Pick a hub on the Azeroth map", mode = "qb_map", var = "default", y = -168 },
+    { key = "quick", title = "Quick Ride", sub = "Fair-price hubs (50s - 2g Golden pool)", mode = "qb_list", var = "gold", y = -250 },
+  }
+  cw.btns = {}
+  for i = 1, #choices do
+    local ch = choices[i]
+    local cb = MakeBtn(cw, ch.title, 420, 68, function() UI.SetRideMode(ch.mode) end, ch.var, ch.title, ch.sub)
+    cb:SetPoint("TOP", cw, "TOP", 0, ch.y)
+    cb.text:ClearAllPoints()
+    cb.text:SetPoint("CENTER", cb, "CENTER", 0, 10)
+    if cb.text.SetFontObject then cb.text:SetFontObject("GameFontNormalLarge") end
+    cb.sub = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    cb.sub:SetPoint("CENTER", cb, "CENTER", 0, -12)
+    cb.sub:SetText("|cff94a3b8" .. ch.sub .. "|r")
+    cw.btns[ch.key] = cb
+  end
+  cw:Hide()
+  p.chooseWrap = cw
+
+  -- Single compact filter row (464x34 at TOPLEFT 8, -34, ends -68)
+  local fc = MakeCard(p, 464, 34, 8, -34)
+  p.filterCard = fc
+  p.filterBox = MakeBox(fc, 206, 22)
+  p.filterBox:SetPoint("TOPLEFT", fc, "TOPLEFT", 8, -6)
   p.filterHint = MakeLabel(p.filterBox, "|cff64748bWhere to?|r", "GameFontHighlightSmall", 8, -5)
   p.filterBox:SetScript("OnTextChanged", function(self)
     if (self:GetText() or "") ~= "" then p.filterHint:Hide() else p.filterHint:Show() end
@@ -587,7 +624,7 @@ local function BuildRideTab(p)
   end, "subtle", "Clear Filter", "Reset destination search.")
   p.clearFilterBtn:SetPoint("LEFT", p.filterBox, "RIGHT", 2, 0)
 
-  p.pingBtn = MakeBtn(fc, "Refresh", 86, 22, function()
+  p.pingBtn = MakeBtn(fc, "Refresh", 78, 22, function()
     local sent, rem = OS.AdapterHost.PingAll()
     if sent > 0 then OS.Print("Refreshed active networks for drivers.")
     elseif rem and rem > 0 then OS.Print("Refresh cooldown: " .. rem .. "s.") end
@@ -595,13 +632,15 @@ local function BuildRideTab(p)
   end, "default", "Refresh Networks", "Refresh active summon networks (20s cooldown).")
   p.pingBtn:SetPoint("LEFT", p.clearFilterBtn, "RIGHT", 6, 0)
 
-  p.countLabel = MakeClip(fc, "", "GameFontDisableSmall", 10, -36, nil, nil, -10)
+  p.countLabel = MakeClip(fc, "", "GameFontDisableSmall", 328, nil, fc, "RIGHT", -8)
+  if p.countLabel.SetJustifyH then p.countLabel:SetJustifyH("RIGHT") end
 
-  local b = MakeCard(p, 464, 54, 8, -68, Theme.PALETTE.bannerBg, Theme.PALETTE.voidPurpleLight)
+  -- Active ride banner (hidden when idle)
+  local b = MakeCard(p, 464, 54, 8, -72, Theme.PALETTE.bannerBg, Theme.PALETTE.voidPurpleLight)
   b.actionBtn = MakeBtn(b, "Cancel", 58, 18, function() OS.Rider.Cancel() end, "danger", "Cancel Ride", "Cancel active summon request.")
   b.actionBtn:SetPoint("TOPRIGHT", b, "TOPRIGHT", -6, -4)
   b.actionBtn:Hide()
-  b.text = MakeClip(b, "No active ride.", "GameFontHighlightSmall", 10, -20, nil, nil, -10)
+  b.text = MakeClip(b, "", "GameFontHighlightSmall", 10, -7, nil, nil, -10)
   b.stepBar = (OS.StepBar and type(OS.StepBar.Create) == "function") and OS.StepBar.Create(b, 444, 5, true) or nil
   if b.stepBar then
     b.stepBar:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 10, 4)
@@ -614,11 +653,12 @@ local function BuildRideTab(p)
     sb:Hide()
     b.starBtns[s] = sb
   end
+  b:Hide()
   p.banner = b
 
   local lf = CreateFrame("Frame", nil, p)
-  lf:SetSize(464, 240)
-  lf:SetPoint("TOPLEFT", p, "TOPLEFT", 8, -130)
+  lf:SetSize(464, 300)
+  lf:SetPoint("TOPLEFT", p, "TOPLEFT", 8, -72)
   if lf.EnableMouseWheel then
     lf:EnableMouseWheel(true)
     lf:SetScript("OnMouseWheel", function(_, d) UI.driverScrollOffset = math.max(0, UI.driverScrollOffset - (d or 0)); UI.RefreshRide() end)
@@ -654,12 +694,12 @@ local function BuildRideTab(p)
     p.rows[i] = row
   end
 
-  p.emptyLabel = MakeClip(p, "No drivers heard yet. Click Refresh or open Quick Ride Summons.", "GameFontDisableSmall", 16, -142, nil, nil, -16)
-  p.moreLabel = MakeClip(p, "", "GameFontDisableSmall", 16, -374, nil, nil, -16)
+  p.emptyLabel = MakeClip(p, "No drivers heard yet. Click Refresh or open Quick Ride.", "GameFontDisableSmall", 16, -94, nil, nil, -16)
+  p.moreLabel = MakeClip(p, "", "GameFontDisableSmall", 16, -380, nil, nil, -16)
 
   local rb = CreateFrame("Button", "OpenSummonRideActionBtn", p, "BackdropTemplate")
   rb:SetSize(436, 46)
-  rb:SetPoint("TOPLEFT", p, "TOPLEFT", 22, -412)
+  rb:SetPoint("TOPLEFT", p, "TOPLEFT", 22, -408)
   rb.text = MakeLabel(rb, "Quick Ride Summons", "GameFontNormalLarge", 0, 0, "CENTER")
   Theme.ApplySummonButton(rb)
   if rb.sub then rb.sub:SetText("Select bookings with fair drivers") end
@@ -1052,6 +1092,31 @@ function UI.RefreshRide()
   p.pingBtn.text:SetText(pingRem > 0 and ("Refresh " .. pingRem .. "s") or "Refresh")
 
   local a = OS.Rider.active
+  local mode = UI.rideMode or "choose"
+  if mode == "choose" and a then
+    mode = "drivers"
+    UI.rideMode = "drivers"
+  end
+
+  if p.modeListBtn then Theme.ApplyButtonStyle(p.modeListBtn, mode == "drivers" and "tabActive" or "default") end
+  if p.modeMapBtn then Theme.ApplyButtonStyle(p.modeMapBtn, mode == "qb_map" and "tabActive" or "default") end
+  if p.modeQuickBtn then Theme.ApplyButtonStyle(p.modeQuickBtn, mode == "qb_list" and "tabActive" or "default") end
+
+  if mode == "choose" then
+    if p.chooseWrap then p.chooseWrap:Show() end
+    if p.filterCard then p.filterCard:Hide() end
+    p.banner:Hide()
+    p.listFrame:Hide(); p.emptyLabel:Hide(); p.moreLabel:Hide()
+    if p.rideActionBtn then p.rideActionBtn:Hide() end
+    if OS.QuickBookMenu and OS.QuickBookMenu.HideAll then OS.QuickBookMenu.HideAll() end
+    return
+  end
+
+  if p.chooseWrap then p.chooseWrap:Hide() end
+  if p.filterCard then p.filterCard:Show() end
+  if p.rideActionBtn then p.rideActionBtn:Show() end
+
+  local listY = a and -130 or -72
   if a then
     local rank = (OS.Rider.STAGE_RANK and OS.Rider.STAGE_RANK[a.stage]) or 0
     local paidRank = (OS.Rider.STAGE_RANK and OS.Rider.STAGE_RANK.paid) or 9
@@ -1084,20 +1149,25 @@ function UI.RefreshRide()
         sb:Show()
       else sb:Hide() end
     end
+    p.banner:Show()
   else
-    p.banner.text:ClearAllPoints()
-    p.banner.text:SetPoint("TOPLEFT", p.banner, "TOPLEFT", 10, -20)
-    p.banner.text:SetPoint("TOPRIGHT", p.banner, "TOPRIGHT", -10, -20)
-    p.banner.text:SetText("No active ride. Select a driver below or click Quick Ride Summons.")
     p.banner.actionBtn:Hide()
     if p.banner.stepBar then
       p.banner.stepBar:SetState(0, OS.StepBar.RIDER_LABELS, "purple", nil)
       p.banner.stepBar:Hide()
     end
     for s = 1, 5 do p.banner.starBtns[s]:Hide() end
+    p.banner:Hide()
   end
 
-  local mode = UI.rideMode or "drivers"
+  if OS.QuickBookMenu and OS.QuickBookMenu.SetTopOffset then OS.QuickBookMenu.SetTopOffset(listY) end
+  p.listFrame:ClearAllPoints()
+  p.listFrame:SetPoint("TOPLEFT", p, "TOPLEFT", 8, listY)
+  p.listFrame:SetSize(464, a and 240 or 300)
+  p.emptyLabel:ClearAllPoints()
+  p.emptyLabel:SetPoint("TOPLEFT", p, "TOPLEFT", 16, listY - 16)
+  p.emptyLabel:SetPoint("TOPRIGHT", p, "TOPRIGHT", -16, listY - 16)
+
   local fltTxt = p.filterBox and p.filterBox:GetText() or ""
   if mode == "qb_list" or mode == "qb_map" then
     p.listFrame:Hide(); p.emptyLabel:Hide(); p.moreLabel:Hide()
@@ -1504,8 +1574,16 @@ function UI.RefreshAll()
 end
 
 function UI.SetRideMode(mode)
-  UI.rideMode = (mode == "qb_list" or mode == "qb_map") and mode or "drivers"
+  if mode == "qb_list" or mode == "qb_map" or mode == "choose" then
+    UI.rideMode = mode
+  else
+    UI.rideMode = "drivers"
+  end
   UI.qbScrollOffset = 0
+  if OS.QuickBookMenu then
+    OS.QuickBookMenu.hovering = false
+    OS.QuickBookMenu.dirty = false
+  end
   if UI.panels and UI.panels.ride then UI.ShowTab("ride") end
 end
 

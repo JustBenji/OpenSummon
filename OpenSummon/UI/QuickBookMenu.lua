@@ -386,33 +386,12 @@ function QBM.Build(ridePanel)
   if not H or not T then return end
   QBM.built = true
 
-  -- Shared Top Mode Toggle Bar (LIST | MAP | legend | Drivers)
-  local tb = CreateFrame("Frame", nil, ridePanel)
-  tb:SetSize(464, 20)
-  tb:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 8, -126)
-  QBM.listModeBtn = H.MakeBtn(tb, "LIST", 68, 20, function()
-    if OS.MainWindow and OS.MainWindow.SetRideMode then OS.MainWindow.SetRideMode("qb_list") end
-  end, "tabActive", "Locations List", "View active summon destinations as a sorted list.")
-  QBM.listModeBtn:SetPoint("TOPLEFT", tb, "TOPLEFT", 0, 0)
+  QBM.topBar = nil
 
-  QBM.mapModeBtn = H.MakeBtn(tb, "MAP", 68, 20, function()
-    if OS.MainWindow and OS.MainWindow.SetRideMode then OS.MainWindow.SetRideMode("qb_map") end
-  end, "default", "Azeroth Map", "View active summon hubs on the official Azeroth map.")
-  QBM.mapModeBtn:SetPoint("LEFT", QBM.listModeBtn, "RIGHT", 4, 0)
-
-  QBM.legendTxt = H.MakeLabel(tb, "|cfffbbf24Gold|r=Quick  |cff38bdf8Blue|r=Normal", "GameFontDisableSmall", 156, -4)
-
-  QBM.driversModeBtn = H.MakeBtn(tb, "Drivers", 66, 20, function()
-    if OS.MainWindow and OS.MainWindow.SetRideMode then OS.MainWindow.SetRideMode("drivers") end
-  end, "subtle", "All Drivers", "Return to the full driver directory.")
-  QBM.driversModeBtn:SetPoint("TOPRIGHT", tb, "TOPRIGHT", 0, 0)
-  tb:Hide()
-  QBM.topBar = tb
-
-  -- View 1: Overview List (464x262 at TOPLEFT 8, -148)
+  -- View 1: Overview List (464x262, anchored dynamically via SetTopOffset)
   local lw = CreateFrame("Frame", nil, ridePanel)
   lw:SetSize(464, 262)
-  lw:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 8, -148)
+  lw:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 8, -72)
   lw:EnableMouse(true)
   if lw.EnableMouseWheel then lw:EnableMouseWheel(true) end
   lw:SetScript("OnEnter", function() QBM.hovering = true end)
@@ -468,7 +447,7 @@ function QBM.Build(ridePanel)
   -- View 2: Official Cropped Azeroth (mapID 947) Map (462x231 canvas + 27px bottom strip)
   local mw = CreateFrame("Frame", nil, ridePanel)
   mw:SetSize(464, 262)
-  mw:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 8, -148)
+  mw:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 8, -72)
   local mcard = H.MakeCard(mw, 464, 233, 0, 0, { 0.043, 0.051, 0.078, 0.98 }, T.PALETTE.stoneBorder)
   local canvas = CreateFrame("Frame", nil, mcard)
   canvas:SetSize(MAP_W, MAP_H)
@@ -552,7 +531,7 @@ function QBM.Build(ridePanel)
       OS.MainWindow.selectedLocationKey = self.cluster.primary.key
       OS.MainWindow.RefreshRide()
     end)
-    pin:HookScript("OnEnter", function(self)
+    pin:SetScript("OnEnter", function(self)
       self._hoverGoal = 1
       if self.SetScript then
         self:SetScript("OnUpdate", function(_, elapsed)
@@ -564,8 +543,9 @@ function QBM.Build(ridePanel)
           if self._hoverT == self._hoverGoal then self:SetScript("OnUpdate", nil) end
         end)
       end
+      if self.cluster then ShowLocTooltip(self, self.cluster.primary, self.cluster) end
     end)
-    pin:HookScript("OnLeave", function(self)
+    pin:SetScript("OnLeave", function(self)
       self._hoverGoal = 0
       if self.SetScript then
         self:SetScript("OnUpdate", function(_, elapsed)
@@ -577,11 +557,8 @@ function QBM.Build(ridePanel)
           if self._hoverT == self._hoverGoal then self:SetScript("OnUpdate", nil) end
         end)
       end
+      if _G.GameTooltip then _G.GameTooltip:Hide() end
     end)
-    pin:SetScript("OnEnter", function(self)
-      if self.cluster then ShowLocTooltip(self, self.cluster.primary, self.cluster) end
-    end)
-    pin:SetScript("OnLeave", function() if _G.GameTooltip then _G.GameTooltip:Hide() end end)
     pin:Hide()
     QBM.pins[i] = pin
   end
@@ -679,7 +656,26 @@ function QBM.Build(ridePanel)
   QBM.reqCard = rc
 end
 
+function QBM.SetTopOffset(y)
+  local topY = OS.Num(y, -72)
+  local parent = (QBM.listWrap and QBM.listWrap.GetParent) and QBM.listWrap:GetParent() or nil
+  if parent and QBM.listWrap then
+    QBM.listWrap:ClearAllPoints()
+    QBM.listWrap:SetPoint("TOPLEFT", parent, "TOPLEFT", 8, topY)
+  end
+  if parent and QBM.mapWrap then
+    QBM.mapWrap:ClearAllPoints()
+    QBM.mapWrap:SetPoint("TOPLEFT", parent, "TOPLEFT", 8, topY)
+  end
+  if parent and QBM.reqCard then
+    QBM.reqCard:ClearAllPoints()
+    QBM.reqCard:SetPoint("TOPLEFT", parent, "TOPLEFT", 50, topY - 56)
+  end
+end
+
 function QBM.HideAll()
+  QBM.hovering = false
+  QBM.dirty = false
   if QBM.topBar then QBM.topBar:Hide() end
   if QBM.listWrap then QBM.listWrap:Hide() end
   if QBM.mapWrap then QBM.mapWrap:Hide() end
@@ -692,17 +688,12 @@ function QBM.Refresh(mode, filterText, maxPrice)
     QBM.HideAll()
     return nil, nil
   end
-  if mode == "qb_list" and QBM.hovering and not (QBM.reqCard and QBM.reqCard:IsShown()) then
+  if mode == "qb_list" and QBM.listWrap and QBM.listWrap:IsShown() and QBM.hovering and not (QBM.reqCard and QBM.reqCard:IsShown()) then
     QBM.dirty = true
     return QBM.lastLoc, QBM.lastMeta
   end
 
   local T = OS.UITheme
-  if QBM.topBar then
-    QBM.topBar:Show()
-    T.ApplyButtonStyle(QBM.listModeBtn, mode == "qb_list" and "tabActive" or "default")
-    T.ApplyButtonStyle(QBM.mapModeBtn, mode == "qb_map" and "tabActive" or "default")
-  end
 
   local locs, meta = OS.Rider.GetQuickBookLocations({ filter = filterText, maxPrice = maxPrice })
   QBM.lastMeta = meta

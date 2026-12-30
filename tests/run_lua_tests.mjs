@@ -1009,10 +1009,12 @@ const suites = [
         assert(OS.Rider.active ~= nil, "Late N after summoning must be ignored")
 
         MockState.popups["PARTY_INVITE"] = {}
+        OS.db.rider.autoAcceptInvite = false
         OS.FireWowEvent("PARTY_INVITE_REQUEST", "Helper Alt")
         assert(OS.Rider.pendingInviteFrom == "Helper Alt", "Crew alt invite must be recognized")
         assert(OS.Rider.AcceptPendingInvite() == true)
         assert(MockState.popups["PARTY_INVITE"].inviteAccepted == 1, "Must set dialog.inviteAccepted = 1")
+        OS.db.rider.autoAcceptInvite = true
 
         -- Trade safety: overpay warning >=3x (skipped when price == 0) + ERR_TRADE_COMPLETE -> paid
         MockState.npcName = "Helper Alt"
@@ -1227,8 +1229,10 @@ const suites = [
       runLua(riderL, `
         assert(OpenSummon.Rider.active.stage == "invited")
         assert(OpenSummon.Rider.active.crewKeys["click helper"] == true)
+        OpenSummon.db.rider.autoAcceptInvite = false
         OpenSummon.FireWowEvent("PARTY_INVITE_REQUEST", "Click Helper")
         assert(OpenSummon.Rider.AcceptPendingInvite() == true)
+        OpenSummon.db.rider.autoAcceptInvite = true
         MockState.inGroup = true
         MockState.groupMembers = { { unit = "party1", name = "Driver Lock", connected = true } }
       `, "Rider accept crew invite");
@@ -1508,9 +1512,11 @@ const suites = [
         assert(qbOk == true, "QuickBook failed: " .. tostring(qbErr))
         assert(OS.Rider.NextButtonPlan(nil).kind == "wait")
         MockState.popups["PARTY_INVITE"] = {}
+        OS.db.rider.autoAcceptInvite = false
         OS.FireWowEvent("PARTY_INVITE_REQUEST", "Fair Lock")
         assert(OS.Rider.NextButtonPlan(nil).kind == "invite")
         OS.Rider.AcceptPendingInvite()
+        OS.db.rider.autoAcceptInvite = true
         MockState.inGroup = true
         MockState.groupMembers = { { unit = "party1", name = "Fair Lock", connected = true } }
         OS.FireWowEvent("CONFIRM_SUMMON")
@@ -2150,20 +2156,37 @@ const suites = [
         assert(math.abs(zx - 0.5) < 0.001 and math.abs(zy - 0.5) < 0.001, "Zone->947 world projection mismatch")
         assert(QBM.ProjectToCroppedAzeroth(1454, 0, 0) == nil, "0,0 must project nil")
 
-        -- 3. Ride tab cleanup & bottom Quick Ride Summons -> LIST / MAP toggles
+        -- 3. Ride tab cleanup, 3-choice landing, top List|Map|Quick Ride bar, idle banner hidden
         local rp = OS.MainWindow.panels.ride
         assert(rp.maxPriceBox == nil and rp.openOnlyBtn == nil and rp.gapsLabel == nil, "Removed Ride bloat controls must stay nil")
         assert(rp.qbBtn == nil and rp.mapBtn == nil, "Top Quick Ride / Map buttons must be removed")
         assert(rp.banner.acceptInvBtn == nil and rp.banner.acceptSumBtn == nil and rp.banner.tradeBtn == nil and rp.banner.leaveBtn == nil)
+        assert(QBM.topBar == nil, "Old QBM.topBar must be removed in favor of 3 full-width Ride buttons")
         OS.MainWindow.ShowTab("ride")
+        assert(OS.MainWindow.rideMode == "choose", "Fresh login Ride tab must start on 3-choice landing")
+        assert(rp.chooseWrap:IsShown() and not rp.banner:IsShown() and not rp.filterCard:IsShown() and not rp.rideActionBtn:IsShown())
+        assert(rp.modeListBtn:IsShown() and rp.modeMapBtn:IsShown() and rp.modeQuickBtn:IsShown())
+        rp.modeListBtn._scripts["OnClick"](rp.modeListBtn)
+        assert(OS.MainWindow.rideMode == "drivers" and not rp.chooseWrap:IsShown() and not rp.banner:IsShown())
         assert(not rp.countLabel:GetText():find("Zero%-VIP sort"), "Must remove (Zero-VIP sort) suffix")
         assert(rp.pingBtn.text:GetText() == "Refresh", "Ping button must be renamed to Refresh")
         assert(rp.rideActionBtn.text:GetText() == "Quick Ride Summons", "Idle bottom CTA must say Quick Ride Summons")
         rp.rideActionBtn._scripts["OnClick"](rp.rideActionBtn)
-        assert(OS.MainWindow.rideMode == "qb_list" and QBM.topBar:IsShown(), "Clicking Quick Ride Summons must open LIST/MAP topBar")
-        QBM.mapModeBtn._scripts["OnClick"](QBM.mapModeBtn)
+        assert(OS.MainWindow.rideMode == "qb_list" and QBM.listWrap:IsShown(), "Clicking Quick Ride Summons must open Quick Ride list")
+        -- Hover trap regression: hovering -> HideAll() -> SetRideMode("qb_list") must NOT leave screen blank
+        QBM.hovering = true
+        QBM.HideAll()
+        assert(QBM.hovering == false and QBM.dirty == false, "HideAll must reset hovering and dirty")
+        OS.MainWindow.SetRideMode("qb_list")
+        assert(QBM.listWrap:IsShown(), "Returning to qb_list after HideAll must show listWrap")
+        rp.modeMapBtn._scripts["OnClick"](rp.modeMapBtn)
         assert(OS.MainWindow.rideMode == "qb_map" and QBM.mapWrap:IsShown())
-        QBM.driversModeBtn._scripts["OnClick"](QBM.driversModeBtn)
+        -- Mini-Map pin combined OnEnter/OnLeave keeps hover animation
+        QBM.pins[1]._scripts["OnEnter"](QBM.pins[1])
+        assert(QBM.pins[1]._hoverGoal == 1, "Mini-Map pin OnEnter must trigger hover glow animation")
+        QBM.pins[1]._scripts["OnLeave"](QBM.pins[1])
+        assert(QBM.pins[1]._hoverGoal == 0, "Mini-Map pin OnLeave must reverse hover glow animation")
+        rp.modeListBtn._scripts["OnClick"](rp.modeListBtn)
         assert(OS.MainWindow.rideMode == "drivers")
 
         -- 4. Header Connection icon (green/orange/red) + OpenSummonReachModal per-row Fix + RunFix
@@ -2270,10 +2293,31 @@ const suites = [
 
         assert(sp.testModeBtn ~= nil, "Settings must include testModeBtn")
 
-        -- 7. Wave 2 fixes + WorldMapPins offset/OpenMapAPI/no-seats-badge/glow + Big CTA glow hover
-        assert(rp.rideActionBtn._osGlowReady == true, "Quick Ride Summons button must have glow hover")
-        assert(OS.MainWindow.panels.drive.startServiceBtn._osGlowReady == true, "Start Summon Service button must have glow hover")
-        assert(MockState.frames["OpenSummonCastButton"]._osGlowReady == true, "Mini HUD 1-button must have glow hover")
+        -- 7. Wave 2 fixes + WorldMapPins offset/OpenMapAPI/no-seats-badge/glow + Big CTA glow hover (NO square rim)
+        assert(rp.rideActionBtn._osGlowReady == true and rp.rideActionBtn._osHoverRim == nil, "Quick Ride Summons must glow with NO square outer rim")
+        assert(OS.MainWindow.panels.drive.startServiceBtn._osGlowReady == true and OS.MainWindow.panels.drive.startServiceBtn._osHoverRim == nil, "Start Summon Service must glow with NO square outer rim")
+        assert(MockState.frames["OpenSummonCastButton"]._osGlowReady == true and MockState.frames["OpenSummonCastButton"]._osHoverRim == nil, "Mini HUD 1-button must glow with NO square outer rim")
+
+        -- Driver.AcceptById auto-invites when pending; Rider auto-accepts authorized PARTY_INVITE_REQUEST
+        OS.db.driver.autoInvite = false
+        OS.Driver.Open("Orgrimmar", 50000, 3, "")
+        MockState.invited = {}
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~AccInv~Orgrimmar~50000~0~0~0.2.0", "WHISPER", "Auto Rider")
+        assert(OS.Driver.queue[1] and OS.Driver.queue[1].status == "pending")
+        assert(OS.Driver.AcceptById("AccInv") == true)
+        assert(OS.Driver.queue[1].stage == "invited" and MockState.invited[#MockState.invited] == "Auto Rider", "Manual AcceptById must auto-invite")
+        OS.Driver.Close()
+        OS.db.driver.autoInvite = true
+
+        OS.AdapterHost.ReportDriver("native", { name = "Auto Lock", dest = "Orgrimmar", price = 50000, state = "open", seats = 2, faction = "H" })
+        assert(OS.Rider.BookDriver({ name = "Auto Lock", dest = "Orgrimmar", price = 50000, state = "open", adapterId = "native" }) == true)
+        MockState.popups["PARTY_INVITE"] = {}
+        OS.FireWowEvent("PARTY_INVITE_REQUEST", "Random Guy")
+        assert(MockState.popups["PARTY_INVITE"].inviteAccepted == nil, "Unauthorized invite must NOT auto-accept")
+        OS.FireWowEvent("PARTY_INVITE_REQUEST", "Auto Lock")
+        assert(MockState.popups["PARTY_INVITE"].inviteAccepted == 1 and OS.Rider.pendingInviteFrom == nil and OS.Rider.active.stage == "invited",
+          "Authorized driver invite must auto-accept")
+        OS.Rider.Cancel()
 
         -- TestMode emits TESTMODE_CHANGED, wipes activeByChar & _testMode bounty, zeroes CastButton macrotext
         local tmEvents = 0

@@ -574,6 +574,7 @@ OS.DEFAULTS = {
     watched = {},
     activeByChar = {},
     autoLeaveOnCancel = false,
+    autoAcceptInvite = true,
     autoThank = true,
     thanksText = "Thanks for the summon!",
     maxPrice = 0,

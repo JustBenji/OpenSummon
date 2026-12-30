@@ -251,7 +251,6 @@ function Theme.AttachGlowHover(btn, opts)
   opts = type(opts) == "table" and opts or {}
   local isGold = (opts.accent == "gold")
   local glowCol = isGold and { 0.984, 0.749, 0.141 } or { 0.680, 0.360, 1.000 }
-  local rimCol = isGold and { 1.000, 0.870, 0.420 } or { 0.830, 0.620, 1.000 }
 
   local glow = MakeTex(btn, "BACKGROUND", -1)
   if glow then
@@ -260,14 +259,6 @@ function Theme.AttachGlowHover(btn, opts)
     if glow.SetVertexColor then glow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], 0.10) end
     FillRect(glow, btn, -6, 6, 6, -6)
     btn._osHoverGlow = glow
-  end
-
-  local rim = CreateFrame and CreateFrame("Frame", nil, btn, "BackdropTemplate") or nil
-  if rim then
-    rim:SetAllPoints(btn)
-    if rim.SetFrameLevel and btn.GetFrameLevel then rim:SetFrameLevel((btn:GetFrameLevel() or 1) + 1) end
-    PaintBackdrop(rim, { 0, 0, 0, 0 }, { rimCol[1], rimCol[2], rimCol[3], 0.18 })
-    btn._osHoverRim = rim
   end
 
   local hoverGoal, animT = 0, 0
@@ -287,9 +278,6 @@ function Theme.AttachGlowHover(btn, opts)
       if glow.SetVertexColor then
         glow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], btn._osDimmed and 0.04 or (0.10 + t * 0.52))
       end
-    end
-    if rim and rim.SetBackdropBorderColor then
-      rim:SetBackdropBorderColor(rimCol[1], rimCol[2], rimCol[3], btn._osDimmed and 0.08 or (0.18 + t * 0.78))
     end
     if btn.text then
       btn.text:ClearAllPoints()

@@ -844,11 +844,12 @@ local function CrewNamesForStage()
   return names
 end
 
-function Driver.AcceptById(reqId)
+function Driver.AcceptById(reqId, fromInvite)
   local entry = FindEntry(reqId)
   if not entry then
     return false
   end
+  local wasPending = (entry.status == "pending")
   entry.status = "accepted"
   entry.stage = "accepted"
   local price = entry.isQuickRide and entry.price or (OS.db and OS.db.driver and OS.db.driver.price or entry.price)
@@ -856,6 +857,10 @@ function Driver.AcceptById(reqId)
   OS.AdapterHost.SendAccept(entry.adapterId, entry.rawRider or entry.rider, entry.id, entry.price, 45)
   BroadcastQueuePositions()
   OS.Emit("DRIVER_CHANGED")
+  if wasPending and not fromInvite and not OS.InCombat() and not OS.IsRestricted()
+    and CanInviteOrManage(false) and Driver.ComputeSeats() > 0 then
+    Driver.OnInviteClicked(entry.id)
+  end
   return true
 end
 
@@ -899,7 +904,7 @@ function Driver.OnInviteClicked(reqId)
     OS.Print("Only the party/raid leader or assistant can invite riders.")
     return false, "not_leader"
   end
-  if entry.status == "pending" then Driver.AcceptById(entry.id) end
+  if entry.status == "pending" then Driver.AcceptById(entry.id, true) end
   local target = entry.rawRider or entry.rider
   if not InviteUnitSafe(target) then return false, "invite_failed" end
   Driver.pendingInvites[entry.key] = OS.Now() + INVITE_TTL
