@@ -6,8 +6,8 @@ local _, OS = ...
 local Places = {}
 OS.Places = Places
 
-local function P(k, n, kd, f, z, a)
-  return { key = k, name = n, kind = kd, faction = f, zone = z, aliases = a or {} }
+local function P(k, n, kd, _, z, a)
+  return { key = k, name = n, kind = kd, zone = z, aliases = a or {} }
 end
 
 local CATALOG = {
@@ -228,15 +228,17 @@ function Places.Normalize(text)
   return clean, clean:lower()
 end
 
-function Places.Match(query)
-  local q = NormToken(query)
+local function MatchNorm(q)
   if q == "" then
     return nil
   end
   if byToken[q] then
     return byToken[q]
   end
-  local stripped = q:gsub("^the%s+", "")
+  if not q:find(" ", 1, true) then
+    return nil
+  end
+  local stripped = StripThe(q)
   if stripped ~= q and byToken[stripped] then
     return byToken[stripped]
   end
@@ -251,22 +253,8 @@ function Places.Match(query)
   return nil
 end
 
-function Places.InZone(placeName, zoneName)
-  local p = Places.Match(placeName)
-  local zNorm = NormToken(zoneName)
-  if not p or zNorm == "" then
-    return false
-  end
-  local zp = Places.Match(zoneName)
-  local targetZone = (zp and zp.kind == "zone") and zp._nameTok or zNorm
-  local pz = p._zoneTok or ""
-  if pz ~= "" and (pz == targetZone or p._zoneStrip == StripThe(targetZone)) then
-    return true
-  end
-  if zp and zp.kind == "zone" and p.key == zp.key then
-    return true
-  end
-  return false
+function Places.Match(query)
+  return MatchNorm(NormToken(query))
 end
 
 function Places.GoesTo(driverDest, wantedDest)
@@ -274,8 +262,9 @@ function Places.GoesTo(driverDest, wantedDest)
   if w == "" then
     return true
   end
-  local dp = Places.Match(driverDest)
-  local wp = Places.Match(wantedDest)
+  local d = NormToken(driverDest)
+  local dp = MatchNorm(d)
+  local wp = MatchNorm(w)
   local dz = dp and dp._zoneTok or ""
   if dp and wp then
     if dp.key == wp.key then
@@ -295,7 +284,6 @@ function Places.GoesTo(driverDest, wantedDest)
   if dz ~= "" and (dz == w or dp._zoneStrip == StripThe(w)) then
     return true
   end
-  local d = NormToken(driverDest)
   if d == "" or #w < 3 then
     return false
   end
@@ -368,10 +356,10 @@ function Places.Current()
   if matched then
     return matched.name, matched.key
   end
-  if sub ~= "" then
-    return sub, NormToken(sub)
+  if zone ~= "" then
+    return zone, NormToken(zone)
   end
-  return zone, NormToken(zone)
+  return sub, NormToken(sub)
 end
 
 -- Cropped official Azeroth (mapID 947, U=[0.06..0.94], V=[0.10..0.88]) fallback coordinates (0..1000 top-left origin).

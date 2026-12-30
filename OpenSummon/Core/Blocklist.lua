@@ -44,6 +44,7 @@ function Block.Add(name, role, note, source)
     return false, "self"
   end
 
+  local store = GetStore()
   local wantRole = NormalizeRole(role, "both")
   local crew = OS.db and OS.db.driver and OS.db.driver.crew
   if wantRole ~= "driver" and type(crew) == "table" then
@@ -52,18 +53,19 @@ function Block.Add(name, role, note, source)
     end
   end
 
-  local store = GetStore()
   local existing = store[key]
   local finalRole = wantRole
+  local finalNote = OS.TruncUtf8(OS.Sanitize(note or ""), 80)
   local src = OS.TruncUtf8(OS.Sanitize(source or "manual"), 32)
   if type(existing) == "table" and src ~= "manual" then
     local erole = NormalizeRole(existing.role, "both")
-    if erole == "both" or (erole ~= wantRole) then finalRole = "both" end
+    if erole == "both" or erole ~= wantRole then finalRole = "both" end
+    if finalNote == "" then finalNote = OS.Str(existing.note, "") end
   end
   local entry = {
     name = display ~= "" and display or key,
     role = finalRole,
-    note = OS.TruncUtf8(OS.Sanitize(note or ""), 80),
+    note = finalNote,
     ts = OS.Epoch(),
   }
   store[key] = entry
@@ -117,29 +119,18 @@ function Block.IsBlocked(name, role)
   return erole == want
 end
 
-local function RoleMatches(erole, rf)
-  if rf == "" or rf == "all" then return true end
-  if rf == "both" then return erole == "both" end
-  if VALID_ROLES[rf] then return erole == "both" or erole == rf end
-  return false
-end
-
-function Block.List(roleFilter)
+function Block.List()
   local store = GetStore()
-  local rf = OS.Str(roleFilter, ""):lower()
   local out = {}
   for key, entry in pairs(store) do
     if type(entry) == "table" then
-      local erole = NormalizeRole(entry.role, "both")
-      if RoleMatches(erole, rf) then
-        out[#out + 1] = {
-          key = key,
-          name = OS.Str(entry.name, key),
-          role = erole,
-          note = OS.Str(entry.note, ""),
-          ts = OS.Num(entry.ts, 0),
-        }
-      end
+      out[#out + 1] = {
+        key = key,
+        name = OS.Str(entry.name, key),
+        role = NormalizeRole(entry.role, "both"),
+        note = OS.Str(entry.note, ""),
+        ts = OS.Num(entry.ts, 0),
+      }
     end
   end
   table.sort(out, function(a, b)
@@ -151,13 +142,12 @@ function Block.List(roleFilter)
   return out
 end
 
-function Block.Count(roleFilter)
+function Block.Count()
   local store = GetStore()
   if next(store) == nil then return 0 end
-  local rf = OS.Str(roleFilter, ""):lower()
   local n = 0
   for _, entry in pairs(store) do
-    if type(entry) == "table" and RoleMatches(NormalizeRole(entry.role, "both"), rf) then
+    if type(entry) == "table" then
       n = n + 1
     end
   end

@@ -1,1244 +1,939 @@
 -- OpenSummon: Engine/Rider.lua
--- Rider booking, Quick Ride with sequential fallback, persistence,
--- sender-verified lifecycle, click-only invite/summon/party/trade helpers,
--- arrival detection, and read-only trade safety.
-
 local _, OS = ...
 local Rider = {}
 OS.Rider = Rider
+local Host, Places, FS = OS.AdapterHost, OS.Places, OS.FairSort
+local floor, max, min = math.floor, math.max, math.min
 
-local ACTIVE_TTL = 600
-local RESEND_DELAY = 8
-local TIMEOUT_DELAY = 40
-local QUICKBOOK_MAX_TRIES = 3
-local QR_TIMEOUT_DELAY = 6
-local QR_MAX_TRIES = 5
+local ACTIVE_TTL, RESEND_DELAY, TIMEOUT_DELAY = 600, 8, 40
+local QUICKBOOK_MAX_TRIES, QR_TIMEOUT_DELAY, QR_MAX_TRIES = 3, 6, 5
+local FREE_QR_COOLDOWN_TTL, CANCEL_TTL, MAX_CANCELS = 600, 180, 16
+local BOUNTY_MIN_COPPER, BOUNTY_MAX_COPPER, BOUNTY_DEFAULT_COPPER = 5000, 500000, 10000
+local BOUNTY_TTL, BOUNTY_RESEND_GAP, BOUNTY_MIN_GAP, BOUNTY_MAX_SENDS = 1800, 300, 60, 6
 
-local BOUNTY_MIN_COPPER = 5000
-local BOUNTY_MAX_COPPER = 500000
-local BOUNTY_DEFAULT_COPPER = 10000
-local BOUNTY_TTL = 1800
-local BOUNTY_RESEND_GAP = 300
-local BOUNTY_MIN_GAP = 60
-local BOUNTY_MAX_SENDS = 6
+local SR = { queued = 1, accepted = 2, invited = 3, ingroup = 4, summoning = 5, portal = 6, summon_accepted = 7, arrived = 8, paid = 9, done = 10 }
+Rider.STAGE_RANK = SR
+Rider.active, Rider.pendingInviteFrom, Rider.pendingSummon, Rider.pendingSummonFrom = nil, nil, false, nil
 
-local function IsTestMode()
-  return type(OS.IsTestMode) == "function" and OS.IsTestMode() == true
+local resendTmr, timeoutTmr, arrTmr, qb = nil, nil, nil, nil
+local defLeave, cancels = false, {}
+local tr = { open = false, partner = nil, isPeer = false, wOver = false, wStr = false, offered = 0, closedAt = 0 }
+local COURTYARDS = { ["aq20"] = "aq", ["aq40"] = "aq", ["molten core"] = "brm", ["blackwing lair"] = "brm", ["blackrock depths"] = "brm", ["blackrock spire"] = "brm" }
+
+local function IsFn(f) return type(f) == "function" end
+local function PosInt(v, cap)
+  local n = max(0, floor(OS.Num(v, 0)))
+  return (cap and n > cap) and cap or n
 end
-
-Rider.STAGE_RANK = {
-  queued = 1,
-  accepted = 2,
-  invited = 3,
-  ingroup = 4,
-  summoning = 5,
-  portal = 6,
-  summon_accepted = 7,
-  arrived = 8,
-  paid = 9,
-  done = 10,
-}
-
-Rider.active = nil
-Rider.pendingInviteFrom = nil
-Rider.pendingSummon = false
-Rider.pendingSummonFrom = nil
-Rider.pendingSummonExpiresAt = 0
-
-local resendTimer = nil
-local timeoutTimer = nil
-local quickBookState = nil
-local tradeState = {
-  open = false,
-  partner = nil,
-  isPeer = false,
-  warnedOverpay = false,
-}
-
-local function StageRank(stage)
-  return Rider.STAGE_RANK[OS.Str(stage, ""):lower()] or 0
+local function Rank(s) return SR[OS.Str(s, ""):lower()] or 0 end
+local function BoolCall(fn, ...)
+  if not IsFn(fn) then return false end
+  local ok, r = pcall(fn, ...)
+  return (ok and not OS.IsSecret(r) and r) and true or false
 end
-
-local function SafeBoolCall(fn, ...)
-  if type(fn) ~= "function" then return false end
-  local ok, res = pcall(fn, ...)
-  return (ok and not OS.IsSecret(res) and res) and true or false
-end
-
-local function IsInGroupSafe() return SafeBoolCall(IsInGroup) end
-local function IsInRaidSafe() return SafeBoolCall(IsInRaid) end
-
-local function SafeZoneText()
-  if type(GetRealZoneText) == "function" then local ok, z = pcall(GetRealZoneText); if ok then return OS.Str(z, "") end end
+local function InGrp() return BoolCall(IsInGroup) end
+local function InRaid() return BoolCall(IsInRaid) end
+local function ZoneTxt()
+  if IsFn(GetRealZoneText) then local ok, z = pcall(GetRealZoneText); if ok then return OS.Str(z, "") end end
   return ""
 end
-
-local function SafeSubZoneText()
-  if type(GetSubZoneText) == "function" then local ok, sz = pcall(GetSubZoneText); if ok then return OS.Str(sz, "") end end
+local function SubZoneTxt()
+  if IsFn(GetSubZoneText) then local ok, z = pcall(GetSubZoneText); if ok then return OS.Str(z, "") end end
   return ""
 end
-
-local function SafeUnitName(unit)
-  if type(UnitName) ~= "function" then return nil, nil end
-  local ok, nm, realm = pcall(UnitName, unit)
+local function UnitNm(u)
+  if not IsFn(UnitName) then return nil, nil end
+  local ok, nm, rm = pcall(UnitName, u)
   if not ok or OS.IsSecret(nm) or type(nm) ~= "string" or nm == "" then return nil, nil end
-  return nm, (not OS.IsSecret(realm) and type(realm) == "string" and realm ~= "") and realm or nil
+  return nm, (not OS.IsSecret(rm) and type(rm) == "string" and rm ~= "") and rm or nil
 end
-
-local function MatchUnitToken(prefix, count, targetKey)
-  for i = 1, count do
-    local token = prefix .. i
-    local nm, realm = SafeUnitName(token)
-    if nm then
-      local full = realm and (nm .. "-" .. realm) or nm
-      if OS.Key(full) == targetKey or (realm == nil and OS.Key(nm) == targetKey) then return token end
-    end
+local function GrpCount()
+  local n = 40
+  if IsFn(GetNumGroupMembers) then
+    local ok, c = pcall(GetNumGroupMembers)
+    if ok and not OS.IsSecret(c) and type(c) == "number" and c > 0 and c <= 40 then n = floor(c) end
   end
-  return nil
+  return n
 end
-
-local function FindUnitInGroupByKey(targetKey)
-  if not targetKey or targetKey == "" then return nil end
-  if IsInRaidSafe() then
-    local n = 40
-    if type(GetNumGroupMembers) == "function" then
-      local ok, cnt = pcall(GetNumGroupMembers)
-      if ok and not OS.IsSecret(cnt) and type(cnt) == "number" and cnt > 0 and cnt <= 40 then n = math.floor(cnt) end
-    end
-    local tok = MatchUnitToken("raid", n, targetKey)
-    if tok then return tok end
+local function MatchUnit(pfx, cnt, key)
+  for i = 1, cnt do
+    local tok = pfx .. i
+    local nm, rm = UnitNm(tok)
+    if nm and OS.Key(rm and (nm .. "-" .. rm) or nm) == key then return tok end
   end
-  return MatchUnitToken("party", 4, targetKey)
 end
-
+local function FindGrpUnit(key)
+  if not key or key == "" then return nil end
+  if InRaid() then local t = MatchUnit("raid", GrpCount(), key); if t then return t end end
+  return MatchUnit("party", 4, key)
+end
 local function CharKey()
-  local pname, realm = OS.Key(OS.PlayerName()), OS.PlayerRealm():lower()
-  return (pname == "" and "default" or pname) .. "@" .. realm
+  local p, r = OS.Key(OS.PlayerName()), OS.PlayerRealm():lower()
+  return (p == "" and "default" or p) .. "@" .. r
 end
-
-local function ClearPendingSummon()
-  Rider.pendingSummon, Rider.pendingSummonFrom, Rider.pendingSummonExpiresAt = false, nil, 0
+local function SummonLeft()
+  local fn = (type(C_SummonInfo) == "table" and C_SummonInfo.GetSummonConfirmTimeLeft) or GetSummonConfirmTimeLeft
+  if not IsFn(fn) then return nil end
+  local ok, t = pcall(fn)
+  return (ok and not OS.IsSecret(t) and type(t) == "number") and t or nil
 end
-
-local function ClearPendingState(clearTrade)
-  Rider.pendingInviteFrom = nil
-  ClearPendingSummon()
-  if clearTrade then tradeState.isPeer = false end
+local function SummonWho()
+  local fn = (type(C_SummonInfo) == "table" and C_SummonInfo.GetSummonConfirmSummoner) or GetSummonConfirmSummoner
+  if not IsFn(fn) then return nil end
+  local ok, nm = pcall(fn)
+  return (ok and not OS.IsSecret(nm) and type(nm) == "string" and nm ~= "") and OS.CleanName(nm) or nil
 end
-
-local function CancelResendTimer()
-  if resendTimer and type(resendTimer.Cancel) == "function" then resendTimer.Cancel() end
-  resendTimer = nil
+local function ClearSummon() Rider.pendingSummon, Rider.pendingSummonFrom = false, nil end
+local function HydrateSummon()
+  local a = Rider.active
+  if not a or Rank(a.stage) >= SR.summon_accepted then return false end
+  local tl = SummonLeft()
+  if tl and tl > 0 then Rider.pendingSummon, Rider.pendingSummonFrom = true, SummonWho() or a.driver; return true end
+  return false
 end
-
-local function ClearRequestTimers()
-  CancelResendTimer()
-  if timeoutTimer and type(timeoutTimer.Cancel) == "function" then timeoutTimer.Cancel() end
-  timeoutTimer = nil
+local function ClearPending(clrTr)
+  Rider.pendingInviteFrom = nil; ClearSummon()
+  if clrTr then tr.isPeer, tr.offered = false, 0 end
 end
+local function StopResend() if resendTmr and IsFn(resendTmr.Cancel) then resendTmr.Cancel() end; resendTmr = nil end
+local function StopArrTmr() if arrTmr and IsFn(arrTmr.Cancel) then arrTmr.Cancel() end; arrTmr = nil end
+local function ClearTimers() StopResend(); if timeoutTmr and IsFn(timeoutTmr.Cancel) then timeoutTmr.Cancel() end; timeoutTmr = nil end
 
-local TryNextQuickBookCandidate, ArmRequestTimeout
+local TryNextCand, ArmTimeout, DropQbCache, CheckArrival, SaveAct, TryAutoLeave
 
-local function CopyActiveForDB(a)
-  local crewCopy = {}
-  if type(a.crewKeys) == "table" then
-    for k, v in pairs(a.crewKeys) do if v then crewCopy[k] = true end end
+local function FreeCdMap(nowE)
+  OS.EnsureDB()
+  local tbl = OS.db.rider.freeCooldown
+  if type(tbl) ~= "table" then tbl = {}; OS.db.rider.freeCooldown = tbl; return tbl, nil end
+  local soon = nil
+  for k, exp in pairs(tbl) do
+    local e = PosInt(exp)
+    if e <= nowE then tbl[k] = nil elseif not soon or e < soon then soon = e end
   end
+  return tbl, soon
+end
+local function IsFreeQr(a) return a ~= nil and a.isQuickRide == true and PosInt(a.price) == 0 end
+local function SetFreeCd(a)
+  if not IsFreeQr(a) or not a.driverKey or a.driverKey == "" then return end
+  OS.EnsureDB()
+  if type(OS.db.rider.freeCooldown) ~= "table" then OS.db.rider.freeCooldown = {} end
+  OS.db.rider.freeCooldown[a.driverKey] = OS.Epoch() + FREE_QR_COOLDOWN_TTL
+  DropQbCache()
+end
+local function ClearFreeCd(a)
+  if not a or not a.driverKey or a.driverKey == "" then return end
+  local t = OS.db and OS.db.rider and OS.db.rider.freeCooldown
+  if type(t) == "table" and t[a.driverKey] ~= nil then t[a.driverKey] = nil; DropQbCache() end
+end
+local function FreeExhausted(destOrKey)
+  DropQbCache()
+  local _, dk = Places.Normalize(destOrKey)
+  if dk ~= "" then
+    local list = Rider.GetQuickBookLocations()
+    for i = 1, #list do
+      local loc = list[i]
+      if loc.key == dk then
+        if loc.qrAvailable and not loc.qrIsFree and loc.qrPrice and loc.qrPrice > 0 then
+          OS.Print("Free Quick Ride unavailable — paid Quick Ride is " .. OS.FormatMoney(loc.qrPrice) .. " (click again to book)")
+        end
+        break
+      end
+    end
+  end
+  OS.Emit("DRIVERS_CHANGED")
+end
+local function SendCancelRec(a)
+  if not a or not a.id or not a.driverKey then return end
+  local tgt = a.rawDriver or a.driver
+  local ok = Host.SendCancel(a.adapterId, tgt, a.id) and true or false
+  local now, cnt, oldId, oldTs = OS.Now(), 0, nil, nil
+  for id, rc in pairs(cancels) do
+    if (now - rc.ts) > CANCEL_TTL then cancels[id] = nil
+    else cnt = cnt + 1; if not oldTs or rc.ts < oldTs then oldId, oldTs = id, rc.ts end end
+  end
+  if cnt >= MAX_CANCELS and oldId and not cancels[a.id] then cancels[oldId] = nil end
+  cancels[a.id] = { id = a.id, adapterId = a.adapterId, target = tgt, driverKey = a.driverKey, sent = ok, retries = 0, lastRetryAt = ok and now or 0, ts = now }
+end
+local function RetryCancel(rc, now)
+  if Host.SendCancel(rc.adapterId, rc.target, rc.id) then rc.sent, rc.retries, rc.lastRetryAt = true, rc.retries + 1, now end
+end
+local function FailActive(a, failover, wp, hs)
+  local wasFree, dest = IsFreeQr(a), a.dest
+  SetFreeCd(a); ClearTimers(); StopArrTmr()
+  Rider.active = nil; ClearPending(true); SaveAct()
+  if wp then TryAutoLeave(wp, hs) end
+  OS.Emit("RIDER_CHANGED")
+  if failover then
+    if qb then TryNextCand() elseif wasFree then FreeExhausted(dest) end
+  else
+    qb = nil; if wasFree then FreeExhausted(dest) end
+  end
+end
+
+local function CopyActive(a)
+  local crew = {}
+  if type(a.crewKeys) == "table" then for k, v in pairs(a.crewKeys) do if v then crew[k] = true end end end
   return {
     id = a.id, driver = a.driver, rawDriver = a.rawDriver or a.driver, driverKey = a.driverKey,
-    adapterId = a.adapterId, dest = a.dest, price = a.price, requestedPrice = a.requestedPrice or a.price,
+    adapterId = a.adapterId, dest = a.dest, destMapID = PosInt(a.destMapID),
+    price = a.price, requestedPrice = a.requestedPrice or a.price, maxPrice = a.maxPrice,
+    priceVerified = a.priceVerified and true or false, paid = a.paid and true or false,
     status = a.status, stage = a.stage, queuePos = a.queuePos or 0, eta = a.eta or 0,
     epochTs = a.epochTs or OS.Epoch(), expiresAt = OS.Epoch() + ACTIVE_TTL,
     resent = a.resent and true or false, arrivalSent = a.arrivalSent and true or false,
     fromZone = a.fromZone or "", fromSubZone = a.fromSubZone or "",
     payee = a.payee, stars = a.stars, rated = a.rated and true or false,
     thanked = a.thanked and true or false, isQuickRide = a.isQuickRide and true or false,
-    startedInGroup = a.startedInGroup and true or false,
-    _recorded = a._recorded and true or false, crewKeys = crewCopy,
+    startedInGroup = a.startedInGroup and true or false, _recorded = a._recorded and true or false, crewKeys = crew,
   }
 end
 
-local function SaveActive()
+SaveAct = function()
   OS.EnsureDB()
   if type(OS.db.rider.activeByChar) ~= "table" then OS.db.rider.activeByChar = {} end
   local ck = CharKey()
-  if Rider.active then
-    Rider.active.expiresAt = OS.Epoch() + ACTIVE_TTL
-    OS.db.rider.activeByChar[ck] = CopyActiveForDB(Rider.active)
-  else
-    OS.db.rider.activeByChar[ck] = nil
-  end
+  if Rider.active then Rider.active.expiresAt = OS.Epoch() + ACTIVE_TTL; OS.db.rider.activeByChar[ck] = CopyActive(Rider.active)
+  else OS.db.rider.activeByChar[ck] = nil end
 end
 
 function Rider.RestoreActive()
   OS.EnsureDB()
   if type(OS.db.rider.activeByChar) ~= "table" then OS.db.rider.activeByChar = {}; return nil end
-  local nowEpoch = OS.Epoch()
-  for k, entry in pairs(OS.db.rider.activeByChar) do
-    if type(entry) ~= "table" or nowEpoch > OS.Num(entry.expiresAt, 0) or entry.stage == "done" then
-      OS.db.rider.activeByChar[k] = nil
-    end
+  local nowE = OS.Epoch()
+  for k, e in pairs(OS.db.rider.activeByChar) do
+    if type(e) ~= "table" or nowE > OS.Num(e.expiresAt, 0) or e.stage == "done" then OS.db.rider.activeByChar[k] = nil end
   end
-  local saved = OS.db.rider.activeByChar[CharKey()]
-  if type(saved) == "table" and saved.id and saved.driverKey then
-    local lim = saved.isQuickRide and QR_TIMEOUT_DELAY or TIMEOUT_DELAY
-    local elapsed = math.max(0, nowEpoch - OS.Num(saved.epochTs, nowEpoch))
-    if saved.status == "requested" and StageRank(saved.stage) < Rider.STAGE_RANK.accepted and elapsed > lim then
-      OS.db.rider.activeByChar[CharKey()] = nil
-      return nil
-    end
-    local restored = CopyActiveForDB(saved)
-    restored.ts = OS.Now()
-    restored.expiresAt = OS.Num(saved.expiresAt, nowEpoch + ACTIVE_TTL)
-    if restored.status == "requested" and StageRank(restored.stage) >= Rider.STAGE_RANK.accepted then
-      restored.status = "accepted"
-    end
-    ClearRequestTimers()
-    Rider.active = restored
-    if restored.status == "requested" then
-      ArmRequestTimeout(restored.id, math.max(1, lim - elapsed), restored.isQuickRide)
-    end
-    OS.Emit("RIDER_CHANGED")
-    return Rider.active
+  local sv = OS.db.rider.activeByChar[CharKey()]
+  if type(sv) == "table" and sv.id and sv.driverKey then
+    local lim, el = sv.isQuickRide and QR_TIMEOUT_DELAY or TIMEOUT_DELAY, max(0, nowE - OS.Num(sv.epochTs, nowE))
+    if sv.status == "requested" and Rank(sv.stage) < SR.accepted and el > lim then OS.db.rider.activeByChar[CharKey()] = nil; return nil end
+    local r = CopyActive(sv)
+    r.ts, r.expiresAt = OS.Now(), OS.Num(sv.expiresAt, nowE + ACTIVE_TTL)
+    if r.status == "requested" and Rank(r.stage) >= SR.accepted then r.status = "accepted" end
+    ClearTimers(); Rider.active = r
+    if r.status == "requested" then ArmTimeout(r.id, max(1, lim - el), r.isQuickRide) end
+    HydrateSummon(); OS.Emit("RIDER_CHANGED"); return Rider.active
   end
   return nil
 end
 
-local function AddCrewKey(active, raw)
-  if not active or not raw then return end
+local function AddCrewKey(a, raw)
+  if not a or not raw then return end
   local k = OS.Key(raw)
-  if k == "" or k == active.driverKey then return end
-  if type(active.crewKeys) ~= "table" then active.crewKeys = {} end
-  if active.crewKeys[k] then return end
-  local count = 0
-  for _ in pairs(active.crewKeys) do count = count + 1 end
-  if count < 6 then active.crewKeys[k] = true end
+  if k == "" or k == a.driverKey then return end
+  if type(a.crewKeys) ~= "table" then a.crewKeys = {} end
+  if a.crewKeys[k] then return end
+  local n = 0; for _ in pairs(a.crewKeys) do n = n + 1 end
+  if n < 6 then a.crewKeys[k] = true end
 end
-
-local function IsAuthorizedPeer(active, nameOrKey)
-  if not active then return false end
-  local k = OS.Key(nameOrKey)
-  if k == "" then return false end
-  if k == active.driverKey then return true end
-  return type(active.crewKeys) == "table" and active.crewKeys[k] and true or false
+local function IsPeer(a, nm)
+  if not a then return false end
+  local k = OS.Key(nm)
+  return k ~= "" and (k == a.driverKey or (type(a.crewKeys) == "table" and a.crewKeys[k] and true or false))
 end
-
-local function ScanAuthorizedPrefix(active, prefix, count)
-  for i = 1, count do
-    local nm, realm = SafeUnitName(prefix .. i)
-    if nm then
-      local full = realm and (nm .. "-" .. realm) or nm
-      if IsAuthorizedPeer(active, full) then return true end
-    end
+local function ScanPeers(a, pfx, cnt)
+  for i = 1, cnt do
+    local nm, rm = UnitNm(pfx .. i)
+    if nm and IsPeer(a, rm and (nm .. "-" .. rm) or nm) then return true end
   end
   return false
 end
-
-local function IsAuthorizedPeerInGroup(active)
-  if not active or not (IsInGroupSafe() or IsInRaidSafe()) then return false end
-  if IsInRaidSafe() then
-    local n = 40
-    if type(GetNumGroupMembers) == "function" then
-      local ok, cnt = pcall(GetNumGroupMembers)
-      if ok and not OS.IsSecret(cnt) and type(cnt) == "number" and cnt > 0 and cnt <= 40 then n = math.floor(cnt) end
-    end
-    if ScanAuthorizedPrefix(active, "raid", n) then return true end
-  end
-  return ScanAuthorizedPrefix(active, "party", 4)
+local function PeerInGroup(a)
+  if not a or not (InGrp() or InRaid()) then return false end
+  if InRaid() and ScanPeers(a, "raid", GrpCount()) then return true end
+  return ScanPeers(a, "party", 4)
 end
-
-local function LeavePartySafe()
-  if IsTestMode() then
-    if OS.TestMode and type(OS.TestMode.SimulateLeave) == "function" then return OS.TestMode.SimulateLeave() end
-    OS.Print("[Test Mode] Simulated leaving party.")
-    return true
+local function DoLeaveParty()
+  if OS.IsTestMode() then
+    if OS.TestMode and IsFn(OS.TestMode.SimulateLeave) then return OS.TestMode.SimulateLeave() end
+    OS.Print("[Test Mode] Simulated leaving party."); return true
   end
   if OS.IsRestricted() then return false, "restricted" end
-  if type(C_PartyInfo) == "table" and type(C_PartyInfo.LeaveParty) == "function" then
-    return pcall(C_PartyInfo.LeaveParty) and true or false
-  elseif type(LeaveParty) == "function" then
-    return pcall(LeaveParty) and true or false
-  end
+  if type(C_PartyInfo) == "table" and IsFn(C_PartyInfo.LeaveParty) then return pcall(C_PartyInfo.LeaveParty) and true or false
+  elseif IsFn(LeaveParty) then return pcall(LeaveParty) and true or false end
   return false, "unavailable"
 end
-
-local function CancelActiveInternal(allowAutoLeave)
-  ClearRequestTimers()
-  if not Rider.active then return false end
-  local a = Rider.active
-  OS.AdapterHost.SendCancel(a.adapterId, a.rawDriver or a.driver, a.id)
-  Rider.active = nil
-  ClearPendingState(true)
-  SaveActive()
-  if allowAutoLeave and OS.db and OS.db.rider and OS.db.rider.autoLeaveOnCancel
-    and (IsInGroupSafe() or IsInRaidSafe()) then
-    LeavePartySafe()
+TryAutoLeave = function(wasPeer, hadSummon)
+  if not wasPeer or not (OS.db and OS.db.rider and OS.db.rider.autoLeaveOnCancel) or not (InGrp() or InRaid()) then return end
+  if hadSummon then
+    local cfn = (type(C_SummonInfo) == "table" and C_SummonInfo.CancelSummon) or CancelSummon
+    if IsFn(cfn) then pcall(cfn) end
+    if IsFn(StaticPopup_Hide) then pcall(StaticPopup_Hide, "CONFIRM_SUMMON") end
+    OS.After(0.2, function()
+      if not Rider.active and (InGrp() or InRaid()) then
+        local ok, err = DoLeaveParty(); if not ok and err == "restricted" then defLeave = true end
+      end
+    end)
+    return
   end
+  local ok, err = DoLeaveParty(); if not ok and err == "restricted" then defLeave = true end
+end
+local function CancelActive(autoLeave)
+  ClearTimers(); StopArrTmr()
+  local a = Rider.active
+  if not a then return false end
+  local wasPeer, hadSummon = autoLeave and PeerInGroup(a) or false, Rider.pendingSummon
+  local wasFree = IsFreeQr(a) and Rank(a.stage) < SR.arrived
+  if wasFree then SetFreeCd(a) end
+  SendCancelRec(a); Rider.active = nil; ClearPending(true); SaveAct()
+  if autoLeave then TryAutoLeave(wasPeer, hadSummon) end
   OS.Emit("RIDER_CHANGED")
+  if autoLeave and wasFree then OS.Emit("DRIVERS_CHANGED") end
   return true
 end
 
-ArmRequestTimeout = function(reqId, delay, isQr)
-  if timeoutTimer and type(timeoutTimer.Cancel) == "function" then timeoutTimer.Cancel() end
-  timeoutTimer = OS.After(delay, function()
+ArmTimeout = function(reqId, delay, isQr)
+  if timeoutTmr and IsFn(timeoutTmr.Cancel) then timeoutTmr.Cancel() end
+  timeoutTmr = OS.After(delay, function()
     local a = Rider.active
     if not a or a.id ~= reqId or a.status ~= "requested" then return end
     OS.Print(isQr and (a.driver .. " did not accept Quick Ride in time.") or (a.driver .. " did not reply within " .. TIMEOUT_DELAY .. "s."))
-    OS.AdapterHost.SendCancel(a.adapterId, a.rawDriver or a.driver, a.id)
-    Rider.active = nil
-    ClearPendingState(true)
-    SaveActive()
-    OS.Emit("RIDER_CHANGED")
-    TryNextQuickBookCandidate()
+    SendCancelRec(a); FailActive(a, true)
   end)
 end
-
-local function ArmRequestTimers(reqId, driverRef, req)
-  ClearRequestTimers()
+local function ArmTimers(reqId, ref, req)
+  ClearTimers()
   local isQr = (req and req.isQuickRide) and true or false
   if not isQr then
-    resendTimer = OS.After(RESEND_DELAY, function()
+    resendTmr = OS.After(RESEND_DELAY, function()
       local a = Rider.active
       if not a or a.id ~= reqId or a.status ~= "requested" or a.resent then return end
-      a.resent = true
-      SaveActive()
-      OS.AdapterHost.SendRequest(driverRef, req)
+      a.resent = true; SaveAct(); Host.SendRequest(ref, req)
     end)
   end
-  ArmRequestTimeout(reqId, isQr and QR_TIMEOUT_DELAY or TIMEOUT_DELAY, isQr)
+  ArmTimeout(reqId, isQr and QR_TIMEOUT_DELAY or TIMEOUT_DELAY, isQr)
 end
 
 function Rider.BookDriver(driver, internalFallback, opts)
-  if type(driver) ~= "table" or not driver.name then
-    return false, "invalid"
-  end
+  if type(driver) ~= "table" or not driver.name then return false, "invalid" end
   opts = type(opts) == "table" and opts or {}
-  if driver.readOnly then
-    OS.Print(driver.name .. " is a [Chat] listing. Use Whisper to contact manually.")
-    return false, "readonly"
-  end
-  if driver.state == "paused" then
-    return false, "paused"
-  end
-
-  local rawDriver = OS.FullName(driver.name)
-  local driverKey = OS.Key(rawDriver)
-  local selfKey = OS.Key(OS.PlayerName())
-  if driverKey == "" or (selfKey ~= "" and driverKey == selfKey) then
-    OS.Print("You cannot book yourself.")
-    return false, "self"
-  end
-
-  if OS.Block and OS.Block.IsBlocked(rawDriver, "driver") then
-    OS.Print(OS.CleanName(rawDriver) .. " is on your blocklist.")
-    return false, "blocked"
-  end
-
-  if OS.PlayerIsDead() then
-    OS.Print("Cannot book a summon while dead or ghost.")
-    return false, "dead"
-  end
-
-  if OS.InCombat() or OS.IsRestricted() then
-    OS.Print("Cannot book a summon while in combat or restricted.")
-    return false, "combat"
-  end
-
-  local inGroupNow = IsInGroupSafe() or IsInRaidSafe()
-  local startedInGroup = inGroupNow and (FindUnitInGroupByKey(driverKey) ~= nil)
-  if inGroupNow and not startedInGroup then
-    OS.Print("Leave your current group before booking a summon with another driver.")
-    return false, "in_group"
-  end
-
-  if not internalFallback then
-    quickBookState = nil
-  end
-  if Rider.active then
-    CancelActiveInternal(false)
-  end
-
+  if driver.readOnly then OS.Print(driver.name .. " is a [Chat] listing. Use Whisper to contact manually."); return false, "readonly" end
+  if driver.state == "paused" then return false, "paused" end
+  local raw = OS.FullName(driver.name)
+  local dk, sk = OS.Key(raw), OS.Key(OS.PlayerName())
+  if dk == "" or (sk ~= "" and dk == sk) then OS.Print("You cannot book yourself."); return false, "self" end
+  if OS.Block and OS.Block.IsBlocked(raw, "driver") then OS.Print(OS.CleanName(raw) .. " is on your blocklist."); return false, "blocked" end
+  if OS.PlayerIsDead() then OS.Print("Cannot book a summon while dead or ghost."); return false, "dead" end
+  if OS.InCombat() or OS.IsRestricted() then OS.Print("Cannot book a summon while in combat or restricted."); return false, "combat" end
+  local inGrp = InGrp() or InRaid()
+  local startedInGrp = inGrp and (FindGrpUnit(dk) ~= nil)
+  if inGrp and not startedInGrp then OS.Print("Leave your current group before booking a summon with another driver."); return false, "in_group" end
+  if not internalFallback then qb = nil end
+  defLeave = false
+  if Rider.active then CancelActive(false) end
   local isQr = opts.isQuickRide and true or false
-  local reqPrice = (isQr and opts.overridePrice ~= nil) and math.max(0, math.floor(OS.Num(opts.overridePrice, 0))) or math.max(0, math.floor(OS.Num(driver.price, 0)))
-  local req = {
-    id = OS.NewId(),
-    dest = driver.dest or "",
-    price = reqPrice,
-    isQuickRide = isQr,
-    note = "",
-  }
-  local ok, usedAdapter = OS.AdapterHost.SendRequest(driver, req)
-  if not ok then
-    return false, "send_failed"
-  end
-
-  local now = OS.Now()
-  local nowEpoch = OS.Epoch()
+  local reqP = PosInt((isQr and opts.overridePrice ~= nil) and opts.overridePrice or driver.price)
+  local req = { id = OS.NewId(), dest = driver.dest or "", price = reqP, isQuickRide = isQr }
+  local ok, adId = Host.SendRequest(driver, req)
+  if not ok then return false, "send_failed" end
+  local now, nowE = OS.Now(), OS.Epoch()
   Rider.active = {
-    id = req.id,
-    driver = OS.CleanName(rawDriver),
-    rawDriver = rawDriver,
-    driverKey = driverKey,
-    adapterId = usedAdapter or driver.adapterId or "native",
-    dest = req.dest,
-    price = req.price,
-    requestedPrice = req.price,
-    isQuickRide = isQr,
-    startedInGroup = startedInGroup,
-    status = "requested",
-    stage = "queued",
-    queuePos = 0,
-    eta = 0,
-    ts = now,
-    epochTs = nowEpoch,
-    expiresAt = nowEpoch + ACTIVE_TTL,
-    resent = false,
-    arrivalSent = false,
-    fromZone = SafeZoneText(),
-    fromSubZone = SafeSubZoneText(),
-    crewKeys = {},
+    id = req.id, driver = OS.CleanName(raw), rawDriver = raw, driverKey = dk,
+    adapterId = adId or driver.adapterId or "native", dest = req.dest, destMapID = PosInt(driver.mapID),
+    price = req.price, requestedPrice = req.price, maxPrice = opts.maxAcceptedPrice ~= nil and PosInt(opts.maxAcceptedPrice) or nil,
+    priceVerified = false, paid = false, isQuickRide = isQr, startedInGroup = startedInGrp,
+    status = "requested", stage = "queued", queuePos = 0, eta = 0, ts = now, epochTs = nowE, expiresAt = nowE + ACTIVE_TTL,
+    resent = false, arrivalSent = false, fromZone = ZoneTxt(), fromSubZone = SubZoneTxt(), crewKeys = {},
   }
   OS.EnsureDB()
-  if Rider.GetRideBounty and Rider.GetRideBounty() then
-    Rider.CancelRideBounty("booked")
-  end
-  SaveActive()
-  ArmRequestTimers(req.id, {
-    name = rawDriver,
-    rawName = rawDriver,
-    adapterId = Rider.active.adapterId,
-    sources = driver.sources,
-  }, req)
+  if Rider.GetRideBounty() then Rider.CancelRideBounty("booked") end
+  SaveAct()
+  ArmTimers(req.id, { name = raw, rawName = raw, adapterId = Rider.active.adapterId, sources = driver.sources }, req)
   OS.Emit("RIDER_CHANGED")
-  if IsTestMode() and OS.TestMode and type(OS.TestMode.OnRiderBook) == "function" then
-    pcall(OS.TestMode.OnRiderBook, driver, req.dest, req.price, isQr)
-  end
+  if OS.IsTestMode() and OS.TestMode and IsFn(OS.TestMode.OnRiderBook) then pcall(OS.TestMode.OnRiderBook, driver, req.dest, req.price, isQr) end
   return true, Rider.active
 end
 
-local function StartSequentialBooking(candidates, opts)
+local function StartSeqBook(cands, opts)
   opts = type(opts) == "table" and opts or {}
-  local maxTries = (opts and opts.maxTries) or QUICKBOOK_MAX_TRIES
-  local top = {}
-  for i = 1, math.min(maxTries, #candidates) do top[i] = candidates[i] end
-  if #top == 0 then quickBookState = nil; return false, "none" end
-  quickBookState = {
-    candidates = top,
-    index = 0,
-    opts = opts,
-    exactDestKey = opts.exactDestKey,
-    maxAcceptedPrice = opts.maxAcceptedPrice,
-  }
-  for i = 1, #top do
-    quickBookState.index = i
-    local ok, res = Rider.BookDriver(top[i], true, opts)
-    if ok then return true, res end
-    if res == "dead" or res == "combat" or res == "in_group" then
-      quickBookState = nil
-      return false, res
-    end
+  local maxT, maxP, isQr, pool = opts.maxTries or QUICKBOOK_MAX_TRIES, opts.maxAcceptedPrice, opts.isQuickRide and true or false, {}
+  for i = 1, #cands do
+    local c = cands[i]
+    local cp = isQr and OS.Num(opts.overridePrice, c.price) or OS.Num(c.price, 0)
+    if maxP == nil or (cp <= maxP and (isQr or maxP == 0 or cp > 0)) then pool[#pool + 1] = c end
   end
-  quickBookState = nil
+  if #pool == 0 then qb = nil; return false, "none" end
+  qb = { cands = pool, idx = 0, tries = 0, maxT = maxT, opts = opts, destKey = opts.exactDestKey, maxP = maxP }
+  for i = 1, #pool do
+    if qb.tries >= maxT then break end
+    qb.idx = i
+    local ok, res = Rider.BookDriver(pool[i], true, opts)
+    if ok then qb.tries = qb.tries + 1; return true, res end
+    if res == "dead" or res == "combat" or res == "in_group" then qb = nil; return false, res end
+  end
+  qb = nil; if opts.isFreeQr then FreeExhausted(opts.exactDestKey) end
   return false, "send_failed"
 end
 
-TryNextQuickBookCandidate = function()
-  if not quickBookState or type(quickBookState.candidates) ~= "table" then
-    return false
-  end
-  local opts = quickBookState.opts or {}
-  local maxP = quickBookState.maxAcceptedPrice
-  local exactKey = quickBookState.exactDestKey
-  local liveList = OS.AdapterHost.GetDrivers("", false)
-  local liveByKey = {}
-  for i = 1, #liveList do
-    local d = liveList[i]
-    if d then
-      local lk = OS.Key(d.key or d.name)
-      if lk ~= "" then liveByKey[lk] = d end
-    end
-  end
-  while quickBookState.index < #quickBookState.candidates do
-    quickBookState.index = quickBookState.index + 1
-    local cand = quickBookState.candidates[quickBookState.index]
-    local cKey = OS.Key(cand.key or cand.name)
-    local live = liveByKey[cKey]
-    if live and not live.readOnly and live.state == "open" then
-      local seatsFull = (live.seats ~= nil and OS.Num(live.seats, 1) <= 0)
-      local qrOk = (not opts.isQuickRide) or (live.quickRide == true and OS.Num(live.queue, 0) == 0)
-      local candPrice = opts.isQuickRide and OS.Num(opts.overridePrice, live.price) or OS.Num(live.price, 0)
-      local candKey = live.destKey
-      if not candKey or candKey == "" then _, candKey = OS.Places.Normalize(live.dest) end
-      local keyOk = (not exactKey) or (candKey == exactKey)
-      local priceOk = (maxP == nil) or (candPrice <= maxP)
-      if not seatsFull and qrOk and keyOk and priceOk then
-        local ok, res = Rider.BookDriver(live, true, opts)
-        if ok then
-          OS.Print("Trying next driver: " .. live.name .. ".")
-          return true, res
-        end
-        if res == "dead" or res == "combat" or res == "in_group" then
-          quickBookState = nil
-          return false, res
-        end
+TryNextCand = function()
+  if not qb or type(qb.cands) ~= "table" then return false end
+  local opts, maxP, dk, maxT = qb.opts or {}, qb.maxP, qb.destKey, qb.maxT or QUICKBOOK_MAX_TRIES
+  if (qb.tries or 0) >= maxT then qb = nil; if opts.isFreeQr then FreeExhausted(dk) end; return false, "exhausted" end
+  local liveList, liveByKey = Host.GetDrivers("", false), {}
+  for i = 1, #liveList do local d = liveList[i]; if d then local k = OS.Key(d.key or d.name); if k ~= "" then liveByKey[k] = d end end end
+  local nowE = OS.Epoch()
+  local freeCd = opts.isFreeQr and FreeCdMap(nowE) or nil
+  while qb.idx < #qb.cands and (qb.tries or 0) < maxT do
+    qb.idx = qb.idx + 1
+    local c = qb.cands[qb.idx]
+    local ck = OS.Key(c.key or c.name)
+    local lv = liveByKey[ck]
+    if lv and not lv.readOnly and lv.state == "open" and (lv.seats == nil or OS.Num(lv.seats, 1) > 0) then
+      local lp = PosInt(lv.price)
+      local qrOk = (not opts.isQuickRide) or (lv.quickRide == true and OS.Num(lv.queue, 0) == 0 and ((opts.isFreeQr and lp == 0 and ((freeCd and freeCd[ck]) or 0) <= nowE) or (not opts.isFreeQr and lp > 0)))
+      local cp = opts.isQuickRide and OS.Num(opts.overridePrice, lp) or lp
+      local lk = lv.destKey; if not lk or lk == "" then _, lk = Places.Normalize(lv.dest) end
+      if qrOk and (not dk or lk == dk) and (maxP == nil or (cp <= maxP and (opts.isQuickRide or maxP == 0 or cp > 0))) then
+        local ok, res = Rider.BookDriver(lv, true, opts)
+        if ok then qb.tries = (qb.tries or 0) + 1; OS.Print("Trying next driver: " .. lv.name .. "."); return true, res end
+        if res == "dead" or res == "combat" or res == "in_group" then qb = nil; return false, res end
       end
     end
   end
-  quickBookState = nil
+  qb = nil; if opts.isFreeQr then FreeExhausted(dk) end
   return false, "exhausted"
 end
 
-function Rider.QuickBook(dest)
-  OS.EnsureDB()
-  local list = OS.AdapterHost.GetDrivers(dest, false)
-  local selfKey = OS.Key(OS.PlayerName())
-  local candidates = {}
-  for i = 1, #list do
-    local d = list[i]
-    local seatsOk = (d.seats == nil) or (OS.Num(d.seats, 1) > 0)
-    if not d.readOnly and d.state == "open" and seatsOk and d.key ~= selfKey then
-      candidates[#candidates + 1] = d
-      if #candidates >= QUICKBOOK_MAX_TRIES then break end
-    end
-  end
-  return StartSequentialBooking(candidates, {})
+local qbCache = { entries = {}, count = 0 }
+local function ResetQbCache(v, h, sk, fac, ldE, cdE)
+  qbCache.ver, qbCache.hour, qbCache.selfKey, qbCache.faction, qbCache.nextLdExp, qbCache.nextFreeCdExp = v, h, sk, fac, ldE, cdE
+  qbCache.entries, qbCache.count = {}, 0
 end
+DropQbCache = function() ResetQbCache(nil, nil, nil, nil, nil, nil) end
+for _, ev in ipairs({ "DRIVERS_CHANGED", "BLOCKLIST_CHANGED", "TESTMODE_CHANGED", "DB_READY" }) do OS.On(ev, DropQbCache) end
+local function Shuffle(arr) for i = #arr, 2, -1 do local j = math.random(1, i); arr[i], arr[j] = arr[j], arr[i] end end
 
-local qbLocCache = { entries = {}, count = 0 }
-
-local function ResetQbCache(ver, hour, selfKey, faction, nextLdExp)
-  qbLocCache.ver, qbLocCache.hour, qbLocCache.selfKey = ver, hour, selfKey
-  qbLocCache.faction, qbLocCache.nextLdExp = faction, nextLdExp
-  qbLocCache.entries, qbLocCache.count = {}, 0
-end
-
-local function InvalidateQuickBookCache() ResetQbCache(nil, nil, nil, nil, nil) end
-
-for _, ev in ipairs({ "DRIVERS_CHANGED", "BLOCKLIST_CHANGED", "TESTMODE_CHANGED", "DB_READY" }) do
-  OS.On(ev, InvalidateQuickBookCache)
-end
-
-local function ShuffleInPlace(arr)
-  for i = #arr, 2, -1 do
-    local j = math.random(1, i)
-    arr[i], arr[j] = arr[j], arr[i]
-  end
-end
-
--- Grouped location summaries for Quick Book List + Mini-Azeroth Map (4-tier Quick Ride pool).
 function Rider.GetQuickBookLocations(opts)
   OS.EnsureDB()
   opts = type(opts) == "table" and opts or {}
-  local selfKey = OS.Key(OS.PlayerName())
-  local faction = OS.PlayerFaction()
+  local sk, fac = OS.Key(OS.PlayerName()), OS.PlayerFaction()
   local flt = OS.Str(opts.filter, ""):lower():match("^%s*(.-)%s*$") or ""
   local nowE, hour = OS.Epoch(), OS.CurrentHour()
-  local ver = (OS.AdapterHost and type(OS.AdapterHost.GetDriversVersion) == "function")
-    and OS.AdapterHost.GetDriversVersion() or nil
-  local cacheKey = nil
+  local ver = IsFn(Host.GetDriversVersion) and Host.GetDriversVersion() or nil
   if ver ~= nil then
-    local ldExpired = (qbLocCache.nextLdExp ~= nil and nowE >= qbLocCache.nextLdExp)
-    if qbLocCache.ver ~= ver or qbLocCache.hour ~= hour or qbLocCache.selfKey ~= selfKey
-      or qbLocCache.faction ~= faction or ldExpired then
-      ResetQbCache(ver, hour, selfKey, faction, nil)
+    if qbCache.ver ~= ver or qbCache.hour ~= hour or qbCache.selfKey ~= sk or qbCache.faction ~= fac
+      or (qbCache.nextLdExp ~= nil and nowE >= qbCache.nextLdExp)
+      or (qbCache.nextFreeCdExp ~= nil and nowE >= qbCache.nextFreeCdExp) then
+      ResetQbCache(ver, hour, sk, fac, nil, nil)
     end
-    cacheKey = flt
-    local hit = qbLocCache.entries[cacheKey]
-    if hit then return hit.list, hit.meta end
+    local hit = qbCache.entries[flt]; if hit then return hit.list, hit.meta end
   end
-  local raw = OS.AdapterHost.GetDrivers("", false)
-  local letDown = (OS.db.rider and OS.db.rider.letDown) or {}
-  local isLd = OS.FairSort.IsLetDownActive
-  local ldTtl = OS.FairSort.LETDOWN_TTL or 86400
-  local nextLdExp = nil
-  for _, ts in pairs(letDown) do
-    if isLd(ts, nowE) then
-      local exp = math.floor(OS.Num(ts, 0)) + ldTtl
-      if not nextLdExp or exp < nextLdExp then nextLdExp = exp end
-    end
+  local raw = Host.GetDrivers("", false)
+  local ld, isLd, ldTtl, nextLd = (OS.db.rider and OS.db.rider.letDown) or {}, FS.IsLetDownActive, FS.LETDOWN_TTL or 86400, nil
+  for _, ts in pairs(ld) do
+    if type(ts) == "number" and isLd(ts, nowE) then local e = floor(ts) + ldTtl + 1; if not nextLd or e < nextLd then nextLd = e end end
   end
-  local buckets, orderKeys = {}, {}
-
+  local freeCd, nextCd = FreeCdMap(nowE)
+  local buckets, keys = {}, {}
   for i = 1, #raw do
     local d = raw[i]
-    if selfKey == "" or d.key ~= selfKey then
-      local dk = d.destKey
-      local dname = d.dest
-      if not dk or dk == "" then dname, dk = OS.Places.Normalize(d.dest) end
+    if sk == "" or d.key ~= sk then
+      local dk, dn = d.destKey, d.dest
+      if not dk or dk == "" then dn, dk = Places.Normalize(d.dest) end
       if dk and dk ~= "" then
         local b = buckets[dk]
         if not b then
-          local p = OS.Places.ByKey(dk)
-          local ax, ay, cont = OS.Places.MiniMapPos(p or dk)
-          b = {
-            key = dk, name = (p and p.name) or dname or dk, zone = (p and p.zone) or "",
-            ax = ax, ay = ay, continent = cont or "?",
-            qrDrivers = {}, normal = { {}, {}, {}, {}, {} }, -- 1=free,2=queued,3=busy,4=chat,5=paused
-          }
-          buckets[dk] = b
-          orderKeys[#orderKeys + 1] = dk
+          local p = Places.ByKey(dk)
+          local ax, ay = Places.MiniMapPos(p or dk)
+          b = { key = dk, name = (p and p.name) or dn or dk, zone = (p and p.zone) or "", ax = ax, ay = ay, freeQr = {}, paidQr = {}, paidP = {}, norm = { {}, {}, {}, {}, {} } }
+          buckets[dk], keys[#keys + 1] = b, dk
         end
         local seatsOk = (d.seats == nil) or (OS.Num(d.seats, 1) > 0)
         if d.quickRide == true and not d.readOnly and d.state == "open" and seatsOk and d.queue == 0 then
-          b.qrDrivers[#b.qrDrivers + 1] = d
+          local dp = PosInt(d.price)
+          if dp == 0 then if (freeCd[d.key] or 0) <= nowE then b.freeQr[#b.freeQr + 1] = d end
+          else b.paidQr[#b.paidQr + 1] = d; b.paidP[#b.paidP + 1] = dp end
         end
-        if d.readOnly then
-          b.normal[4][#b.normal[4] + 1] = d
-        elseif d.state == "open" and seatsOk and d.queue == 0 then
-          b.normal[1][#b.normal[1] + 1] = d
-        elseif d.state == "open" and seatsOk and d.queue > 0 then
-          b.normal[2][#b.normal[2] + 1] = d
-        elseif (d.state == "open" and not seatsOk) or d.state == "busy" then
-          b.normal[3][#b.normal[3] + 1] = d
-        else
-          b.normal[5][#b.normal[5] + 1] = d
-        end
+        local t = d.readOnly and 4 or (d.state == "open" and seatsOk and (d.queue == 0 and 1 or 2)) or (((d.state == "open" and not seatsOk) or d.state == "busy") and 3) or 5
+        local nt = b.norm[t]; nt[#nt + 1] = d
       end
     end
   end
-
-  local list = {}
-  local qrHubs = 0
-  for i = 1, #orderKeys do
-    local b = buckets[orderKeys[i]]
-    -- Zero-VIP hourly rotation for Quick Ride pool (letDown last, no fav bias).
-    if #b.qrDrivers > 1 then
-      local ldMap, hashMap = {}, {}
-      for j = 1, #b.qrDrivers do
-        local dk = b.qrDrivers[j].key
-        ldMap[dk] = isLd(letDown[dk], nowE)
-        hashMap[dk] = OS.FairSort.TieHash(dk, b.key, hour)
-      end
-      table.sort(b.qrDrivers, function(x, y)
-        local lx, ly = ldMap[x.key], ldMap[y.key]
-        if lx ~= ly then return not lx end
-        local hx, hy = hashMap[x.key], hashMap[y.key]
-        if hx ~= hy then return hx < hy end
+  local list, qrHubs = {}, 0
+  for i = 1, #keys do
+    local b = buckets[keys[i]]
+    local qrD, qrN, qrP, qrFree, qrAv, paidP = {}, 0, nil, false, false, nil
+    if #b.freeQr > 0 then
+      qrD, qrN, qrP, qrFree, qrAv = b.freeQr, #b.freeQr, 0, true, true
+      if #b.paidQr > 0 then paidP = FS.QuickRidePrice(#b.paidQr, b.paidP) end
+    elseif #b.paidQr > 0 then
+      qrD, qrN = b.paidQr, #b.paidQr
+      qrP = FS.QuickRidePrice(qrN, b.paidP); qrAv = (qrP ~= nil)
+    end
+    if qrN > 1 then
+      local lm, hm = {}, {}
+      for j = 1, qrN do local dk = qrD[j].key; lm[dk] = isLd(ld[dk], nowE); hm[dk] = FS.TieHash(dk, b.key, hour) end
+      table.sort(qrD, function(x, y)
+        local lx, ly = lm[x.key], lm[y.key]; if lx ~= ly then return not lx end
+        local hx, hy = hm[x.key], hm[y.key]; if hx ~= hy then return hx < hy end
         return x.key < y.key
       end)
     end
-    local qrCount = #b.qrDrivers
-    local qrPrice = OS.FairSort.QuickRidePrice(qrCount)
-    local qrAvail = (qrCount > 0)
-    local nWinTier, nWin = nil, nil
-    for t = 1, 5 do
-      if #b.normal[t] > 0 then nWinTier = t; nWin = b.normal[t]; break end
-    end
-    if qrAvail or nWin then
-      local matchFlt = (flt == "")
-        or b.name:lower():find(flt, 1, true) ~= nil
-        or b.key:lower():find(flt, 1, true) ~= nil
-        or b.zone:lower():find(flt, 1, true) ~= nil
-      if matchFlt then
-        local availTier = qrAvail and 1 or (nWinTier + 1)
+    local nTier, nWin = nil, nil
+    for t = 1, 5 do if #b.norm[t] > 0 then nTier, nWin = t, b.norm[t]; break end end
+    if qrAv or nWin then
+      if flt == "" or b.name:lower():find(flt, 1, true) or b.key:lower():find(flt, 1, true) or b.zone:lower():find(flt, 1, true) then
         local nTop = nWin and nWin[1] or nil
-        local nBookPrice = nTop and nTop.price or 0
-        local openBook = #b.normal[1] + #b.normal[2]
-        local minQ = 0
-        if openBook > 0 then
+        local nBP, openB, minQ = nTop and nTop.price or 0, #b.norm[1] + #b.norm[2], 0
+        if openB > 0 then
           minQ = 999
-          for t = 1, 2 do
-            for j = 1, #b.normal[t] do
-              local qv = OS.Num(b.normal[t][j].queue, 0)
-              if qv < minQ then minQ = qv end
-            end
-          end
+          for t = 1, 2 do for j = 1, #b.norm[t] do local qv = OS.Num(b.norm[t][j].queue, 0); if qv < minQ then minQ = qv end end end
         end
-        local winList = qrAvail and b.qrDrivers or nWin
-        local allPen = true
-        for j = 1, #winList do
-          if not isLd(letDown[winList[j].key], nowE) then allPen = false; break end
-        end
-        if qrAvail then qrHubs = qrHubs + 1 end
+        local wl, allP = qrAv and qrD or nWin, true
+        for j = 1, #wl do if not isLd(ld[wl[j].key], nowE) then allP = false; break end end
+        if qrAv then qrHubs = qrHubs + 1 end
         list[#list + 1] = {
-          key = b.key, name = b.name, zone = b.zone, continent = b.continent,
-          ax = b.ax, ay = b.ay,
-          availTier = availTier,
-          qrAvailable = qrAvail, qrCount = qrCount, qrPrice = qrPrice, qrDrivers = b.qrDrivers,
-          normalWinTier = nWinTier, normalTopDriver = nTop,
-          normalBookPrice = nBookPrice,
-          freeCount = qrAvail and qrCount or #b.normal[1],
-          queuedCount = #b.normal[2], busyCount = #b.normal[3],
-          chatCount = #b.normal[4], pausedCount = #b.normal[5],
-          openBookableCount = openBook, minQueue = minQ,
-          displayPrice = qrAvail and qrPrice or nBookPrice,
-          allPenalized = allPen,
-          canBookNormal = (nWinTier == 1 or nWinTier == 2),
-          drivers = winList,
+          key = b.key, name = b.name, ax = b.ax, ay = b.ay, availTier = qrAv and 1 or (nTier + 1),
+          qrAvailable = qrAv, qrCount = qrN, qrPrice = qrP, qrIsFree = qrFree, paidQrPrice = paidP, qrDrivers = qrD,
+          normalWinTier = nTier, normalTopDriver = nTop, normalBookPrice = nBP,
+          freeCount = qrAv and qrN or #b.norm[1], queuedCount = #b.norm[2], busyCount = #b.norm[3], chatCount = #b.norm[4], pausedCount = #b.norm[5],
+          openBookableCount = openB, minQueue = minQ, displayPrice = qrAv and qrP or nBP,
+          allPenalized = allP, canBookNormal = (nTier == 1 or nTier == 2), drivers = wl,
         }
       end
     end
   end
-  local sorted = OS.FairSort.SortLocations(list)
-  local meta = {
-    totalLocations = #sorted, qrLocations = qrHubs,
-  }
+  local sorted, meta = FS.SortLocations(list), { totalLocations = #list, qrLocations = qrHubs }
   if ver ~= nil then
-    local postVer = OS.AdapterHost.GetDriversVersion()
-    if postVer ~= nil then
-      if qbLocCache.ver ~= postVer or qbLocCache.hour ~= hour or qbLocCache.selfKey ~= selfKey
-        or qbLocCache.faction ~= faction or qbLocCache.count >= 16 then
-        ResetQbCache(postVer, hour, selfKey, faction, nextLdExp)
-      else
-        qbLocCache.nextLdExp = nextLdExp
-      end
-      qbLocCache.entries[cacheKey] = { list = sorted, meta = meta }
-      qbLocCache.count = qbLocCache.count + 1
+    local pv = Host.GetDriversVersion()
+    if pv ~= nil then
+      if qbCache.ver ~= pv or qbCache.hour ~= hour or qbCache.selfKey ~= sk or qbCache.faction ~= fac or qbCache.count >= 16 then
+        ResetQbCache(pv, hour, sk, fac, nextLd, nextCd)
+      else qbCache.nextLdExp, qbCache.nextFreeCdExp = nextLd, nextCd end
+      qbCache.entries[flt], qbCache.count = { list = sorted, meta = meta }, qbCache.count + 1
     end
   end
   return sorted, meta
 end
 
 function Rider.QuickRideLocation(destKey, shownQrPrice)
-  local list = Rider.GetQuickBookLocations()
-  local loc = nil
+  local list, loc = Rider.GetQuickBookLocations(), nil
   for i = 1, #list do if list[i].key == destKey then loc = list[i]; break end end
   if not loc or not loc.qrAvailable then
-    OS.Print("No Quick Ride available for " .. OS.Str(destKey, "location") .. ".")
-    OS.Emit("DRIVERS_CHANGED")
-    return false, "no_quickride"
+    OS.Print("No Quick Ride available for " .. OS.Str(destKey, "location") .. "."); OS.Emit("DRIVERS_CHANGED"); return false, "no_quickride"
   end
   if shownQrPrice ~= nil and loc.qrPrice > shownQrPrice then
-    OS.Print("Quick Ride price changed to " .. OS.FormatMoney(loc.qrPrice) .. " — click again to confirm.")
-    OS.Emit("DRIVERS_CHANGED")
-    return false, "price_changed", loc.qrPrice
+    OS.Print("Quick Ride price changed to " .. OS.FormatMoney(loc.qrPrice, "Free") .. " — click again to confirm.")
+    OS.Emit("DRIVERS_CHANGED"); return false, "price_changed", loc.qrPrice
   end
   OS.EnsureDB()
-  local letDown = (OS.db.rider and OS.db.rider.letDown) or {}
-  local isLd, nowE = OS.FairSort.IsLetDownActive, OS.Epoch()
-  local clean, penalized, src = {}, {}, loc.qrDrivers or {}
-  for i = 1, #src do
-    local d = src[i]
-    if isLd(letDown[d.key], nowE) then
-      penalized[#penalized + 1] = d
-    else
-      clean[#clean + 1] = d
-    end
-  end
-  ShuffleInPlace(clean)
-  ShuffleInPlace(penalized)
-  local pool = {}
-  for i = 1, #clean do pool[#pool + 1] = clean[i] end
-  for i = 1, #penalized do pool[#pool + 1] = penalized[i] end
-  local okQr, resQr = StartSequentialBooking(pool, {
-    exactDestKey = destKey, overridePrice = loc.qrPrice, maxAcceptedPrice = loc.qrPrice,
-    isQuickRide = true, maxTries = QR_MAX_TRIES,
-  })
-  if okQr and Rider.GetRideBounty and Rider.GetRideBounty() then Rider.CancelRideBounty("booked") end
-  return okQr, resQr
+  local ld, isLd, nowE = (OS.db.rider and OS.db.rider.letDown) or {}, FS.IsLetDownActive, OS.Epoch()
+  local cln, pen, src, pool = {}, {}, loc.qrDrivers or {}, {}
+  for i = 1, #src do local d = src[i]; if isLd(ld[d.key], nowE) then pen[#pen + 1] = d else cln[#cln + 1] = d end end
+  Shuffle(cln); Shuffle(pen)
+  for i = 1, #cln do pool[#pool + 1] = cln[i] end
+  for i = 1, #pen do pool[#pool + 1] = pen[i] end
+  return StartSeqBook(pool, { exactDestKey = destKey, overridePrice = loc.qrPrice, maxAcceptedPrice = loc.qrPrice, isQuickRide = true, isFreeQr = loc.qrIsFree, maxTries = QR_MAX_TRIES })
 end
 
 function Rider.QuickBookLocation(destKey, shownPrice)
   OS.EnsureDB()
-  local raw = OS.AdapterHost.GetDrivers("", false)
-  local selfKey = OS.Key(OS.PlayerName())
-  local cands = {}
+  local raw, sk, cands, qC = Host.GetDrivers("", false), OS.Key(OS.PlayerName()), {}, {}
   for i = 1, #raw do
     local d = raw[i]
-    local dk = d.destKey
-    if not dk or dk == "" then _, dk = OS.Places.Normalize(d.dest) end
-    local seatsOk = (d.seats == nil) or (OS.Num(d.seats, 1) > 0)
-    if dk == destKey and not d.readOnly and d.state == "open" and seatsOk and d.key ~= selfKey then
-      cands[#cands + 1] = d
+    local dk = d.destKey; if not dk or dk == "" then _, dk = Places.Normalize(d.dest) end
+    if dk == destKey and not d.readOnly and d.state == "open" and (d.seats == nil or OS.Num(d.seats, 1) > 0) and d.key ~= sk then
+      if OS.Num(d.queue, 0) == 0 then cands[#cands + 1] = d else qC[#qC + 1] = d end
     end
   end
-  if #cands == 0 then
-    OS.Emit("DRIVERS_CHANGED")
-    return false, "none"
-  end
+  for i = 1, #qC do cands[#cands + 1] = qC[i] end
+  if #cands == 0 then OS.Emit("DRIVERS_CHANGED"); return false, "none" end
   local top = cands[1]
   if shownPrice ~= nil and top.price > shownPrice then
     OS.Print("Price changed to " .. OS.FormatMoney(top.price) .. " — click again to confirm.")
-    OS.Emit("DRIVERS_CHANGED")
-    return false, "price_changed", top.price
+    OS.Emit("DRIVERS_CHANGED"); return false, "price_changed", top.price
   end
-  local okQb, resQb = StartSequentialBooking(cands, {
-    exactDestKey = destKey,
-    maxAcceptedPrice = top.price,
-    isQuickRide = false,
-  })
-  if okQb and Rider.GetRideBounty and Rider.GetRideBounty() then
-    Rider.CancelRideBounty("booked")
-  end
-  return okQb, resQb
+  return StartSeqBook(cands, { exactDestKey = destKey, maxAcceptedPrice = top.price, isQuickRide = false })
 end
 
-function Rider.Cancel()
-  quickBookState = nil
-  return CancelActiveInternal(true)
-end
-
--- Post-arrival ride dismissal (does not send cancel C once arrived).
+function Rider.Cancel() qb = nil; return CancelActive(true) end
 function Rider.EndRide()
   if not Rider.active then return false end
-  if StageRank(Rider.active.stage) < Rider.STAGE_RANK.arrived then return Rider.Cancel() end
-  quickBookState = nil
-  ClearRequestTimers()
-  Rider.active = nil
-  ClearPendingState(true)
-  SaveActive()
-  OS.Emit("RIDER_CHANGED")
+  if Rank(Rider.active.stage) < SR.arrived then return Rider.Cancel() end
+  qb = nil; ClearTimers(); StopArrTmr(); Rider.active = nil; ClearPending(true); SaveAct(); OS.Emit("RIDER_CHANGED")
   return true
 end
 
--- Must only be called from a real user click.
-function Rider.LeavePartyClicked()
-  if IsTestMode() then return LeavePartySafe() end
-  if not (IsInGroupSafe() or IsInRaidSafe()) then return false, "not_in_group" end
-  return LeavePartySafe()
-end
-
--- Click-only safe trade opener with active driver or listed crew.
 function Rider.OpenTradeWithDriver()
-  if not Rider.active then return false, "no_active" end
-  if IsTestMode() then
-    if OS.TestMode and type(OS.TestMode.SimulateTrade) == "function" then
-      return OS.TestMode.SimulateTrade(Rider.active.rawDriver or Rider.active.driver)
-    end
-    OS.Print("[Test Mode] Simulated opening trade with " .. OS.Str(Rider.active.driver, "driver") .. " (" .. OS.FormatMoney(Rider.active.price) .. ").")
-    return true
+  local a = Rider.active
+  if not a then return false, "no_active" end
+  if OS.IsTestMode() then
+    if OS.TestMode and IsFn(OS.TestMode.SimulateTrade) then return OS.TestMode.SimulateTrade(a.rawDriver or a.driver) end
+    OS.Print("[Test Mode] Simulated opening trade with " .. OS.Str(a.driver, "driver") .. " (" .. OS.FormatMoney(a.price, a.isQuickRide and "Free" or nil) .. ")."); return true
   end
   if OS.InCombat() or OS.IsRestricted() then OS.Print("Cannot open trade during combat."); return false, "combat" end
-  local unit = (Rider.active.payee and Rider.active.payee ~= "") and FindUnitInGroupByKey(OS.Key(Rider.active.payee)) or nil
-  if not unit then unit = FindUnitInGroupByKey(Rider.active.driverKey) end
-  if not unit and type(Rider.active.crewKeys) == "table" then
-    for k, on in pairs(Rider.active.crewKeys) do
-      if on then unit = FindUnitInGroupByKey(k); if unit then break end end
-    end
+  local u = (a.payee and a.payee ~= "") and FindGrpUnit(OS.Key(a.payee)) or FindGrpUnit(a.driverKey)
+  if not u and type(a.crewKeys) == "table" then for k, on in pairs(a.crewKeys) do if on then u = FindGrpUnit(k); if u then break end end end end
+  if not u then OS.Print(a.driver .. " is not in your party or raid."); return false, "not_in_group" end
+  if IsFn(CheckInteractDistance) then
+    local ok, near = pcall(CheckInteractDistance, u, 2)
+    if not ok or OS.IsSecret(near) or not near then OS.Print(a.driver .. " is too far away to trade."); return false, "out_of_range" end
   end
-  if not unit then OS.Print(Rider.active.driver .. " is not in your party or raid."); return false, "not_in_group" end
-  if type(CheckInteractDistance) == "function" then
-    local okDist, inRange = pcall(CheckInteractDistance, unit, 2)
-    if not okDist or OS.IsSecret(inRange) or not inRange then
-      OS.Print(Rider.active.driver .. " is too far away to trade.")
-      return false, "out_of_range"
-    end
-  end
-  if type(InitiateTrade) ~= "function" then return false, "unavailable" end
-  if not pcall(InitiateTrade, unit) then return false, "trade_failed" end
+  if not IsFn(InitiateTrade) then return false, "unavailable" end
+  if not pcall(InitiateTrade, u) then return false, "trade_failed" end
   return true
 end
 
--- Must only be called from a real user click.
 function Rider.AcceptPendingInvite()
   if not Rider.pendingInviteFrom then return false, "no_invite" end
-  if IsTestMode() then
-    if OS.TestMode and type(OS.TestMode.SimulateAccept) == "function" then OS.TestMode.SimulateAccept()
+  if OS.IsTestMode() then
+    if OS.TestMode and IsFn(OS.TestMode.SimulateAccept) then OS.TestMode.SimulateAccept()
     else OS.Print("[Test Mode] Simulated accepting invite from " .. OS.Str(Rider.pendingInviteFrom, "driver") .. ".") end
-    Rider.pendingInviteFrom = nil
-    OS.Emit("RIDER_CHANGED")
-    return true
+    Rider.pendingInviteFrom = nil; OS.Emit("RIDER_CHANGED"); return true
   end
   if OS.IsRestricted() then return false, "restricted" end
-  if type(AcceptGroup) ~= "function" then return false, "unavailable" end
+  if not IsFn(AcceptGroup) then return false, "unavailable" end
   if not pcall(AcceptGroup) then return false, "failed" end
-  if type(StaticPopup_FindVisible) == "function" then
-    local okDlg, dialog = pcall(StaticPopup_FindVisible, "PARTY_INVITE")
-    if okDlg and type(dialog) == "table" then dialog.inviteAccepted = 1 end
-  end
-  if type(StaticPopup_Hide) == "function" then pcall(StaticPopup_Hide, "PARTY_INVITE") end
+  if IsFn(StaticPopup_FindVisible) then local ok, dlg = pcall(StaticPopup_FindVisible, "PARTY_INVITE"); if ok and type(dlg) == "table" then dlg.inviteAccepted = 1 end end
+  if IsFn(StaticPopup_Hide) then pcall(StaticPopup_Hide, "PARTY_INVITE") end
   Rider.pendingInviteFrom = nil
-  if Rider.active and StageRank(Rider.active.stage) < Rider.STAGE_RANK.invited then Rider.active.stage = "invited"; SaveActive() end
+  if Rider.active and Rank(Rider.active.stage) < SR.invited then Rider.active.stage = "invited"; SaveAct() end
+  OS.Emit("RIDER_CHANGED"); return true
+end
+
+local function OnSummonOk()
+  local a = Rider.active
+  if not a or not Rider.pendingSummon then return end
+  ClearSummon()
+  a.fromMapID, a.fromX, a.fromY = Places.Coords()
+  Host.SendSummonAccepted(a.adapterId, a.rawDriver or a.driver, a.id)
+  if Rank(a.stage) < SR.summon_accepted then a.stage = a.paid and "paid" or "summon_accepted" end
+  SaveAct(); StopArrTmr()
+  local rid = a.id
+  arrTmr = OS.After(3, function()
+    arrTmr = nil
+    local c = Rider.active
+    if not c or c.id ~= rid or c.arrivalSent or Rank(c.stage) < SR.summon_accepted then return end
+    local mv, cm, cx, cy = false, Places.Coords()
+    if cm > 0 and c.fromMapID and c.fromMapID > 0 then
+      local dx, dy = cx - OS.Num(c.fromX, 0), cy - OS.Num(c.fromY, 0)
+      if cm ~= c.fromMapID or (dx * dx + dy * dy) >= 0.0004 then mv = true end
+    end
+    if not mv and IsFn(CheckInteractDistance) then
+      local u = FindGrpUnit(c.driverKey)
+      if u then local ok, nr = pcall(CheckInteractDistance, u, 2); if ok and not OS.IsSecret(nr) and nr then mv = true end end
+    end
+    if mv then CheckArrival("INTRA_SUBZONE") end
+  end)
   OS.Emit("RIDER_CHANGED")
-  return true
 end
 
-local function GetSummonTimeLeftSafe()
-  local fn = (type(C_SummonInfo) == "table" and C_SummonInfo.GetSummonConfirmTimeLeft) or GetSummonConfirmTimeLeft
-  if type(fn) ~= "function" then return nil end
-  local ok, t = pcall(fn)
-  return (ok and not OS.IsSecret(t) and type(t) == "number") and t or nil
+if IsFn(hooksecurefunc) then
+  if type(C_SummonInfo) == "table" and IsFn(C_SummonInfo.ConfirmSummon) then pcall(hooksecurefunc, C_SummonInfo, "ConfirmSummon", OnSummonOk) end
+  if IsFn(ConfirmSummon) then pcall(hooksecurefunc, "ConfirmSummon", OnSummonOk) end
 end
 
-local function GetSummonSummonerSafe()
-  local fn = (type(C_SummonInfo) == "table" and C_SummonInfo.GetSummonConfirmSummoner) or GetSummonConfirmSummoner
-  if type(fn) ~= "function" then return nil end
-  local ok, nm = pcall(fn)
-  return (ok and not OS.IsSecret(nm) and type(nm) == "string" and nm ~= "") and OS.CleanName(nm) or nil
-end
-
--- Must only be called from a real user click.
 function Rider.AcceptPendingSummon()
   if not Rider.pendingSummon then return false, "no_summon" end
-  if IsTestMode() then
-    if OS.TestMode and type(OS.TestMode.SimulateSummon) == "function" then OS.TestMode.SimulateSummon()
+  if OS.IsTestMode() then
+    if OS.TestMode and IsFn(OS.TestMode.SimulateSummon) then OS.TestMode.SimulateSummon()
     else OS.Print("[Test Mode] Simulated accepting summon to " .. OS.Str(Rider.active and Rider.active.dest, "destination") .. ".") end
-    ClearPendingSummon()
-    if Rider.active then SaveActive() end
-    OS.Emit("RIDER_CHANGED")
-    return true
+    ClearSummon(); if Rider.active then SaveAct() end; OS.Emit("RIDER_CHANGED"); return true
   end
   if OS.IsRestricted() then return false, "restricted" end
-  local timeLeft = GetSummonTimeLeftSafe()
-  if timeLeft ~= nil and timeLeft <= 0 then ClearPendingSummon(); OS.Emit("RIDER_CHANGED"); return false, "expired" end
+  local tl = SummonLeft()
+  if tl ~= nil and tl <= 0 then ClearSummon(); OS.Emit("RIDER_CHANGED"); return false, "expired" end
   local fn = (type(C_SummonInfo) == "table" and C_SummonInfo.ConfirmSummon) or ConfirmSummon
-  if type(fn) ~= "function" then return false, "unavailable" end
+  if not IsFn(fn) then return false, "unavailable" end
   if not pcall(fn) then return false, "failed" end
-  if type(StaticPopup_Hide) == "function" then pcall(StaticPopup_Hide, "CONFIRM_SUMMON") end
-  ClearPendingSummon()
-  if Rider.active then
-    OS.AdapterHost.SendSummonAccepted(Rider.active.adapterId, Rider.active.rawDriver or Rider.active.driver, Rider.active.id)
-    if StageRank(Rider.active.stage) < Rider.STAGE_RANK.summon_accepted then Rider.active.stage = "summon_accepted" end
-    SaveActive()
-  end
-  OS.Emit("RIDER_CHANGED")
-  return true
-end
-
-local function ToggleMapFlag(mapName, key)
-  OS.EnsureDB()
-  local tbl = OS.db.rider[mapName]
-  if not tbl then
-    tbl = {}
-    OS.db.rider[mapName] = tbl
-  end
-  if tbl[key] then tbl[key] = nil; return false end
-  tbl[key] = true
-  return true
+  if IsFn(StaticPopup_Hide) then pcall(StaticPopup_Hide, "CONFIRM_SUMMON") end
+  OnSummonOk(); return true
 end
 
 function Rider.ToggleFav(name)
-  local k = OS.Key(name)
-  if k == "" then return false end
-  local res = ToggleMapFlag("favs", k)
-  OS.Emit("DRIVERS_CHANGED")
-  return res
-end
-
-function Rider.ToggleLetDown(name)
-  local k = OS.Key(name)
-  if k == "" then return false end
+  local k = OS.Key(name); if k == "" then return false end
   OS.EnsureDB()
-  local tbl = OS.db.rider.letDown
-  if type(tbl) ~= "table" then tbl = {}; OS.db.rider.letDown = tbl end
-  if tbl[k] then tbl[k] = nil; OS.Emit("DRIVERS_CHANGED"); return false end
-  tbl[k] = OS.Epoch()
-  OS.Emit("DRIVERS_CHANGED")
-  return true
+  local t = OS.db.rider.favs; if type(t) ~= "table" then t = {}; OS.db.rider.favs = t end
+  local r = not t[k]; t[k] = r and true or nil; OS.Emit("DRIVERS_CHANGED"); return r
 end
-
+function Rider.ToggleLetDown(name)
+  local k = OS.Key(name); if k == "" then return false end
+  OS.EnsureDB()
+  local t = OS.db.rider.letDown; if type(t) ~= "table" then t = {}; OS.db.rider.letDown = t end
+  if t[k] then t[k] = nil; OS.Emit("DRIVERS_CHANGED"); return false end
+  t[k] = OS.Epoch(); OS.Emit("DRIVERS_CHANGED"); return true
+end
 function Rider.ClearLetDown(name)
   OS.EnsureDB()
-  local tbl = OS.db.rider.letDown
-  if type(tbl) ~= "table" then return false end
+  local t = OS.db.rider.letDown; if type(t) ~= "table" then return false end
   if name == nil then OS.db.rider.letDown = {}; OS.Emit("DRIVERS_CHANGED"); return true end
-  local k = OS.Key(name)
-  if k ~= "" and tbl[k] then tbl[k] = nil; OS.Emit("DRIVERS_CHANGED"); return true end
+  local k = OS.Key(name); if k ~= "" and t[k] then t[k] = nil; OS.Emit("DRIVERS_CHANGED"); return true end
   return false
 end
 
-function Rider.DemandGaps()
-  OS.EnsureDB()
-  local demand = OS.AdapterHost.GetDemand()
-  local drivers = OS.AdapterHost.GetDrivers("", true)
-  local openByPlace = {}
-  for i = 1, #drivers do
-    local d = drivers[i]
-    -- Exclude readOnly [Chat] rows from marking a destination as covered/open.
-    if d.state == "open" and not d.readOnly then
-      local pk = d.destKey or (OS.Places.Match(d.dest) and OS.Places.Match(d.dest).key) or OS.Str(d.dest, ""):lower()
-      openByPlace[pk] = (openByPlace[pk] or 0) + 1
-    end
-  end
+OS.On("DB_READY", function() Rider.RestoreActive() end)
 
-  local seen = {}
-  local gaps = {}
-  for i = 1, #demand do
-    local item = demand[i]
-    seen[item.key] = true
-    local openCount = openByPlace[item.key] or 0
-    if openCount == 0 then
-      gaps[#gaps + 1] = {
-        name = item.name,
-        key = item.key,
-        demand = item.count,
-        open = openCount,
-        watched = OS.db.rider.watched[item.key] and true or false,
-      }
-    end
-  end
-  for key, on in pairs(OS.db.rider.watched or {}) do
-    local p = OS.Places.ByKey(key)
-    -- Skip stale unknown/short watched tokens (e.g. "th") when demand == 0.
-    if on and p and not seen[key] and (openByPlace[key] or 0) == 0 then
-      gaps[#gaps + 1] = { name = p.name, key = key, demand = 0, open = 0, watched = true }
-    end
-  end
-  table.sort(gaps, function(a, b)
-    if a.demand ~= b.demand then
-      return a.demand > b.demand
-    end
-    return a.key < b.key
-  end)
-  return gaps
-end
-
--- Restore persisted active ride once SavedVariables are migrated & ready.
-OS.On("DB_READY", function()
-  Rider.RestoreActive()
+OS.On("DRIVER_UNREACHABLE", function(rawName)
+  local a = Rider.active
+  if not a or a.status ~= "requested" then return end
+  local k = OS.Key(rawName); if k == "" or k ~= a.driverKey then return end
+  OS.Print(a.driver .. " is offline or unreachable."); FailActive(a, true)
 end)
 
--- Ride events from AdapterHost (strictly sender-verified against active.driverKey).
-OS.On("RIDE_EVENT", function(evt)
-  if not Rider.active or type(evt) ~= "table" or evt.id ~= Rider.active.id then return end
-  local a = Rider.active
-  local fromKey = OS.Key(evt.from)
-  if fromKey == "" or fromKey ~= a.driverKey then return end
+OS.RegisterEvent("PLAYER_REGEN_ENABLED", function()
+  local now = OS.Now()
+  for id, rc in pairs(cancels) do
+    if (now - rc.ts) > CANCEL_TTL then cancels[id] = nil
+    elseif not rc.sent and rc.retries < 3 and not OS.IsRestricted() then RetryCancel(rc, now) end
+  end
+  if defLeave then
+    defLeave = false
+    if not Rider.active and (InGrp() or InRaid()) and not OS.IsRestricted() then DoLeaveParty() end
+  end
+end)
 
+OS.On("RIDE_EVENT", function(evt)
+  if type(evt) ~= "table" then return end
+  if not Rider.active or evt.id ~= Rider.active.id then
+    if (evt.kind == "A" or evt.kind == "P" or evt.kind == "S") and evt.id and cancels[evt.id] then
+      local rc, now = cancels[evt.id], OS.Now()
+      if (now - rc.ts) > CANCEL_TTL then cancels[evt.id] = nil
+      elseif OS.Key(evt.from) == rc.driverKey and rc.retries < 3 and (now - rc.lastRetryAt) >= 5 then RetryCancel(rc, now) end
+    end
+    return
+  end
+  local a = Rider.active
+  local fk = OS.Key(evt.from)
+  if fk == "" or fk ~= a.driverKey then return end
   if evt.kind == "A" then
-    local acceptedPrice = math.max(0, math.floor(OS.Num(evt.price, 0)))
-    local reqPrice = math.max(0, math.floor(OS.Num(a.requestedPrice, a.price)))
-    if reqPrice > 0 and acceptedPrice > reqPrice then
-      OS.Print("Warning: " .. a.driver .. " quoted " .. OS.FormatMoney(acceptedPrice)
-        .. " (higher than allowed). Request cancelled.")
-      OS.AdapterHost.SendCancel(a.adapterId, a.rawDriver or a.driver, a.id)
-      ClearRequestTimers(); Rider.active = nil; SaveActive(); OS.Emit("RIDER_CHANGED")
-      TryNextQuickBookCandidate()
-      return
+    if a.priceVerified or a.status == "done" or Rank(a.stage) >= SR.arrived then return end
+    local ap, rp = PosInt(evt.price, 999999999), PosInt(a.requestedPrice ~= nil and a.requestedPrice or a.price)
+    local cap = (a.maxPrice ~= nil) and PosInt(a.maxPrice) or rp
+    if (cap > 0 or a.isQuickRide) and ap > cap then
+      OS.Print("Warning: " .. a.driver .. " quoted " .. OS.FormatMoney(ap) .. " (higher than allowed). Request cancelled.")
+      local wp, hs = PeerInGroup(a), Rider.pendingSummon
+      SendCancelRec(a)
+      if IsFn(StaticPopup_Hide) then pcall(StaticPopup_Hide, "PARTY_INVITE") end
+      FailActive(a, true, wp, hs); return
     end
-    ClearRequestTimers(); quickBookState = nil; a.status = "accepted"
-    if StageRank(a.stage) < Rider.STAGE_RANK.accepted then a.stage = "accepted" end
-    if a.startedInGroup and IsAuthorizedPeerInGroup(a) and StageRank(a.stage) < Rider.STAGE_RANK.ingroup then
-      a.stage = "ingroup"
-    end
-    if acceptedPrice > 0 then a.price = acceptedPrice end
-    a.eta = math.max(0, math.floor(OS.Num(evt.eta, 0)))
-    SaveActive()
-    OS.Print(a.driver .. " accepted your ride (" .. OS.FormatMoney(a.price) .. ").")
+    ClearTimers(); qb = nil; a.status = "accepted"; a.priceVerified = true
+    if Rank(a.stage) < SR.accepted then a.stage = "accepted" end
+    if a.startedInGroup and PeerInGroup(a) and Rank(a.stage) < SR.ingroup then a.stage = "ingroup" end
+    if ap > 0 then a.price = ap end
+    a.eta = PosInt(evt.eta, 3600); SaveAct()
+    OS.Print(a.driver .. " accepted your ride (" .. OS.FormatMoney(a.price, a.isQuickRide and "Free" or nil) .. ").")
   elseif evt.kind == "N" then
-    if StageRank(a.stage) >= Rider.STAGE_RANK.summoning then return end
-    local wasRequested = (a.status == "requested")
-    local reason = OS.Str(evt.reason, "busy")
-    ClearRequestTimers()
+    local reason = OS.Sanitize(evt.reason, 32); if reason == "" then reason = "busy" end
+    local rk = Rank(a.stage)
+    if reason == "kicked" then if rk >= SR.arrived then return end
+    else
+      if rk >= SR.summoning then return end
+      if reason == "closed" and (rk >= SR.invited or Rider.pendingInviteFrom ~= nil or PeerInGroup(a)) then return end
+    end
+    local wasReq = (a.status == "requested")
+    if wasReq and reason == "closed" and IsFn(Host.List) then
+      local ads = Host.List()
+      for i = 1, #ads do local ad = ads[i]; if ad and Host.IsEnabled(ad.id) and not ad.readOnly then Host.RemoveDriver(ad.id, a.rawDriver or a.driver) end end
+    end
     OS.Print(a.driver .. " declined: " .. reason .. ".")
-    Rider.active = nil; ClearPendingState(true)
-    SaveActive(); OS.Emit("RIDER_CHANGED")
-    if wasRequested and reason ~= "kicked" then
-      TryNextQuickBookCandidate()
-    else
-      quickBookState = nil
-    end
-    return
+    FailActive(a, wasReq and reason ~= "kicked"); return
   elseif evt.kind == "C" then
-    local wasRequested = (a.status == "requested")
-    ClearRequestTimers()
-    OS.Print(a.driver .. " cancelled the ride.")
-    OS.PlayAlert("cancel")
-    Rider.active = nil; ClearPendingState(true)
-    SaveActive(); OS.Emit("RIDER_CHANGED")
-    if wasRequested then
-      TryNextQuickBookCandidate()
-    else
-      quickBookState = nil
-    end
-    return
+    if Rank(a.stage) >= SR.arrived then return end
+    OS.Print(a.driver .. " cancelled the ride."); OS.PlayAlert("cancel")
+    FailActive(a, a.status == "requested"); return
   elseif evt.kind == "P" then
-    if a.status == "requested" then CancelResendTimer() end
-    a.queuePos = math.max(0, math.floor(OS.Num(evt.pos, 0)))
-    a.eta = math.max(0, math.floor(OS.Num(evt.eta, 0)))
-    SaveActive()
+    if a.status == "requested" then StopResend() end
+    a.queuePos, a.eta = PosInt(evt.pos, 99), PosInt(evt.eta, 3600); SaveAct()
   elseif evt.kind == "S" then
     if evt.payee and evt.payee ~= "" then a.payee = OS.CleanName(evt.payee); AddCrewKey(a, evt.payee) end
     if type(evt.crew) == "table" then for i = 1, #evt.crew do AddCrewKey(a, evt.crew[i]) end
     elseif type(evt.crew) == "string" and evt.crew ~= "" then AddCrewKey(a, evt.crew) end
-    local nextStage = OS.Str(evt.stage, ""):lower()
-    if nextStage == "done" then
-      ClearRequestTimers(); quickBookState = nil
-      if StageRank(a.stage) >= Rider.STAGE_RANK.arrived and not a._recorded and OS.RecordRide then
-        a._recorded = true; OS.RecordRide(a)
-      end
-      a.stage, a.status = "done", "done"
-      ClearPendingState(true)
-      OS.Print("Summon completed with " .. a.driver .. " — rate below or click Finish.")
-      SaveActive()
-    elseif nextStage == "failed" then
-      a.stage = "failed"; ClearPendingSummon(); SaveActive()
-      OS.Print("Summon failed with " .. a.driver .. ".")
-    elseif nextStage ~= "" then
-      local nextRank = StageRank(nextStage)
-      if nextRank > 0 then
-        if nextRank >= Rider.STAGE_RANK.accepted then
-          if a.status == "requested" then
-            ClearRequestTimers()
-            a.status = "accepted"
-          end
-          quickBookState = nil
+    local ns = OS.Str(evt.stage, ""):lower()
+    if ns == "done" then
+      ClearTimers(); StopArrTmr(); qb = nil; ClearFreeCd(a)
+      if Rank(a.stage) >= SR.arrived and not a._recorded and OS.RecordRide then a._recorded = true; OS.RecordRide() end
+      a.stage, a.status = "done", "done"; ClearPending(true)
+      OS.Print("Summon completed with " .. a.driver .. " — rate below or click Finish."); SaveAct()
+    elseif ns == "failed" then
+      if Rank(a.stage) >= SR.arrived then return end
+      a.stage = "failed"; StopArrTmr(); ClearSummon(); SaveAct(); OS.Print("Summon failed with " .. a.driver .. ".")
+    elseif ns ~= "" then
+      local nr = Rank(ns)
+      if nr > 0 then
+        if nr >= SR.accepted then
+          if a.status == "requested" then ClearTimers(); a.status = "accepted" end
+          if nr >= SR.ingroup then qb = nil end
         end
-        if nextRank >= StageRank(a.stage) or StageRank(a.stage) == 0 then a.stage = nextStage end
-        SaveActive()
+        if ns == "arrived" then ClearFreeCd(a) end
+        local cr = Rank(a.stage)
+        if nr >= cr or cr == 0 or ((ns == "summoning" or ns == "portal") and cr < SR.arrived) then
+          a.stage = (a.paid and (ns == "summon_accepted" or ns == "arrived")) and "paid" or ns
+        end
+        SaveAct()
       end
     end
   end
   OS.Emit("RIDER_CHANGED")
 end)
 
--- Party invite & summon prompt events.
 OS.RegisterEvent("PARTY_INVITE_REQUEST", function(_, sender)
   if OS.IsSecret(sender) then return end
-  local clean = OS.CleanName(sender)
-  if Rider.active and IsAuthorizedPeer(Rider.active, sender) then
-    ClearRequestTimers()
-    quickBookState = nil
-    if Rider.active.status == "requested" then Rider.active.status = "accepted"; SaveActive() end
-    Rider.pendingInviteFrom = clean
-    OS.PlayAlert("invite")
-    OS.EnsureDB()
-    local autoOk = (OS.db.rider and OS.db.rider.autoAcceptInvite ~= false)
-      and not IsInGroupSafe() and not IsInRaidSafe() and not OS.InCombat() and not OS.IsRestricted()
-    if autoOk and Rider.AcceptPendingInvite() then
-      OS.Print("Auto-accepted invite from " .. clean .. ".")
-      return
-    end
-    OS.Print("Invite received from " .. clean .. ". Click Accept Invite in OpenSummon.")
-    OS.Emit("RIDER_CHANGED")
+  local cln = OS.CleanName(sender)
+  if Rider.active and Rider.active.stage ~= "done" and IsPeer(Rider.active, sender) then
+    ClearTimers()
+    if Rider.active.status == "requested" then Rider.active.status = "accepted"; SaveAct() end
+    Rider.pendingInviteFrom = cln; OS.PlayAlert("invite"); OS.EnsureDB()
+    if (OS.db.rider and OS.db.rider.autoAcceptInvite ~= false) and not InGrp() and not InRaid() and not OS.InCombat() and not OS.IsRestricted()
+      and Rider.AcceptPendingInvite() then OS.Print("Auto-accepted invite from " .. cln .. "."); return end
+    OS.Print("Invite received from " .. cln .. ". Click Accept Invite in OpenSummon."); OS.Emit("RIDER_CHANGED")
   end
 end)
-
-OS.RegisterEvent("PARTY_INVITE_CANCEL", function()
-  if Rider.pendingInviteFrom then Rider.pendingInviteFrom = nil; OS.Emit("RIDER_CHANGED") end
-end)
+OS.RegisterEvent("PARTY_INVITE_CANCEL", function() if Rider.pendingInviteFrom then Rider.pendingInviteFrom = nil; OS.Emit("RIDER_CHANGED") end end)
 
 OS.RegisterEvent("GROUP_ROSTER_UPDATE", function()
   local a = Rider.active
-  if a and IsAuthorizedPeerInGroup(a) then
-    if a.status == "requested" and a.startedInGroup then return end
-    local changed = false
-    if a.status == "requested" then
-      ClearRequestTimers()
-      quickBookState = nil
-      a.status = "accepted"
-      changed = true
+  if a then
+    local rk = Rank(a.stage)
+    if (a.status == "requested" or rk < SR.ingroup or Rider.pendingInviteFrom ~= nil) and PeerInGroup(a) then
+      if a.status == "requested" and a.startedInGroup then return end
+      local ch = false
+      if a.status == "requested" then ClearTimers(); qb = nil; a.status = "accepted"; ch = true end
+      if Rider.pendingInviteFrom ~= nil then Rider.pendingInviteFrom = nil; ch = true end
+      if a.stage ~= "failed" and rk < SR.ingroup then a.stage = "ingroup"; qb = nil; ch = true end
+      if ch then SaveAct(); OS.Emit("RIDER_CHANGED") end
+      return
     end
-    Rider.pendingInviteFrom = nil
-    if StageRank(a.stage) < Rider.STAGE_RANK.ingroup then
-      a.stage = "ingroup"
-      changed = true
-    end
-    if changed then SaveActive() end
-    OS.Emit("RIDER_CHANGED")
-    return
+    if rk >= SR.ingroup and rk < SR.summon_accepted and not InGrp() and not InRaid() then FailActive(a, false); return end
   end
-  if Rider.pendingInviteFrom and (IsInGroupSafe() or IsInRaidSafe()) then
-    Rider.pendingInviteFrom = nil; OS.Emit("RIDER_CHANGED")
-  end
+  if Rider.pendingInviteFrom and (InGrp() or InRaid()) then Rider.pendingInviteFrom = nil; OS.Emit("RIDER_CHANGED") end
 end)
 
 OS.RegisterEvent("CONFIRM_SUMMON", function()
-  if not Rider.active then return end
-  local summoner, timeLeft = GetSummonSummonerSafe(), GetSummonTimeLeftSafe()
-  Rider.pendingSummon = true
-  Rider.pendingSummonFrom = summoner or Rider.active.driver
-  Rider.pendingSummonExpiresAt = (timeLeft and timeLeft > 0) and (OS.Now() + timeLeft) or 0
+  if not Rider.active or Rank(Rider.active.stage) >= SR.arrived then return end
+  Rider.pendingSummon, Rider.pendingSummonFrom = true, SummonWho() or Rider.active.driver
   OS.PlayAlert("summon")
   OS.Print("Summon ready from " .. Rider.pendingSummonFrom .. "! Click Accept Summon to port to " .. Rider.active.dest .. ".")
   OS.Emit("RIDER_CHANGED")
 end)
-
 OS.RegisterEvent("CANCEL_SUMMON", function()
-  if Rider.pendingSummon then ClearPendingSummon(); OS.Emit("RIDER_CHANGED") end
+  if not Rider.pendingSummon then return end
+  ClearSummon()
+  if Rider.active and Rider.active.stage == "portal" then Rider.active.stage = "ingroup"; SaveAct() end
+  OS.Emit("RIDER_CHANGED")
 end)
 
--- Arrival detection: requires summon_accepted (or arrived), guarded by arrivalSent.
-local function CheckArrival(event)
+local function NormZone(s)
+  local t = OS.Str(s, ""):gsub("\226\128\153", "'"):lower():gsub("['`]", ""):gsub("[%c%p]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
+  return (t:gsub("^the%s+", ""))
+end
+
+CheckArrival = function(ev)
   local a = Rider.active
-  if not a or a.arrivalSent or StageRank(a.stage) < Rider.STAGE_RANK.summon_accepted then return end
-  local curZone, curSubZone, zoneName = SafeZoneText(), SafeSubZoneText(), OS.Places.Current()
-  local dest = OS.Str(a.dest, "")
-  if zoneName == "" or dest == "" or (not OS.Places.GoesTo(zoneName, dest) and not OS.Places.GoesTo(dest, zoneName)) then return end
-  if event ~= "PLAYER_ENTERING_WORLD" and a.fromZone and a.fromZone ~= ""
-    and curZone == a.fromZone and curSubZone == (a.fromSubZone or "") then return end
-  a.arrivalSent = true
-  if StageRank(a.stage) < Rider.STAGE_RANK.arrived then a.stage = "arrived" end
-  if math.floor(OS.Num(a.price, 0)) <= 0 and not a._recorded and OS.RecordRide then
-    a._recorded = true; OS.RecordRide(a)
+  if not a or a.arrivalSent or Rank(a.stage) < SR.summon_accepted then return end
+  local cz, csz, zn, dest = ZoneTxt(), SubZoneTxt(), Places.Current(), OS.Str(a.dest, "")
+  if dest == "" then return end
+  local ok = (zn ~= "" and (Places.GoesTo(zn, dest) or Places.GoesTo(dest, zn)))
+    or (csz ~= "" and (Places.GoesTo(csz, dest) or Places.GoesTo(dest, csz)))
+  if not ok then
+    local dp, sm = Places.Match(dest), csz ~= "" and Places.Match(csz) or nil
+    local dc, sc = dp and COURTYARDS[dp.key] or nil, sm and COURTYARDS[sm.key] or nil
+    local sameC = (dc ~= nil and dc == sc)
+    local clash = (sm ~= nil and dp ~= nil and sm.key ~= dp.key and not sameC)
+    if sameC then ok = true
+    elseif not clash then
+      if cz ~= "" then
+        if Places.GoesTo(cz, dest) or Places.GoesTo(dest, cz) then ok = true
+        elseif dp and (dp.kind == "dungeon" or dp.kind == "raid") then
+          local nz = NormZone(cz)
+          if (dp._zoneStrip ~= "" and nz == dp._zoneStrip) or (dc == "brm" and (nz == "blackrock mountain" or nz == "searing gorge")) then ok = true end
+        end
+      end
+      if not ok and a.destMapID and a.destMapID > 0 then local cm = Places.Coords(); if cm > 0 and cm == a.destMapID then ok = true end end
+    end
   end
-  SaveActive()
-  OS.AdapterHost.SendLanded(a.adapterId, a.rawDriver or a.driver, a.id)
-  OS.PlayAlert("arrived")
-  OS.Print("Arrived at " .. a.dest .. "! Remember to pay " .. OS.FormatMoney(a.price) .. " manually via trade.")
+  if not ok then return end
+  if ev ~= "PLAYER_ENTERING_WORLD" and ev ~= "INTRA_SUBZONE" and a.fromZone and a.fromZone ~= "" and cz == a.fromZone and csz == (a.fromSubZone or "") then return end
+  StopArrTmr(); a.arrivalSent = true; ClearFreeCd(a)
+  if a.paid and Rank(a.stage) < SR.paid then a.stage = "paid" elseif Rank(a.stage) < SR.arrived then a.stage = "arrived" end
+  if (PosInt(a.price) <= 0 or a.stage == "paid") and not a._recorded and OS.RecordRide then a._recorded = true; OS.RecordRide() end
+  SaveAct(); Host.SendLanded(a.adapterId, a.rawDriver or a.driver, a.id); OS.PlayAlert("arrived")
+  OS.Print("Arrived at " .. a.dest .. "! Remember to pay " .. OS.FormatMoney(a.price, a.isQuickRide and "Free" or nil) .. " manually via trade.")
   OS.Emit("RIDER_CHANGED")
 end
-
-for _, ev in ipairs({ "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "PLAYER_ENTERING_WORLD" }) do
-  OS.RegisterEvent(ev, CheckArrival)
-end
-
--- Read-only rider trade safety (zero automatic trade or money calls).
-local function CheckRiderOverpay()
-  if not tradeState.open or tradeState.warnedOverpay or not Rider.active then return end
-  local price = math.max(0, math.floor(OS.Num(Rider.active.price, 0)))
-  if price <= 0 or type(GetPlayerTradeMoney) ~= "function" then return end
-  local ok, offered = pcall(GetPlayerTradeMoney)
-  if not ok or OS.IsSecret(offered) then return end
-  local copper = math.max(0, math.floor(OS.Num(offered, 0)))
-  if copper >= price * 3 then
-    tradeState.warnedOverpay = true
-    OS.Print("Warning: You are offering " .. OS.FormatMoney(copper)
-      .. " — 3x or more above the agreed " .. OS.FormatMoney(price) .. "!")
-  end
-end
-
-OS.RegisterEvent("TRADE_SHOW", function()
-  tradeState.open, tradeState.partner, tradeState.isPeer, tradeState.warnedOverpay = false, nil, false, false
-  local a = Rider.active
-  if not a then return end
-  local nm, realm = SafeUnitName("NPC")
-  local full = nm and (realm and (nm .. "-" .. realm) or nm) or ""
-  local clean, key = OS.CleanName(full), OS.Key(full)
-  local isPeer = (key ~= "" and IsAuthorizedPeer(a, full))
-  tradeState.open, tradeState.partner, tradeState.isPeer = true, (clean ~= "" and clean or "unknown player"), isPeer
-  if not isPeer then
-    OS.Print("Warning: Trading " .. tradeState.partner .. ", who is NOT your driver (" .. a.driver .. ") or listed crew!")
-  else
-    OS.Print("Trade opened with " .. tradeState.partner .. ". Agreed price: " .. OS.FormatMoney(a.price) .. " (pay manually).")
-  end
+for _, ev in ipairs({ "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS" }) do OS.RegisterEvent(ev, CheckArrival) end
+OS.RegisterEvent("PLAYER_ENTERING_WORLD", function()
+  local w = Rider.pendingSummon; if HydrateSummon() and not w then OS.Emit("RIDER_CHANGED") end
+  CheckArrival("PLAYER_ENTERING_WORLD")
 end)
 
-for _, ev in ipairs({ "TRADE_MONEY_CHANGED", "PLAYER_TRADE_MONEY", "TRADE_ACCEPT_UPDATE" }) do
-  OS.RegisterEvent(ev, CheckRiderOverpay)
+local function ResetTrade() tr.open, tr.partner, tr.isPeer, tr.wOver, tr.wStr, tr.offered, tr.closedAt = false, nil, false, false, false, 0, 0 end
+local function IsUnkNpc(nm)
+  if not nm or nm == "" then return true end
+  local u = OS.Plain(_G.UNKNOWNOBJECT)
+  return (type(u) == "string" and u ~= "" and nm == u) or nm == "Unknown"
 end
-OS.RegisterEvent("TRADE_CLOSED", function() tradeState.open = false end)
-
-OS.RegisterEvent("UI_INFO_MESSAGE", function(_, arg1, arg2)
-  local completeMsg = OS.Plain(_G.ERR_TRADE_COMPLETE)
-  if type(completeMsg) ~= "string" or completeMsg == "" then
-    completeMsg = "Trade complete."
-  end
-  local msgText = nil
-  if type(arg2) == "string" and not OS.IsSecret(arg2) then
-    msgText = arg2
-  elseif type(arg1) == "string" and not OS.IsSecret(arg1) then
-    msgText = arg1
-  end
-  if msgText == completeMsg and Rider.active and tradeState.isPeer then
-    if StageRank(Rider.active.stage) < Rider.STAGE_RANK.paid then
-      Rider.active.stage = "paid"
-      if not Rider.active._recorded and OS.RecordRide then
-        Rider.active._recorded = true
-        OS.RecordRide(Rider.active)
-      end
-      SaveActive()
-      OS.Print("Payment trade completed with " .. (tradeState.partner or Rider.active.driver) .. ".")
-      OS.Emit("RIDER_CHANGED")
+local function ResolveTrade()
+  local a = Rider.active
+  if not a or not tr.open or tr.partner ~= nil then return end
+  local nm, rm = UnitNm("NPC")
+  if IsUnkNpc(nm) then
+    nm, rm = nil, nil
+    local tf = _G.TradeFrameRecipientNameText
+    if type(tf) == "table" and IsFn(tf.GetText) then
+      local ok, txt = pcall(tf.GetText, tf)
+      if ok and not OS.IsSecret(txt) and type(txt) == "string" and not IsUnkNpc(txt) then nm = txt end
     end
+  end
+  if not nm then return end
+  local full = rm and (nm .. "-" .. rm) or nm
+  local cln, key = OS.CleanName(full), OS.Key(full)
+  if key == "" then return end
+  local peer = IsPeer(a, full)
+  tr.partner, tr.isPeer = cln, peer
+  if not peer then
+    if not tr.wStr then tr.wStr = true; OS.Print("Warning: Trading " .. cln .. ", who is NOT your driver (" .. a.driver .. ") or listed crew!") end
+  else
+    OS.Print("Trade opened with " .. cln .. ". Agreed price: " .. OS.FormatMoney(a.price, a.isQuickRide and "Free" or nil) .. " (pay manually).")
+  end
+end
+local function ReadTradeMoney()
+  if not IsFn(GetPlayerTradeMoney) then return nil end
+  local ok, c = pcall(GetPlayerTradeMoney)
+  return (ok and not OS.IsSecret(c)) and PosInt(c) or nil
+end
+local function CheckOverpay()
+  if not tr.open or not Rider.active then return end
+  ResolveTrade()
+  if not tr.isPeer then return end
+  local c = ReadTradeMoney(); if c ~= nil then tr.offered = c end
+  if tr.wOver or c == nil then return end
+  local p = PosInt(Rider.active.price, 999999999)
+  if p > 0 and c >= p * 3 then
+    tr.wOver = true
+    OS.Print("Warning: You are offering " .. OS.FormatMoney(c) .. " — 3x or more above the agreed " .. OS.FormatMoney(p) .. "!")
+  end
+end
+OS.RegisterEvent("TRADE_SHOW", function() ResetTrade(); if Rider.active then tr.open = true; ResolveTrade() end end)
+for _, ev in ipairs({ "TRADE_MONEY_CHANGED", "PLAYER_TRADE_MONEY", "TRADE_ACCEPT_UPDATE", "TRADE_TARGET_ITEM_CHANGED" }) do OS.RegisterEvent(ev, CheckOverpay) end
+OS.RegisterEvent("TRADE_CLOSED", function() if tr.open then local c = ReadTradeMoney(); if c and c > 0 then tr.offered = c end end; tr.open, tr.closedAt = false, OS.Now() end)
+OS.RegisterEvent("TRADE_REQUEST_CANCEL", ResetTrade)
+OS.RegisterEvent("UI_INFO_MESSAGE", function(_, a1, a2)
+  local cm = OS.Plain(_G.ERR_TRADE_COMPLETE); if type(cm) ~= "string" or cm == "" then cm = "Trade complete." end
+  local txt = (type(a2) == "string" and not OS.IsSecret(a2)) and a2 or ((type(a1) == "string" and not OS.IsSecret(a1)) and a1 or nil)
+  if txt ~= cm or not Rider.active then return end
+  if tr.open then ResolveTrade(); local c = ReadTradeMoney(); if c ~= nil then tr.offered = c end end
+  if not tr.isPeer or not (tr.open or (tr.closedAt > 0 and (OS.Now() - tr.closedAt) <= 5)) then return end
+  local a = Rider.active
+  local due, off, prt = PosInt(a.price, 999999999), PosInt(tr.offered), tr.partner or a.driver
+  tr.isPeer, tr.offered, tr.closedAt = false, 0, 0
+  if due <= 0 or off >= due then
+    a.paid = true
+    if Rank(a.stage) >= SR.summon_accepted then
+      if Rank(a.stage) < SR.paid then
+        a.stage = "paid"
+        if not a._recorded and OS.RecordRide then a._recorded = true; OS.RecordRide() end
+        SaveAct(); OS.Print("Payment trade completed with " .. prt .. "."); OS.Emit("RIDER_CHANGED")
+      end
+    else SaveAct(); OS.Emit("RIDER_CHANGED") end
   end
 end)
 
 function Rider.RateActive(stars)
-  local a = Rider.active
-  local st = math.floor(OS.Num(stars, 0))
+  local a, st = Rider.active, floor(OS.Num(stars, 0))
   if not a or a.rated or st < 1 or st > 5 then return false end
-  a.stars = st
-  a.rated = true
-  if OS.RecordRating then OS.RecordRating(a.rawDriver or a.driver, st, "given") end
-  if OS.UpdateRideStars then OS.UpdateRideStars(a.id, st) end
-  if OS.AdapterHost and OS.AdapterHost.SendRating then
-    OS.AdapterHost.SendRating(a.adapterId, a.rawDriver or a.driver, a.id, st)
-  end
-  SaveActive()
-  OS.Print("Rated " .. a.driver .. " " .. st .. "/5 stars (saved locally).")
-  OS.Emit("RIDER_CHANGED")
-  return true
+  a.stars, a.rated = st, true
+  if Host.SendRating then Host.SendRating(a.adapterId, a.rawDriver or a.driver, a.id, st) end
+  SaveAct(); OS.Print("Rated " .. a.driver .. " " .. st .. "/5 stars (saved locally)."); OS.Emit("RIDER_CHANGED"); return true
 end
 
 function Rider.ThankAndLeave()
@@ -1246,250 +941,122 @@ function Rider.ThankAndLeave()
   if not a then return false end
   OS.EnsureDB()
   if OS.db.rider.autoThank ~= false and not a.thanked then
-    local chat = OS.AdapterHost and OS.AdapterHost.Get("chat")
+    local chat = Host.Get("chat")
     if chat and chat.SendWhisperSafe then
-      local tpl = OS.Str(OS.db.rider.thanksText, "Thanks for the summon!")
-      local msg = OS.FormatTemplate(tpl, { driver = a.driver, dest = a.dest, price = a.price }, 180)
-      if msg ~= "" then
-        local okW = chat.SendWhisperSafe(a.rawDriver or a.driver, msg)
-        if okW then a.thanked = true end
-      end
+      local msg = OS.FormatTemplate(OS.Str(OS.db.rider.thanksText, "Thanks for the summon!"), { driver = a.driver, dest = a.dest, price = a.price }, 180)
+      if msg ~= "" and chat.SendWhisperSafe(a.rawDriver or a.driver, msg) then a.thanked = true end
     end
   end
-  if IsTestMode() then
-    LeavePartySafe()
-  elseif IsInGroupSafe() or IsInRaidSafe() then
-    local okL, errL = Rider.LeavePartyClicked()
-    if not okL and errL == "restricted" then
-      OS.Print("Finish combat before leaving party.")
-      SaveActive()
-      OS.Emit("RIDER_CHANGED")
-      return false, "restricted"
-    end
+  if OS.IsTestMode() then DoLeaveParty()
+  elseif InGrp() or InRaid() then
+    local ok, err = DoLeaveParty()
+    if not ok and err == "restricted" then OS.Print("Finish combat before leaving party."); SaveAct(); OS.Emit("RIDER_CHANGED"); return false, "restricted" end
   end
-  if StageRank(a.stage) >= Rider.STAGE_RANK.arrived and not a._recorded and OS.RecordRide then
-    a._recorded = true
-    OS.RecordRide(a)
-  end
-  Rider.EndRide()
-  OS.Emit("RIDER_CHANGED")
-  return true
+  if Rank(a.stage) >= SR.arrived and not a._recorded and OS.RecordRide then a._recorded = true; OS.RecordRide() end
+  Rider.EndRide(); return true
 end
 
--- Ride Request / Bounty (30m TTL, 5m re-sends up to 6 sends, min 60s gap).
-local function HasOpenDriverForPlace(placeOrKey)
-  if not OS.AdapterHost or type(OS.AdapterHost.GetDrivers) ~= "function" then
-    return false
-  end
-  local _, targetKey = OS.Places.Normalize(placeOrKey)
-  if targetKey == "" then
-    return false
-  end
-  local selfKey = OS.Key(OS.PlayerName())
-  local list = OS.AdapterHost.GetDrivers("", false)
-  for i = 1, #list do
-    local d = list[i]
-    local seatsOk = (d.seats == nil) or (OS.Num(d.seats, 1) > 0)
-    if not d.readOnly and d.state == "open" and seatsOk and d.key ~= selfKey then
-      local dk = d.destKey
-      if not dk or dk == "" then _, dk = OS.Places.Normalize(d.dest) end
-      if dk == targetKey or OS.Places.GoesTo(d.dest, placeOrKey) then
-        return true
-      end
-    end
-  end
-  return false
-end
+local function HasOpenDriver(pk) return IsFn(Host.HasOpenDriverFor) and Host.HasOpenDriverFor(pk) and true or false end
 
 function Rider.GetRideBounty()
   OS.EnsureDB()
   local b = OS.db.rider and OS.db.rider.bounty
-  if type(b) ~= "table" or OS.Str(b.place, "") == "" then
-    return nil
-  end
-  local nowEpoch = OS.Epoch()
-  local at = math.floor(OS.Num(b.at, 0))
-  local elapsed = math.max(0, nowEpoch - at)
-  if at <= 0 or elapsed >= BOUNTY_TTL then
-    OS.db.rider.bounty = nil
-    OS.Emit("DEMAND_CHANGED")
-    return nil
-  end
-  b.minsLeft = math.max(1, math.ceil((BOUNTY_TTL - elapsed) / 60))
+  if type(b) ~= "table" or OS.Str(b.place, "") == "" then return nil end
+  if (b.charKey and b.charKey ~= CharKey()) or (b.faction and b.faction ~= OS.PlayerFaction()) then return nil end
+  local nowE, at = OS.Epoch(), floor(OS.Num(b.at, 0))
+  local el = max(0, nowE - at)
+  if at <= 0 or el >= BOUNTY_TTL then OS.db.rider.bounty = nil; OS.Emit("DEMAND_CHANGED"); return nil end
+  b.minsLeft = max(1, math.ceil((BOUNTY_TTL - el) / 60))
   return b
 end
 
 function Rider.CancelRideBounty(reason)
   OS.EnsureDB()
-  local b = OS.db.rider and OS.db.rider.bounty
-  if type(b) ~= "table" or OS.Str(b.place, "") == "" then
-    if OS.db.rider then OS.db.rider.bounty = nil end
+  local b = Rider.GetRideBounty()
+  if not b then
+    local rb = OS.db.rider and OS.db.rider.bounty
+    if rb ~= nil and (type(rb) ~= "table" or OS.Str(rb.place, "") == "") then OS.db.rider.bounty = nil end
     return false
   end
-  local place = OS.Sanitize(b.place, 32)
-  local prevSends = math.floor(OS.Num(b.sends, 0))
-  if prevSends > 0 and not IsTestMode() and not b._testMode then
-    local prevLastAt = math.floor(OS.Num(b.lastAt, 0))
-    if prevLastAt > math.floor(OS.Num(OS.db.rider.lastBountySentAt, 0)) then
-      OS.db.rider.lastBountySentAt = prevLastAt
-    end
+  local place, ps = OS.Sanitize(b.place, 32), PosInt(b.sends)
+  if ps > 0 and not OS.IsTestMode() and not b._testMode then
+    local pl = PosInt(b.lastAt); if pl > PosInt(OS.db.rider.lastBountySentAt) then OS.db.rider.lastBountySentAt = pl end
   end
   OS.db.rider.bounty = nil
-  if prevSends > 0 then
-    if IsTestMode() then
-      OS.Print("[Test Mode] Cancelled ride request for " .. place .. ".")
-    elseif OS.AdapterHost and type(OS.AdapterHost.BroadcastBounty) == "function" then
-      OS.AdapterHost.BroadcastBounty(place, 0, 1)
-    end
+  if ps > 0 then
+    if OS.IsTestMode() then OS.Print("[Test Mode] Cancelled ride request for " .. place .. ".")
+    elseif IsFn(Host.BroadcastBounty) then Host.BroadcastBounty(place, 0, 1) end
   end
-  if reason == "driver_available" then
-    OS.Print("An open driver is now available for " .. place .. " — ride request cancelled.")
-  end
-  OS.Emit("DEMAND_CHANGED")
-  return true
+  if reason == "driver_available" then OS.Print("An open driver is now available for " .. place .. " — ride request cancelled.") end
+  OS.Emit("DEMAND_CHANGED"); return true
 end
 
 function Rider.RequestRideBounty(place, copper)
   OS.EnsureDB()
-  local p = OS.Places and ((type(OS.Places.Match) == "function" and OS.Places.Match(place))
-    or (type(OS.Places.ByKey) == "function" and OS.Places.ByKey(place))) or nil
-  if not p then
-    OS.Print("Choose a known destination to request a ride.")
-    return false, "invalid_place"
-  end
-  local placeName = OS.Sanitize(p.name, 32)
-  local placeKey = p.key
-  if placeName == "" then
-    return false, "invalid_place"
-  end
-
-  local rawCopper = OS.OptNum(copper)
-  local amount = BOUNTY_DEFAULT_COPPER
-  if rawCopper ~= nil and rawCopper > 0 then
-    amount = math.max(BOUNTY_MIN_COPPER, math.min(BOUNTY_MAX_COPPER, math.floor(rawCopper)))
-  end
-
-  local nowEpoch = OS.Epoch()
-  local prev = Rider.GetRideBounty()
-  local lastAt = (prev and OS.Num(prev.sends, 0) > 0) and math.floor(OS.Num(prev.lastAt, 0)) or 0
-  if not IsTestMode() then
-    local persistedLast = math.floor(OS.Num(OS.db.rider.lastBountySentAt, 0))
-    if persistedLast > lastAt then lastAt = persistedLast end
-  end
+  local p = (IsFn(Places.Match) and Places.Match(place)) or (IsFn(Places.ByKey) and Places.ByKey(place)) or nil
+  if not p then OS.Print("Choose a known destination to request a ride."); return false, "invalid_place" end
+  local pname, pkey = OS.Sanitize(p.name, 32), p.key
+  if pname == "" then return false, "invalid_place" end
+  if not OS.IsTestMode() and HasOpenDriver(pkey) then OS.Print("An open driver is already available for " .. pname .. "."); return false, "driver_available" end
+  local rc, amt = OS.OptNum(copper), BOUNTY_DEFAULT_COPPER
+  if rc ~= nil and rc > 0 then amt = max(BOUNTY_MIN_COPPER, min(BOUNTY_MAX_COPPER, floor(rc))) end
+  local nowE, prev = OS.Epoch(), Rider.GetRideBounty()
+  local lastAt = (prev and OS.Num(prev.sends, 0) > 0) and PosInt(prev.lastAt) or 0
+  if not OS.IsTestMode() then local pl = PosInt(OS.db.rider.lastBountySentAt); if pl > lastAt then lastAt = pl end end
   if lastAt > 0 then
-    local gap = nowEpoch - lastAt
+    local gap = nowE - lastAt
     if gap >= 0 and gap < BOUNTY_MIN_GAP then
-      local waitSecs = BOUNTY_MIN_GAP - gap
-      OS.Print("Please wait " .. waitSecs .. "s before sending another ride request.")
-      return false, "cooldown", waitSecs
+      local w = BOUNTY_MIN_GAP - gap; OS.Print("Please wait " .. w .. "s before sending another ride request."); return false, "cooldown", w
     end
   end
-  if prev and OS.Num(prev.sends, 0) > 0 and prev.placeKey ~= placeKey and not IsTestMode()
-    and OS.AdapterHost and type(OS.AdapterHost.BroadcastBounty) == "function" then
-    OS.AdapterHost.BroadcastBounty(prev.place, 0, 1)
-  end
-
-  local minsLeft = math.floor(BOUNTY_TTL / 60)
-  local b = {
-    place = placeName,
-    placeKey = placeKey,
-    copper = amount,
-    at = nowEpoch,
-    sends = 0,
-    lastAt = 0,
-    minsLeft = minsLeft,
-    _testMode = IsTestMode() or nil,
-  }
+  if prev and OS.Num(prev.sends, 0) > 0 and prev.placeKey ~= pkey and not OS.IsTestMode() and IsFn(Host.BroadcastBounty) then Host.BroadcastBounty(prev.place, 0, 1) end
+  local ml = floor(BOUNTY_TTL / 60)
+  local b = { place = pname, placeKey = pkey, copper = amt, at = nowE, sends = 0, lastAt = 0, minsLeft = ml, charKey = CharKey(), faction = OS.PlayerFaction(), _testMode = OS.IsTestMode() or nil }
   OS.db.rider.bounty = b
-
-  if IsTestMode() then
-    b.sends = 1
-    b.lastAt = nowEpoch
-    OS.Print("[Test Mode] Ride request saved locally: " .. placeName .. " for " .. OS.FormatMoney(amount) .. ".")
-  elseif OS.AdapterHost and type(OS.AdapterHost.BroadcastBounty) == "function" then
-    local sent = OS.AdapterHost.BroadcastBounty(placeName, amount, minsLeft)
-    if sent and sent > 0 then
-      b.sends = 1
-      b.lastAt = nowEpoch
-      OS.db.rider.lastBountySentAt = nowEpoch
-    end
-    OS.Print("Requested a ride to " .. placeName .. " (" .. OS.FormatMoney(amount) .. ").")
+  if OS.IsTestMode() then
+    b.sends, b.lastAt = 1, nowE
+    OS.Print("[Test Mode] Ride request saved locally: " .. pname .. " for " .. OS.FormatMoney(amt) .. ".")
+  elseif IsFn(Host.BroadcastBounty) then
+    local sent = Host.BroadcastBounty(pname, amt, ml)
+    if sent and sent > 0 then b.sends, b.lastAt, OS.db.rider.lastBountySentAt = 1, nowE, nowE end
+    OS.Print("Requested a ride to " .. pname .. " (" .. OS.FormatMoney(amt) .. ").")
   end
-
-  OS.Emit("DEMAND_CHANGED")
-  return true, b
+  OS.Emit("DEMAND_CHANGED"); return true, b
 end
 
-OS.On("DRIVERS_CHANGED", function()
-  local b = Rider.GetRideBounty()
-  if b and HasOpenDriverForPlace(b.placeKey or b.place) then
-    Rider.CancelRideBounty("driver_available")
-  end
-end)
+OS.On("DRIVERS_CHANGED", function() local b = Rider.GetRideBounty(); if b and HasOpenDriver(b.placeKey or b.place) then Rider.CancelRideBounty("driver_available") end end)
 
 OS.Every(60, function()
-  if IsTestMode() then
-    return
-  end
-  local b = Rider.GetRideBounty()
-  if not b then
-    return
-  end
-  if HasOpenDriverForPlace(b.placeKey or b.place) then
-    Rider.CancelRideBounty("driver_available")
-    return
-  end
-  local sends = math.floor(OS.Num(b.sends, 0))
-  if sends >= BOUNTY_MAX_SENDS then
-    return
-  end
-  local nowEpoch = OS.Epoch()
-  local gap = nowEpoch - math.floor(OS.Num(b.lastAt, 0))
-  local minGap = (sends == 0) and BOUNTY_MIN_GAP or BOUNTY_RESEND_GAP
-  if gap >= minGap and OS.AdapterHost and type(OS.AdapterHost.BroadcastBounty) == "function" then
-    local elapsed = math.max(0, nowEpoch - math.floor(OS.Num(b.at, nowEpoch)))
-    local minsLeft = math.max(1, math.ceil((BOUNTY_TTL - elapsed) / 60))
-    local sent = OS.AdapterHost.BroadcastBounty(b.place, b.copper, minsLeft)
-    if sent and sent > 0 then
-      b.sends = sends + 1
-      b.lastAt = nowEpoch
-      b.minsLeft = minsLeft
-      OS.db.rider.lastBountySentAt = nowEpoch
-      OS.Emit("DEMAND_CHANGED")
-    end
+  if OS.IsTestMode() then return end
+  local b = Rider.GetRideBounty(); if not b then return end
+  if HasOpenDriver(b.placeKey or b.place) then Rider.CancelRideBounty("driver_available"); return end
+  local s = PosInt(b.sends); if s >= BOUNTY_MAX_SENDS then return end
+  local nowE = OS.Epoch()
+  if (nowE - PosInt(b.lastAt)) >= ((s == 0) and BOUNTY_MIN_GAP or BOUNTY_RESEND_GAP) and IsFn(Host.BroadcastBounty) then
+    local ml = max(1, math.ceil((BOUNTY_TTL - max(0, nowE - floor(OS.Num(b.at, nowE)))) / 60))
+    local sent = Host.BroadcastBounty(b.place, b.copper, ml)
+    if sent and sent > 0 then b.sends, b.lastAt, b.minsLeft, OS.db.rider.lastBountySentAt = s + 1, nowE, ml, nowE; OS.Emit("DEMAND_CHANGED") end
   end
 end)
 
 function Rider.NextButtonPlan()
-  local a = Rider.active
+  local okBtn, a = not (OS.InCombat() or OS.IsRestricted()), Rider.active
   if a then
-    local rank = StageRank(a.stage)
-    local price = math.floor(OS.Num(a.price, 0))
-    if Rider.pendingSummon then
-      return { kind = "summon", title = "Accept Summon to " .. OS.TruncUtf8(a.dest, 22), sub = "Click to teleport now", enabled = true }
+    local rk, p = Rank(a.stage), floor(OS.Num(a.price, 0))
+    if Rider.pendingSummon then return { kind = "summon", title = "Accept Summon to " .. OS.TruncUtf8(a.dest, 22), sub = "Click to teleport now", enabled = okBtn } end
+    if Rider.pendingInviteFrom then return { kind = "invite", title = "Accept Invite from " .. OS.TruncUtf8(a.driver, 22), sub = "Click to join summoning group", enabled = okBtn } end
+    if a.stage == "arrived" and p > 0 then
+      local py = (a.payee and a.payee ~= "") and a.payee or a.driver
+      return { kind = "trade", title = "Open Trade with " .. OS.TruncUtf8(py, 18) .. " (" .. OS.FormatMoney(a.price) .. ")", sub = "Click to open trade & pay manually", enabled = okBtn }
     end
-    if Rider.pendingInviteFrom then
-      return { kind = "invite", title = "Accept Invite from " .. OS.TruncUtf8(a.driver, 22), sub = "Click to join summoning group", enabled = true }
+    if rk >= SR.paid or (a.stage == "arrived" and p <= 0) then
+      return { kind = "thanks", title = a.thanked and "Finish Ride" or ("Thank " .. OS.TruncUtf8(a.driver, 18) .. " & Leave"), sub = "Click to thank & leave group", enabled = okBtn }
     end
-    if a.stage == "arrived" and price > 0 then
-      local payee = (a.payee and a.payee ~= "") and a.payee or a.driver
-      return { kind = "trade", title = "Open Trade with " .. OS.TruncUtf8(payee, 18) .. " (" .. OS.FormatMoney(a.price) .. ")", sub = "Click to open trade & pay manually", enabled = true }
-    end
-    if rank >= Rider.STAGE_RANK.paid or (a.stage == "arrived" and price <= 0) then
-      local lbl = a.thanked and "Finish Ride" or ("Thank " .. OS.TruncUtf8(a.driver, 18) .. " & Leave")
-      return { kind = "thanks", title = lbl, sub = "Rate your ride above or click to finish", enabled = true }
-    end
-    if a.stage == "summon_accepted" then
-      return { kind = "wait", title = "Teleporting to " .. OS.TruncUtf8(a.dest, 22), sub = "Arriving shortly", enabled = false }
-    end
-    if a.stage == "failed" then
-      return { kind = "wait", title = "Summon failed - waiting retry", sub = OS.Str(a.driver, "Driver") .. " will retry or click Cancel above", enabled = false }
-    end
-    if a.stage == "ingroup" or rank >= Rider.STAGE_RANK.summoning then
-      return { kind = "wait", title = "In group - waiting for portal...", sub = OS.Str(a.driver, "Driver") .. " is preparing your summon", enabled = false }
-    end
-    local qTxt = OS.Num(a.queuePos, 0) > 0 and ("Q#" .. math.floor(a.queuePos) .. " - ") or ""
-    return { kind = "wait", title = "Waiting for " .. OS.TruncUtf8(a.driver, 20) .. "'s invite...", sub = qTxt .. "click Cancel above to switch", enabled = false }
+    if a.stage == "summon_accepted" then return { kind = "wait", title = "Teleporting to " .. OS.TruncUtf8(a.dest, 22), sub = "Arriving shortly", enabled = false } end
+    if a.stage == "failed" then return { kind = "wait", title = "Summon failed - waiting retry", sub = OS.Str(a.driver, "Driver") .. " will retry or cancel", enabled = false } end
+    if a.stage == "ingroup" or rk >= SR.summoning then return { kind = "wait", title = "In group - waiting for portal...", sub = OS.Str(a.driver, "Driver") .. " is preparing your summon", enabled = false } end
+    local qTxt = OS.Num(a.queuePos, 0) > 0 and ("Q#" .. floor(a.queuePos) .. " - ") or ""
+    return { kind = "wait", title = "Waiting for " .. OS.TruncUtf8(a.driver, 20) .. "'s invite...", sub = qTxt .. "waiting for invite", enabled = false }
   end
-  return { kind = "quickride_menu", title = "Quick Ride Summons", sub = "Select bookings with fair drivers", enabled = true }
+  return { kind = "quickride_menu", title = "Quick Ride Summons", sub = "Select bookings with fair drivers", enabled = okBtn }
 end

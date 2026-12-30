@@ -77,7 +77,6 @@ SEND_CHAT_PATTERN = re.compile(r"\bSendChatMessage\b")
 SEND_CHAT_ALLOWED = {"Adapters/PublicChat.lua"}
 
 DYNAMIC_GLOBAL_PATTERN = re.compile(r"\b_G\s*\[")
-DYNAMIC_GLOBAL_ALLOWLIST: dict[str, set[str]] = {}
 
 SET_ALPHA_ZERO_PATTERN = re.compile(r":SetAlpha\s*\(\s*0(?:\.0+)?\s*\)")
 
@@ -119,6 +118,16 @@ def strip_lua_comments_and_strings(src: str) -> str:
     return "".join(out)
 
 
+LUA_52_53_STDLIB_PATTERNS = [
+    (re.compile(r"\btable\s*\.\s*unpack\b"), "Lua 5.2+ 'table.unpack'"),
+    (re.compile(r"\btable\s*\.\s*move\b"), "Lua 5.3+ 'table.move'"),
+    (re.compile(r"\butf8\s*\."), "Lua 5.3+ 'utf8.*'"),
+    (re.compile(r"\bstring\s*\.\s*pack\b"), "Lua 5.3+ 'string.pack'"),
+    (re.compile(r"\bstring\s*\.\s*unpack\b"), "Lua 5.3+ 'string.unpack'"),
+    (re.compile(r"\bbit32\s*\."), "Lua 5.2+ 'bit32.*'"),
+]
+
+
 def check_lua_51_keywords(path: Path, code: str) -> list[str]:
     """Quick Lua 5.2+/5.3+ construct check; full syntax is verified by fengari."""
     errs = []
@@ -128,6 +137,17 @@ def check_lua_51_keywords(path: Path, code: str) -> list[str]:
         errs.append(f"{path.name}: Lua 5.2+ label '::name::' found")
     if "//" in code:
         errs.append(f"{path.name}: Lua 5.3+ floor division '//' found")
+    if re.search(r"<<|>>", code):
+        errs.append(f"{path.name}: Lua 5.3+ bitwise shift '<<'/'>>' found")
+    if "&" in code:
+        errs.append(f"{path.name}: Lua 5.3+ bitwise AND '&' found")
+    if "|" in code:
+        errs.append(f"{path.name}: Lua 5.3+ bitwise OR '|' found")
+    if re.search(r"~(?!=)", code):
+        errs.append(f"{path.name}: Lua 5.3+ bitwise operator '~' found")
+    for pat, desc in LUA_52_53_STDLIB_PATTERNS:
+        if pat.search(code):
+            errs.append(f"{path.name}: {desc} found")
     return errs
 
 
@@ -152,13 +172,22 @@ def check_places_collisions(places_path: Path) -> list[str]:
     if not places_path.exists():
         return [f"Missing {places_path.relative_to(ROOT)}"]
     src = places_path.read_text(encoding="utf-8")
+    cat_m = re.search(r"\blocal\s+CATALOG\s*=\s*\{(.*?)\r?\n\}", src, re.DOTALL)
+    if not cat_m:
+        return ["Places.lua: could not locate CATALOG table"]
+    catalog_body = cat_m.group(1)
     p_call_re = re.compile(
         r'P\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"'
         r'(?:\s*,\s*\{([^}]*)\})?\s*\)'
     )
-    entries = list(p_call_re.finditer(src))
+    entries = list(p_call_re.finditer(catalog_body))
     if not entries:
         return ["Places.lua: no CATALOG P(...) entries parsed"]
+    total_p_calls = len(re.findall(r"\bP\s*\(", strip_lua_comments_and_strings(catalog_body)))
+    if len(entries) != total_p_calls:
+        errs.append(
+            f"Places.lua: parsed {len(entries)} CATALOG P(...) entries, but found {total_p_calls} P(...) calls"
+        )
 
     seen_tokens: dict[str, str] = {}
     for m in entries:
@@ -237,8 +266,10 @@ def main() -> int:
     init_ver = ""
     if INIT_LUA.exists():
         init_text = INIT_LUA.read_text(encoding="utf-8")
-        init_ver_m = re.search(r'\bOS\.VERSION\s*=\s*"([^"]+)"', init_text)
-        init_ver = init_ver_m.group(1).strip() if init_ver_m else ""
+        init_ver_m = re.search(r"""\bOS\.VERSION\s*=\s*(["'])([^"']+)\1""", init_text)
+        init_ver = init_ver_m.group(2).strip() if init_ver_m else ""
+        if not init_ver:
+            errors.append("Core/Init.lua missing OS.VERSION")
     else:
         errors.append("Missing Core/Init.lua")
 
@@ -289,9 +320,7 @@ def main() -> int:
             errors.append(f"{rel_posix}: SendChatMessage only allowed in {sorted(SEND_CHAT_ALLOWED)}")
 
         if DYNAMIC_GLOBAL_PATTERN.search(code):
-            allowed = DYNAMIC_GLOBAL_ALLOWLIST.get(rel_posix, set())
-            if not allowed:
-                errors.append(f"{rel_posix}: disallowed dynamic _G[...] lookup")
+            errors.append(f"{rel_posix}: disallowed dynamic _G[...] lookup")
 
         if SET_ALPHA_ZERO_PATTERN.search(code):
             errors.append(f"{rel_posix}: disallowed :SetAlpha(0) call")

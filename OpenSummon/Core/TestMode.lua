@@ -169,7 +169,6 @@ local function WipeSyntheticState()
       OS.Rider.pendingInviteFrom = nil
       OS.Rider.pendingSummon = false
       OS.Rider.pendingSummonFrom = nil
-      OS.Rider.pendingSummonExpiresAt = 0
     end
     if OS.db and OS.db.rider and type(OS.db.rider.activeByChar) == "table" then
       for ck, saved in pairs(OS.db.rider.activeByChar) do
@@ -206,12 +205,11 @@ local function WipeSyntheticState()
   OS.Emit("NETWORKS_CHANGED")
 end
 
-function TestMode.SeedDrivers()
+local function SeedDrivers()
   if not OS.IsTestMode() or not OS.AdapterHost or type(OS.AdapterHost.ReportDriver) ~= "function" then
     return 0
   end
   local faction = OS.PlayerFaction()
-  local realm = OS.PlayerRealm()
   local count = 0
   for i = 1, #SYNTHETIC_SPECS do
     local sp = SYNTHETIC_SPECS[i]
@@ -227,8 +225,6 @@ function TestMode.SeedDrivers()
       seats = sp.seats,
       queue = sp.queue,
       faction = faction,
-      realm = realm,
-      version = OS.VERSION,
       note = sp.note,
       quickRide = sp.quickRide,
       driverClass = sp.driverClass,
@@ -252,7 +248,7 @@ function TestMode.SetEnabled(on)
   OS.db.ui.testMode = enable
   if enable then
     CancelFlowTimers()
-    local seeded = TestMode.SeedDrivers()
+    local seeded = SeedDrivers()
     OS.Print("[Test Mode] Sandbox enabled (" .. seeded .. " synthetic drivers seeded; zero live traffic).")
     OS.Emit("NETWORKS_CHANGED")
     OS.Emit("DRIVERS_CHANGED")
@@ -260,6 +256,21 @@ function TestMode.SetEnabled(on)
     OS.Emit("DRIVER_CHANGED")
   else
     WipeSyntheticState()
+    if not OS.InCombat() and not OS.IsRestricted() and OS.AdapterHost and type(OS.AdapterHost.List) == "function" then
+      local list = OS.AdapterHost.List()
+      local rejoined = false
+      for i = 1, #list do
+        local a = list[i]
+        if a and not a.readOnly and OS.AdapterHost.IsEnabled(a.id) and type(a.SetEnabled) == "function" and type(a.ReachFacts) == "function" then
+          local rf = a.ReachFacts()
+          if type(rf) == "table" and rf.joined == false then
+            pcall(a.SetEnabled, a, true)
+            rejoined = true
+          end
+        end
+      end
+      if rejoined then OS.Emit("NETWORKS_CHANGED") end
+    end
     OS.Print("[Test Mode] Sandbox disabled (synthetic drivers and state cleared).")
   end
   OS.Emit("TESTMODE_CHANGED")
@@ -343,7 +354,6 @@ function TestMode.OnRiderBook(driver, dest, price)
       if IsCurrent() then
         OS.Rider.pendingSummon = true
         OS.Rider.pendingSummonFrom = cleanDriver
-        OS.Rider.pendingSummonExpiresAt = OS.Now() + 120
         OS.Print("[Test Mode] Summon portal ready from " .. cleanDriver .. " (simulated).")
         OS.Emit("RIDER_CHANGED")
       end
@@ -356,7 +366,6 @@ function TestMode.OnRiderBook(driver, dest, price)
     if StageRank(act.stage) < StageRank("arrived") then
       OS.Rider.pendingSummon = false
       OS.Rider.pendingSummonFrom = nil
-      OS.Rider.pendingSummonExpiresAt = 0
       act.stage = "arrived"
       act.arrivalSent = true
       OS.Print("[Test Mode] Arrived at " .. resolvedDest .. " (simulated).")
@@ -416,7 +425,6 @@ function TestMode.SimulateSummon()
   if OS.Rider then
     OS.Rider.pendingSummon = false
     OS.Rider.pendingSummonFrom = nil
-    OS.Rider.pendingSummonExpiresAt = 0
     if OS.Rider.active then
       local a = OS.Rider.active
       if StageRank(a.stage) < StageRank("summon_accepted") then
@@ -449,10 +457,6 @@ function TestMode.SimulateTrade(targetOrReqId)
     local matchRider = (targetOrReqId == nil) or (OS.Key(targetOrReqId) == a.driverKey)
     if matchRider and StageRank(a.stage) < StageRank("paid") then
       a.stage = "paid"
-      if not a._recorded and OS.RecordRide then
-        a._recorded = true
-        OS.RecordRide(a)
-      end
       OS.Emit("RIDER_CHANGED")
     end
   end
@@ -475,7 +479,6 @@ function TestMode.SimulateLeave()
     OS.Rider.pendingInviteFrom = nil
     OS.Rider.pendingSummon = false
     OS.Rider.pendingSummonFrom = nil
-    OS.Rider.pendingSummonExpiresAt = 0
     OS.Emit("RIDER_CHANGED")
   end
   return true
@@ -549,19 +552,19 @@ end)
 
 OS.On("DB_READY", function()
   if OS.IsTestMode() then
-    TestMode.SeedDrivers()
+    SeedDrivers()
   end
 end)
 
 OS.RegisterEvent("PLAYER_LOGIN", function()
   OS.EnsureDB()
   if OS.IsTestMode() then
-    TestMode.SeedDrivers()
+    SeedDrivers()
   end
 end)
 
 OS.Every(60, function()
   if OS.IsTestMode() then
-    TestMode.SeedDrivers()
+    SeedDrivers()
   end
 end)
