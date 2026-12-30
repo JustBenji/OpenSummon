@@ -7,6 +7,7 @@ local Driver = {}
 OS.Driver = Driver
 
 local INVITE_TTL = 60
+local QR_ACCEPT_TIMEOUT = 5
 local SUMMON_SPELL_ID = 698
 
 Driver.state = "closed" -- "closed", "open", "paused", "busy"
@@ -27,219 +28,139 @@ Driver.lastSummonCastAt = 0
 Driver.lastRiderAskAt = 0
 Driver.tradeState = { open = false, reqId = nil, rider = nil, riderKey = "", expected = 0, offered = 0 }
 
--- Secret-safe group/roster wrappers.
 local function SafeBoolCall(fn, ...)
-  if type(fn) ~= "function" then
-    return false
-  end
+  if type(fn) ~= "function" then return false end
   local ok, res = pcall(fn, ...)
-  if ok and not OS.IsSecret(res) and res then
-    return true
-  end
-  return false
+  return (ok and not OS.IsSecret(res) and res) and true or false
 end
 
-local function IsInRaidSafe()
-  return SafeBoolCall(IsInRaid)
-end
-
-local function IsInGroupSafe()
-  return SafeBoolCall(IsInGroup)
-end
+local function IsInRaidSafe() return SafeBoolCall(IsInRaid) end
+local function IsInGroupSafe() return SafeBoolCall(IsInGroup) end
 
 local function GetGroupMembersSafe()
   if type(GetNumGroupMembers) == "function" then
     local ok, n = pcall(GetNumGroupMembers)
-    if ok and not OS.IsSecret(n) and type(n) == "number" and n >= 0 then
-      return math.floor(n)
-    end
+    if ok and not OS.IsSecret(n) and type(n) == "number" and n >= 0 then return math.floor(n) end
   end
   return 0
 end
 
 local function SafeUnitName(unit)
-  if type(UnitName) ~= "function" then
-    return nil, nil
-  end
+  if type(UnitName) ~= "function" then return nil, nil end
   local ok, nm, realm = pcall(UnitName, unit)
-  if not ok or OS.IsSecret(nm) or type(nm) ~= "string" or nm == "" then
-    return nil, nil
-  end
+  if not ok or OS.IsSecret(nm) or type(nm) ~= "string" or nm == "" then return nil, nil end
   local r = (not OS.IsSecret(realm) and type(realm) == "string" and realm ~= "") and realm or nil
   return nm, r
 end
 
 local function SafeUnitConnected(unit)
-  if type(UnitIsConnected) ~= "function" then
-    return true
-  end
+  if type(UnitIsConnected) ~= "function" then return true end
   local ok, res = pcall(UnitIsConnected, unit)
-  if not ok or OS.IsSecret(res) then
-    return false
-  end
-  return res and true or false
+  return (ok and not OS.IsSecret(res) and res) and true or false
 end
 
 local function CanInviteOrManage(requireInGroup)
-  local inGroup = IsInGroupSafe() or IsInRaidSafe()
-  if not inGroup then
-    return not requireInGroup
-  end
-  if SafeBoolCall(UnitIsGroupLeader, "player") then
-    return true
-  end
-  if SafeBoolCall(UnitIsGroupAssistant, "player") then
-    return true
-  end
-  return false
+  if not (IsInGroupSafe() or IsInRaidSafe()) then return not requireInGroup end
+  return SafeBoolCall(UnitIsGroupLeader, "player") or SafeBoolCall(UnitIsGroupAssistant, "player")
 end
 
 local function InviteUnitSafe(target)
   local t = OS.FullName(target)
-  if t == "" then
-    return false
-  end
+  if t == "" then return false end
   if OS.IsTestMode() then
     OS.Print("[Test Mode] Simulated invite to " .. OS.CleanName(t) .. ".")
     return true
   end
   if type(C_PartyInfo) == "table" and type(C_PartyInfo.InviteUnit) == "function" then
-    local ok = pcall(C_PartyInfo.InviteUnit, t)
-    return ok and true or false
+    return pcall(C_PartyInfo.InviteUnit, t) and true or false
   elseif type(InviteUnit) == "function" then
-    local ok = pcall(InviteUnit, t)
-    return ok and true or false
+    return pcall(InviteUnit, t) and true or false
   end
   return false
 end
 
--- Shared helper: find party1..4 or raid1..40 unit token for a player name/key.
-function Driver.FindUnitToken(nameOrKey)
-  local targetKey = OS.Key(nameOrKey)
-  if targetKey == "" then
-    return nil
-  end
-  local targetShort = OS.CleanName(nameOrKey):lower()
-
-  if IsInRaidSafe() then
-    local count = GetGroupMembersSafe()
-    if count <= 0 or count > 40 then
-      count = 40
-    end
-    for i = 1, count do
-      local token = "raid" .. i
-      local nm, realm = SafeUnitName(token)
-      if nm then
-        local full = realm and (nm .. "-" .. realm) or nm
-        if OS.Key(full) == targetKey or OS.Key(nm) == targetKey or nm:lower() == targetShort then
-          return token
-        end
-      end
-    end
-  end
-
-  for i = 1, 4 do
-    local token = "party" .. i
+local function MatchUnitTokens(prefix, count, targetKey, targetShort)
+  for i = 1, count do
+    local token = prefix .. i
     local nm, realm = SafeUnitName(token)
     if nm then
       local full = realm and (nm .. "-" .. realm) or nm
-      if OS.Key(full) == targetKey or OS.Key(nm) == targetKey or nm:lower() == targetShort then
-        return token
-      end
+      if OS.Key(full) == targetKey or OS.Key(nm) == targetKey or nm:lower() == targetShort then return token end
     end
   end
   return nil
 end
 
+function Driver.FindUnitToken(nameOrKey)
+  local targetKey = OS.Key(nameOrKey)
+  if targetKey == "" then return nil end
+  local targetShort = OS.CleanName(nameOrKey):lower()
+  if IsInRaidSafe() then
+    local count = GetGroupMembersSafe()
+    if count <= 0 or count > 40 then count = 40 end
+    local tok = MatchUnitTokens("raid", count, targetKey, targetShort)
+    if tok then return tok end
+  end
+  return MatchUnitTokens("party", 4, targetKey, targetShort)
+end
+
 local function PrunePendingInvites()
-  local now = OS.Now()
-  local n = 0
+  local now, n = OS.Now(), 0
   for key, exp in pairs(Driver.pendingInvites) do
-    if now >= exp or Driver.rosterKeys[key] then
-      Driver.pendingInvites[key] = nil
-    else
-      n = n + 1
-    end
+    if now >= exp or Driver.rosterKeys[key] then Driver.pendingInvites[key] = nil else n = n + 1 end
   end
   return n
 end
 
 function Driver.ScanRoster()
-  local roster = {}
-  local inRaid = IsInRaidSafe()
-  local inGroup = IsInGroupSafe()
-
+  local roster, inRaid, inGroup = {}, IsInRaidSafe(), IsInGroupSafe()
   if inRaid then
-    local count = GetGroupMembersSafe()
-    if count > 40 then
-      count = 40
-    end
+    local count = math.min(GetGroupMembersSafe(), 40)
     for i = 1, count do
-      local token = "raid" .. i
-      local nm, online = nil, true
+      local token, nm, online = "raid" .. i, nil, true
       if type(GetRaidRosterInfo) == "function" then
         local ok, rName, _, _, _, _, _, _, rOnline = pcall(GetRaidRosterInfo, i)
         if ok and not OS.IsSecret(rName) and type(rName) == "string" and rName ~= "" then
           nm = rName
-          if not OS.IsSecret(rOnline) and rOnline ~= nil then
-            online = rOnline and true or false
-          else
-            online = SafeUnitConnected(token)
-          end
+          if not OS.IsSecret(rOnline) and rOnline ~= nil then online = rOnline and true or false else online = SafeUnitConnected(token) end
         end
       end
       if not nm then
         local uName, uRealm = SafeUnitName(token)
-        if uName then
-          nm = uRealm and (uName .. "-" .. uRealm) or uName
-          online = SafeUnitConnected(token)
-        end
+        if uName then nm = uRealm and (uName .. "-" .. uRealm) or uName; online = SafeUnitConnected(token) end
       end
       if nm then
         local k = OS.Key(nm)
-        if k ~= "" then
-          roster[k] = { unit = token, name = OS.CleanName(nm), online = online }
-        end
+        if k ~= "" then roster[k] = { unit = token, name = OS.CleanName(nm), online = online } end
       end
     end
   elseif inGroup then
     local selfName = OS.PlayerName()
     local selfKey = OS.Key(selfName)
-    if selfKey ~= "" then
-      roster[selfKey] = { unit = "player", name = selfName, online = true }
-    end
+    if selfKey ~= "" then roster[selfKey] = { unit = "player", name = selfName, online = true } end
     for i = 1, 4 do
       local token = "party" .. i
       local uName, uRealm = SafeUnitName(token)
       if uName then
         local full = uRealm and (uName .. "-" .. uRealm) or uName
         local k = OS.Key(full)
-        if k ~= "" then
-          roster[k] = { unit = token, name = OS.CleanName(full), online = SafeUnitConnected(token) }
-        end
+        if k ~= "" then roster[k] = { unit = token, name = OS.CleanName(full), online = SafeUnitConnected(token) } end
       end
     end
   end
 
   Driver.rosterKeys = roster
   PrunePendingInvites()
-
-  -- Advance invited/accepted riders to "joined" once present in our group roster,
-  -- and demote "joined" back to "accepted" if they leave group.
   for i = 1, #Driver.queue do
     local e = Driver.queue[i]
     if roster[e.key] and (e.stage == "invited" or e.stage == "accepted" or e.stage == "queued") then
-      e.stage = "joined"
+      e.stage = "joined"; e.qrExpiresAt = nil
       if e.status == "pending" then e.status = "accepted" end
     elseif not e._testMode and not roster[e.key] and e.stage == "joined" then
       e.stage = "accepted"
     end
   end
-
-  if OS.db and OS.db.driver and type(OS.db.driver.crew) == "table" then
-    Driver.SyncCrewStatuses(false)
-  end
-
+  if OS.db and OS.db.driver and type(OS.db.driver.crew) == "table" then Driver.SyncCrewStatuses(false) end
   OS.Emit("DRIVER_CHANGED")
   return roster
 end
@@ -365,74 +286,123 @@ end
 function Driver.ComputeSeats()
   local d = (OS.db and OS.db.driver) or {}
   local mode = OS.Str(d.seatsMode, "auto"):lower()
-  if mode == "manual" then
-    return math.max(0, math.min(39, math.floor(OS.Num(d.seats, 3))))
-  end
-  local inRaid = IsInRaidSafe()
-  local inGroup = IsInGroupSafe()
-  local cap = (mode == "raid" or inRaid) and 40 or 5
-  local members = 1
+  if mode == "manual" then return math.max(0, math.min(39, math.floor(OS.Num(d.seats, 3)))) end
+  local inRaid, inGroup = IsInRaidSafe(), IsInGroupSafe()
+  local cap, members = (mode == "raid" or inRaid) and 40 or 5, 1
   if inRaid or inGroup then
     local n = GetGroupMembersSafe()
     if n > 0 then
       members = n
     else
       local counted = 0
-      for _ in pairs(Driver.rosterKeys) do
-        counted = counted + 1
-      end
+      for _ in pairs(Driver.rosterKeys) do counted = counted + 1 end
       members = math.max(1, counted)
     end
   end
-  local pending = PrunePendingInvites()
-  return math.max(0, cap - members - pending)
+  return math.max(0, cap - members - PrunePendingInvites())
+end
+
+local cachedCoordsAt, cachedMapID, cachedX, cachedY = -1, 0, 0, 0
+
+local function CachedDriverCoords()
+  local now = OS.Now()
+  if cachedCoordsAt >= 0 and (now - cachedCoordsAt) < 0.5 and now >= cachedCoordsAt then
+    return cachedMapID, cachedX, cachedY
+  end
+  local mapID, x, y = OS.Places.Coords()
+  cachedMapID, cachedX, cachedY, cachedCoordsAt = mapID or 0, x or 0, y or 0, now
+  return cachedMapID, cachedX, cachedY
+end
+
+local function ComputeAvailability(d)
+  d = d or (OS.db and OS.db.driver) or {}
+  local activeCount = 0
+  for i = 1, #Driver.queue do
+    local st = Driver.queue[i].status
+    if st == "pending" or st == "accepted" then activeCount = activeCount + 1 end
+  end
+  local seats = Driver.ComputeSeats()
+  local state = Driver.state == "closed" and "offline" or Driver.state
+  local quickRide = (d.acceptQuickRides == true and d.autoInvite ~= false and OS.IsQuickRideEligible()
+    and Driver.state == "open" and activeCount == 0 and seats > 0
+    and not OS.InCombat() and not OS.IsRestricted() and not OS.PlayerIsAFK()
+    and not OS.PlayerIsDead() and CanInviteOrManage(false)) and true or false
+  return state, quickRide, activeCount, seats
 end
 
 function Driver.GetShift()
   local d = (OS.db and OS.db.driver) or {}
-  local activeCount = 0
-  for i = 1, #Driver.queue do
-    local st = Driver.queue[i].status
-    if st == "pending" or st == "accepted" then
-      activeCount = activeCount + 1
-    end
-  end
-  local mapID, x, y = OS.Places.Coords()
+  local state, quickRide, activeCount, seats = ComputeAvailability(d)
+  local mapID, x, y = CachedDriverCoords()
   return {
-    name = OS.PlayerName(),
-    dest = OS.Sanitize(d.dest or "Orgrimmar", 40),
-    mapID = mapID or 0,
-    x = x or 0,
-    y = y or 0,
-    price = math.max(0, math.floor(OS.Num(d.price, 0))),
-    seats = Driver.ComputeSeats(),
-    queue = activeCount,
-    state = Driver.state == "closed" and "offline" or Driver.state,
-    faction = OS.PlayerFaction(),
-    note = OS.Sanitize(d.note or "", 48),
-    realm = OS.PlayerRealm(),
-    version = OS.VERSION,
-    avgSummon = 0,
-    quickRide = (d.acceptQuickRides == true and OS.IsQuickRideEligible()) and true or false,
+    name = OS.PlayerName(), dest = OS.Sanitize(d.dest or "Orgrimmar", 40),
+    mapID = mapID, x = x, y = y, price = math.max(0, math.floor(OS.Num(d.price, 0))),
+    seats = seats, queue = activeCount, state = state, faction = OS.PlayerFaction(),
+    note = OS.Sanitize(d.note or "", 48), realm = OS.PlayerRealm(),
+    version = OS.VERSION, avgSummon = 0, quickRide = quickRide,
   }
+end
+
+function Driver.IsBroadcasting() return Driver.state ~= "closed" end
+
+local lastBroadcastSig = nil
+
+local function AvailabilitySig(state, quickRide, activeCount, seats)
+  return tostring(state) .. "|" .. tostring(quickRide) .. "|" .. tostring(activeCount) .. "|" .. tostring(seats)
+end
+
+local function BroadcastShiftNow(sh)
+  local shift = sh or Driver.GetShift()
+  lastBroadcastSig = AvailabilitySig(shift.state, shift.quickRide, shift.queue, shift.seats)
+  OS.AdapterHost.BroadcastShift(shift)
+  return shift
+end
+
+local function BroadcastShiftIfAvailabilityChanged()
+  if not Driver.IsBroadcasting() then lastBroadcastSig = nil; return false end
+  local state, quickRide, activeCount, seats = ComputeAvailability()
+  local sig = AvailabilitySig(state, quickRide, activeCount, seats)
+  if sig == lastBroadcastSig then return false end
+  lastBroadcastSig = sig
+  OS.AdapterHost.BroadcastShift(Driver.GetShift())
+  return true
+end
+
+function Driver.IsAutoInviteEnabled()
+  OS.EnsureDB()
+  return OS.db.driver.autoInvite ~= false
+end
+
+function Driver.SetAutoInvite(on)
+  OS.EnsureDB()
+  local want = on and true or false
+  OS.db.driver.autoInvite = want
+  if not want and OS.db.driver.acceptQuickRides == true then
+    OS.db.driver.acceptQuickRides = false
+    OS.Print("Quick Ride turned off (Auto-Invite is off).")
+    if Driver.IsBroadcasting() then BroadcastShiftNow() end
+  else
+    BroadcastShiftIfAvailabilityChanged()
+  end
+  OS.Emit("DRIVER_CHANGED")
+  return true
 end
 
 function Driver.SetAcceptQuickRides(on)
   OS.EnsureDB()
   local want = on and true or false
   if want and not OS.IsQuickRideEligible() then
+    OS.db.driver.acceptQuickRides = false; OS.Emit("DRIVER_CHANGED"); return false, "not_eligible"
+  end
+  if want and OS.db.driver.autoInvite == false then
     OS.db.driver.acceptQuickRides = false
-    OS.Emit("DRIVER_CHANGED")
-    return false, "not_eligible"
+    OS.Print("Auto-invite must be enabled to turn on Quick Ride.")
+    OS.Emit("DRIVER_CHANGED"); return false, "auto_invite_off"
   end
   OS.db.driver.acceptQuickRides = want
-  if Driver.IsBroadcasting() then OS.AdapterHost.BroadcastShift(Driver.GetShift()) end
+  if Driver.IsBroadcasting() then BroadcastShiftNow() end
   OS.Emit("DRIVER_CHANGED")
   return true
-end
-
-function Driver.IsBroadcasting()
-  return Driver.state ~= "closed"
 end
 
 local function ResetAdapterReachProofs()
@@ -461,136 +431,91 @@ local function RememberCompleted(entry)
   recentCompleted[entry.id] = { key = entry.key, rider = entry.rider, rawRider = entry.rawRider or entry.rider, at = now }
 end
 
+local function SendDeclineIfAddon(adapterId, target, id, reason)
+  if adapterId and adapterId ~= "whisper" then
+    OS.AdapterHost.SendDecline(adapterId, target, id, reason)
+  end
+end
+
+local function EmitShiftFieldChanged()
+  if Driver.IsBroadcasting() then BroadcastShiftNow() end
+  OS.Emit("DRIVER_CHANGED")
+end
+
 function Driver.Open(dest, price, seats, note)
   OS.EnsureDB()
   local d = OS.db.driver
-  if dest and OS.Sanitize(dest, 40) ~= "" then
-    d.dest = OS.Places.Normalize(dest)
-  end
-  if price ~= nil then
-    d.price = math.max(0, math.floor(OS.Num(price, d.price)))
-  end
-  if seats ~= nil then
-    -- Do not clamp to 4 so raid shifts can set up to 39 seats.
-    d.seats = math.max(0, math.min(39, math.floor(OS.Num(seats, d.seats))))
-  end
-  if note ~= nil then
-    d.note = OS.Sanitize(note, 48)
-  end
-  Driver.manualPause = false
-  Driver.manualPauseReason = nil
-  Driver.autoPausedReason = nil
-  Driver.pauseReason = nil
-  Driver.lastRiderAskAt = 0
+  if dest and OS.Sanitize(dest, 40) ~= "" then d.dest = OS.Places.Normalize(dest) end
+  if price ~= nil then d.price = math.max(0, math.floor(OS.Num(price, d.price))) end
+  if seats ~= nil then d.seats = math.max(0, math.min(39, math.floor(OS.Num(seats, d.seats)))) end
+  if note ~= nil then d.note = OS.Sanitize(note, 48) end
+  Driver.manualPause, Driver.manualPauseReason, Driver.autoPausedReason, Driver.pauseReason = false, nil, nil, nil
+  Driver.lastRiderAskAt, cachedCoordsAt = 0, -1
   ResetAdapterReachProofs()
   Driver.state = "open"
-  local paused = Driver.EvaluateAutoPause()
-  if not paused then OS.AdapterHost.BroadcastShift(Driver.GetShift()) end
-  if OS.IsTestMode() and OS.TestMode and type(OS.TestMode.OnDriverOpen) == "function" then
-    OS.TestMode.OnDriverOpen()
-  end
+  if not Driver.EvaluateAutoPause() then BroadcastShiftNow() end
+  if OS.IsTestMode() and OS.TestMode and type(OS.TestMode.OnDriverOpen) == "function" then OS.TestMode.OnDriverOpen() end
   OS.Emit("DRIVER_CHANGED")
   return Driver.state
 end
 
 function Driver.Pause(reason, isManual)
-  if Driver.state == "closed" then
-    return Driver.state
-  end
+  if Driver.state == "closed" then return Driver.state end
   Driver.state = "paused"
   if isManual or reason == "manual" then
-    Driver.manualPause = true
-    Driver.manualPauseReason = reason or "manual"
-    Driver.pauseReason = Driver.manualPauseReason
+    Driver.manualPause = true; Driver.manualPauseReason = reason or "manual"; Driver.pauseReason = Driver.manualPauseReason
   else
     Driver.autoPausedReason = reason or "paused"
-    if not Driver.manualPause then
-      Driver.pauseReason = Driver.autoPausedReason
-    end
+    if not Driver.manualPause then Driver.pauseReason = Driver.autoPausedReason end
   end
-  OS.AdapterHost.BroadcastShift(Driver.GetShift())
+  BroadcastShiftNow()
   OS.Emit("DRIVER_CHANGED")
   return Driver.state
 end
 
 function Driver.Resume()
-  if Driver.state == "closed" then
-    return Driver.state
-  end
-  Driver.manualPause = false
-  Driver.manualPauseReason = nil
-  Driver.pauseReason = nil
+  if Driver.state == "closed" then return Driver.state end
+  Driver.manualPause, Driver.manualPauseReason, Driver.pauseReason = false, nil, nil
   Driver.state = "open"
-  local paused = Driver.EvaluateAutoPause()
-  if not paused then OS.AdapterHost.BroadcastShift(Driver.GetShift()) end
-  if OS.IsTestMode() and OS.TestMode and type(OS.TestMode.OnDriverOpen) == "function" then
-    OS.TestMode.OnDriverOpen()
-  end
+  if not Driver.EvaluateAutoPause() then BroadcastShiftNow() end
+  if OS.IsTestMode() and OS.TestMode and type(OS.TestMode.OnDriverOpen) == "function" then OS.TestMode.OnDriverOpen() end
   OS.Emit("DRIVER_CHANGED")
   return Driver.state
 end
 
 function Driver.Close()
-  if Driver.state == "closed" then
-    return Driver.state
-  end
+  if Driver.state == "closed" then return Driver.state end
   local shift = Driver.GetShift()
   for i = 1, #Driver.queue do
     local entry = Driver.queue[i]
-    if entry and entry.adapterId and entry.adapterId ~= "whisper" then
-      OS.AdapterHost.SendDecline(entry.adapterId, entry.rawRider or entry.rider, entry.id, "closed")
-    end
+    if entry then SendDeclineIfAddon(entry.adapterId, entry.rawRider or entry.rider, entry.id, "closed") end
   end
-  Driver.queue = {}
-  Driver.pendingInvites = {}
-  Driver.cancelledKeys = {}
-  Driver.pendingSummonReqId = nil
-  Driver.pendingSummonAt = 0
-  Driver.castingReqId = nil
-  Driver.lastRiderAskAt = 0
+  Driver.queue, Driver.pendingInvites, Driver.cancelledKeys = {}, {}, {}
+  Driver.pendingSummonReqId, Driver.pendingSummonAt, Driver.castingReqId, Driver.lastRiderAskAt = nil, 0, nil, 0
   ResetAdapterReachProofs()
   Driver.tradeState = { open = false, reqId = nil, rider = nil, riderKey = "", expected = 0, offered = 0, closedAt = 0 }
-  Driver.state = "closed"
-  Driver.pauseReason = nil
-  Driver.manualPause = false
-  Driver.manualPauseReason = nil
-  Driver.autoPausedReason = nil
+  Driver.state, Driver.pauseReason, Driver.manualPause, Driver.manualPauseReason, Driver.autoPausedReason = "closed", nil, false, nil, nil
+  lastBroadcastSig, cachedCoordsAt = nil, -1
   OS.AdapterHost.CloseShift(shift)
   OS.Emit("DRIVER_CHANGED")
   return Driver.state
 end
 
-function Driver.SetDest(dest)
-  OS.EnsureDB()
-  OS.db.driver.dest = OS.Places.Normalize(dest)
-  if Driver.IsBroadcasting() then
-    OS.AdapterHost.BroadcastShift(Driver.GetShift())
-  end
-  OS.Emit("DRIVER_CHANGED")
-end
+function Driver.SetDest(dest) OS.EnsureDB(); OS.db.driver.dest = OS.Places.Normalize(dest); EmitShiftFieldChanged() end
+function Driver.SetPrice(price) OS.EnsureDB(); OS.db.driver.price = math.max(0, math.floor(OS.Num(price, 0))); EmitShiftFieldChanged() end
+function Driver.SetNote(note) OS.EnsureDB(); OS.db.driver.note = OS.Sanitize(note or "", 48); EmitShiftFieldChanged() end
+function Driver.SetSeats(seats) OS.EnsureDB(); OS.db.driver.seats = math.max(0, math.min(39, math.floor(OS.Num(seats, 3)))); EmitShiftFieldChanged() end
 
-function Driver.SetPrice(price)
+function Driver.SetSeatsMode(mode)
   OS.EnsureDB()
-  OS.db.driver.price = math.max(0, math.floor(OS.Num(price, 0)))
-  if Driver.IsBroadcasting() then
-    OS.AdapterHost.BroadcastShift(Driver.GetShift())
-  end
-  OS.Emit("DRIVER_CHANGED")
-end
-
-function Driver.SetNote(note)
-  OS.EnsureDB()
-  OS.db.driver.note = OS.Sanitize(note or "", 48)
-  if Driver.IsBroadcasting() then
-    OS.AdapterHost.BroadcastShift(Driver.GetShift())
-  end
-  OS.Emit("DRIVER_CHANGED")
+  local m = OS.Str(mode, "auto"):lower()
+  OS.db.driver.seatsMode = (m == "auto" or m == "raid" or m == "manual") and m or "auto"
+  EmitShiftFieldChanged()
 end
 
 function Driver.UpdateShiftFields(dest, price, note)
   OS.EnsureDB()
-  local d = OS.db.driver
-  local changed = false
+  local d, changed = OS.db.driver, false
   if dest ~= nil then
     local nd = OS.Sanitize(dest, 40)
     if nd ~= "" then
@@ -606,120 +531,61 @@ function Driver.UpdateShiftFields(dest, price, note)
     local nn = OS.Sanitize(note, 48)
     if (d.note or "") ~= nn then d.note = nn; changed = true end
   end
-  if changed then
-    if Driver.IsBroadcasting() then OS.AdapterHost.BroadcastShift(Driver.GetShift()) end
-    OS.Emit("DRIVER_CHANGED")
-  end
+  if changed then EmitShiftFieldChanged() end
   return changed
 end
 
-function Driver.SetSeats(seats)
-  OS.EnsureDB()
-  OS.db.driver.seats = math.max(0, math.min(39, math.floor(OS.Num(seats, 3))))
-  if Driver.IsBroadcasting() then
-    OS.AdapterHost.BroadcastShift(Driver.GetShift())
-  end
-  OS.Emit("DRIVER_CHANGED")
-end
-
-function Driver.SetSeatsMode(mode)
-  OS.EnsureDB()
-  local m = OS.Str(mode, "auto"):lower()
-  if m ~= "auto" and m ~= "raid" and m ~= "manual" then
-    m = "auto"
-  end
-  OS.db.driver.seatsMode = m
-  if Driver.IsBroadcasting() then
-    OS.AdapterHost.BroadcastShift(Driver.GetShift())
-  end
-  OS.Emit("DRIVER_CHANGED")
-end
-
 function Driver.EvaluateAutoPause()
-  if Driver.state == "closed" then
-    return false
-  end
+  if Driver.state == "closed" then return false end
   local restricted, restrictReason = OS.IsRestricted()
   local autoOn = OS.db and OS.db.driver and OS.db.driver.autoPause
   if not autoOn then
     Driver.autoPausedReason = nil
     if Driver.manualPause then
-      Driver.state = "paused"
-      Driver.pauseReason = Driver.manualPauseReason or "manual"
+      Driver.state, Driver.pauseReason = "paused", Driver.manualPauseReason or "manual"
       return true
     end
     if Driver.state == "paused" then
-      Driver.state = "open"
-      Driver.pauseReason = nil
-      OS.AdapterHost.BroadcastShift(Driver.GetShift())
-      OS.Emit("DRIVER_CHANGED")
+      Driver.state, Driver.pauseReason = "open", nil; BroadcastShiftNow(); OS.Emit("DRIVER_CHANGED")
     end
     return false
   end
 
-  local minShards = math.max(0, math.floor(OS.Num(OS.db.driver.minShards, 1)))
-  local inFlight = 0
+  local minShards, inFlight = math.max(0, math.floor(OS.Num(OS.db.driver.minShards, 1))), 0
   for i = 1, #Driver.queue do
     local st = Driver.queue[i].stage
     if st == "invited" or st == "joined" or st == "summoning" then inFlight = inFlight + 1 end
   end
   local reason = nil
-  if OS.PlayerIsDead() then
-    reason = "dead"
-  elseif restricted then
-    if not (restrictReason == "combat" and OS.db.driver.holdInCombat) then
-      reason = restrictReason or "combat"
-    end
-  end
-  if not reason then
-    if OS.PlayerInInstance() then
-      reason = "instance"
-    elseif OS.PlayerOnTaxi() then
-      reason = "taxi"
-    elseif OS.PlayerIsAFK() then
-      reason = "afk"
-    elseif (OS.ShardCount() - inFlight) < minShards and OS.ShardCount() < math.max(1, minShards) then
-      reason = "shards"
-    end
-  end
-
+  if OS.PlayerIsDead() then reason = "dead"
+  elseif restricted and not (restrictReason == "combat" and OS.db.driver.holdInCombat) then reason = restrictReason or "combat"
+  elseif OS.PlayerInInstance() then reason = "instance"
+  elseif OS.PlayerOnTaxi() then reason = "taxi"
+  elseif OS.PlayerIsAFK() then reason = "afk"
+  elseif (OS.ShardCount() - inFlight) < minShards and OS.ShardCount() < math.max(1, minShards) then reason = "shards" end
   Driver.autoPausedReason = reason
 
-  -- Never overwrite a manual pause reason with a transient auto-pause reason.
   if Driver.manualPause then
-    local manualReason = Driver.manualPauseReason or "manual"
-    if Driver.state ~= "paused" or Driver.pauseReason ~= manualReason then
-      Driver.state = "paused"
-      Driver.pauseReason = manualReason
-      OS.AdapterHost.BroadcastShift(Driver.GetShift())
-      OS.Emit("DRIVER_CHANGED")
+    local mr = Driver.manualPauseReason or "manual"
+    if Driver.state ~= "paused" or Driver.pauseReason ~= mr then
+      Driver.state, Driver.pauseReason = "paused", mr; BroadcastShiftNow(); OS.Emit("DRIVER_CHANGED")
     end
     return true
   end
-
   if reason then
     if Driver.state ~= "paused" or Driver.pauseReason ~= reason then
-      Driver.state = "paused"
-      Driver.pauseReason = reason
-      OS.AdapterHost.BroadcastShift(Driver.GetShift())
-      OS.Emit("DRIVER_CHANGED")
+      Driver.state, Driver.pauseReason = "paused", reason; BroadcastShiftNow(); OS.Emit("DRIVER_CHANGED")
     end
     return true
   elseif Driver.state == "paused" then
-    Driver.state = "open"
-    Driver.pauseReason = nil
-    OS.AdapterHost.BroadcastShift(Driver.GetShift())
-    OS.Emit("DRIVER_CHANGED")
-    return false
+    Driver.state, Driver.pauseReason = "open", nil; BroadcastShiftNow(); OS.Emit("DRIVER_CHANGED")
   end
   return false
 end
 
--- 3-window clicker crew helpers (auto-synced from group roster, Friends, and Guild).
 function Driver.CrewList()
   OS.EnsureDB()
-  local crew = OS.db.driver.crew
-  local out = {}
+  local crew, out = OS.db.driver.crew, {}
   for i = 1, #crew do
     local name = crew[i]
     local key = OS.Key(name)
@@ -731,82 +597,48 @@ end
 
 function Driver.AddCrew(name)
   OS.EnsureDB()
-  local clean = OS.CleanName(name)
-  local key = OS.Key(name)
-  if key == "" then
-    return false, "empty"
-  end
+  local clean, key = OS.CleanName(name), OS.Key(name)
+  if key == "" then return false, "empty" end
   local crew = OS.db.driver.crew
-  if #crew >= 3 then
-    return false, "max"
-  end
-  for i = 1, #crew do
-    if OS.Key(crew[i]) == key then
-      return false, "duplicate"
-    end
-  end
+  if #crew >= 3 then return false, "max" end
+  for i = 1, #crew do if OS.Key(crew[i]) == key then return false, "duplicate" end end
   crew[#crew + 1] = clean
-  Driver.SyncCrewStatuses(false)
-  OS.Emit("DRIVER_CHANGED")
+  Driver.SyncCrewStatuses(false); OS.Emit("DRIVER_CHANGED")
   return true
 end
 
 function Driver.RemoveCrew(name)
   OS.EnsureDB()
-  local key = OS.Key(name)
-  local crew = OS.db.driver.crew
+  local key, crew = OS.Key(name), OS.db.driver.crew
   for i = #crew, 1, -1 do
     if OS.Key(crew[i]) == key then
-      table.remove(crew, i)
-      Driver.crewOnline[key] = nil
-      Driver.crewStatus[key] = nil
-      OS.Emit("DRIVER_CHANGED")
-      return true
+      table.remove(crew, i); Driver.crewOnline[key], Driver.crewStatus[key] = nil, nil
+      OS.Emit("DRIVER_CHANGED"); return true
     end
   end
   return false
 end
 
 function Driver.CrewOnlineCount()
-  local list = Driver.CrewList()
-  local n = 0
-  for i = 1, #list do
-    if list[i].online then
-      n = n + 1
-    end
-  end
+  local list, n = Driver.CrewList(), 0
+  for i = 1, #list do if list[i].online then n = n + 1 end end
   return n
 end
 
--- Must only be called from a real user click handler.
 function Driver.InviteCrew()
-  if OS.IsRestricted() then
-    return 0, "restricted"
-  end
+  if OS.IsRestricted() then return 0, "restricted" end
   if not CanInviteOrManage(false) then
-    OS.Print("Only the party/raid leader or assistant can invite crew.")
-    return 0, "not_leader"
+    OS.Print("Only the party/raid leader or assistant can invite crew."); return 0, "not_leader"
   end
   OS.EnsureDB()
-  local crew = OS.db.driver.crew or {}
-  local selfKey = OS.Key(OS.PlayerName())
-  local count = 0
+  local crew, selfKey, count = OS.db.driver.crew or {}, OS.Key(OS.PlayerName()), 0
   for i = 1, #crew do
-    local name = crew[i]
-    local key = OS.Key(name)
-    if key ~= "" and key ~= selfKey and not Driver.rosterKeys[key] then
-      if InviteUnitSafe(name) then
-        Driver.pendingInvites[key] = OS.Now() + INVITE_TTL
-        count = count + 1
-      end
+    local name, key = crew[i], OS.Key(crew[i])
+    if key ~= "" and key ~= selfKey and not Driver.rosterKeys[key] and InviteUnitSafe(name) then
+      Driver.pendingInvites[key] = OS.Now() + INVITE_TTL; count = count + 1
     end
   end
-  if count > 0 then
-    if Driver.IsBroadcasting() then
-      OS.AdapterHost.BroadcastShift(Driver.GetShift())
-    end
-    OS.Emit("DRIVER_CHANGED")
-  end
+  if count > 0 then EmitShiftFieldChanged() end
   return count
 end
 
@@ -843,55 +675,48 @@ local function CrewNamesForStage()
   return names
 end
 
+local function RemoveQueueEntry(entry, idx)
+  entry.qrExpiresAt = nil
+  Driver.pendingInvites[entry.key] = nil
+  if Driver.pendingSummonReqId == entry.id then Driver.pendingSummonReqId = nil end
+  if Driver.castingReqId == entry.id then Driver.castingReqId = nil end
+  table.remove(Driver.queue, idx)
+  BroadcastQueuePositions()
+  BroadcastShiftIfAvailabilityChanged()
+  OS.Emit("DRIVER_CHANGED")
+end
+
 function Driver.AcceptById(reqId, fromInvite)
   local entry = FindEntry(reqId)
-  if not entry then
-    return false
-  end
+  if not entry then return false end
   local wasPending = (entry.status == "pending")
-  entry.status = "accepted"
-  entry.stage = "accepted"
+  entry.qrExpiresAt, entry.status, entry.stage = nil, "accepted", "accepted"
   local price = entry.isQuickRide and entry.price or (OS.db and OS.db.driver and OS.db.driver.price or entry.price)
   entry.price = math.max(0, math.floor(OS.Num(price, entry.price)))
   OS.AdapterHost.SendAccept(entry.adapterId, entry.rawRider or entry.rider, entry.id, entry.price, 45)
   BroadcastQueuePositions()
   OS.Emit("DRIVER_CHANGED")
+  local autoInvited = false
   if wasPending and not fromInvite and not OS.InCombat() and not OS.IsRestricted()
     and CanInviteOrManage(false) and Driver.ComputeSeats() > 0 then
-    Driver.OnInviteClicked(entry.id)
+    autoInvited = Driver.OnInviteClicked(entry.id) and true or false
   end
+  if not autoInvited and not fromInvite then BroadcastShiftIfAvailabilityChanged() end
   return true
 end
 
 function Driver.AcceptNext()
   for i = 1, #Driver.queue do
-    if Driver.queue[i].status == "pending" then
-      return Driver.AcceptById(Driver.queue[i].id)
-    end
+    if Driver.queue[i].status == "pending" then return Driver.AcceptById(Driver.queue[i].id) end
   end
   return false
 end
 
 function Driver.Decline(reqId, reason)
   local entry, idx = FindEntry(reqId)
-  if not entry then
-    return false
-  end
-  local r = reason or "busy"
-  OS.AdapterHost.SendDecline(entry.adapterId, entry.rawRider or entry.rider, entry.id, r)
-  Driver.pendingInvites[entry.key] = nil
-  if Driver.pendingSummonReqId == entry.id then
-    Driver.pendingSummonReqId = nil
-  end
-  if Driver.castingReqId == entry.id then
-    Driver.castingReqId = nil
-  end
-  table.remove(Driver.queue, idx)
-  BroadcastQueuePositions()
-  if Driver.IsBroadcasting() then
-    OS.AdapterHost.BroadcastShift(Driver.GetShift())
-  end
-  OS.Emit("DRIVER_CHANGED")
+  if not entry then return false end
+  OS.AdapterHost.SendDecline(entry.adapterId, entry.rawRider or entry.rider, entry.id, reason or "busy")
+  RemoveQueueEntry(entry, idx)
   return true
 end
 
@@ -903,13 +728,14 @@ function Driver.OnInviteClicked(reqId)
     OS.Print("Only the party/raid leader or assistant can invite riders.")
     return false, "not_leader"
   end
+  entry.qrExpiresAt = nil
   if entry.status == "pending" then Driver.AcceptById(entry.id, true) end
   local target = entry.rawRider or entry.rider
   if not InviteUnitSafe(target) then return false, "invite_failed" end
   Driver.pendingInvites[entry.key] = OS.Now() + INVITE_TTL
   entry.stage = "invited"
   OS.AdapterHost.SendStage(entry.adapterId, target, entry.id, "invited", OS.PlayerName(), CrewNamesForStage())
-  if Driver.IsBroadcasting() then OS.AdapterHost.BroadcastShift(Driver.GetShift()) end
+  if Driver.IsBroadcasting() then BroadcastShiftNow() end
   OS.Emit("DRIVER_CHANGED")
   return true
 end
@@ -1015,29 +841,15 @@ end
 
 function Driver.MarkDone(reqId)
   local entry, idx = FindEntry(reqId)
-  if not entry then
-    return false
-  end
+  if not entry then return false end
   if entry.adapterId and entry.adapterId ~= "whisper" then
     OS.AdapterHost.SendStage(entry.adapterId, entry.rawRider or entry.rider, entry.id, "done")
   end
   RememberCompleted(entry)
-  Driver.pendingInvites[entry.key] = nil
-  if Driver.pendingSummonReqId == entry.id then
-    Driver.pendingSummonReqId = nil
-  end
-  if Driver.castingReqId == entry.id then
-    Driver.castingReqId = nil
-  end
   if (entry.stage == "arrived" or entry.stage == "paid" or entry.stage == "summon_accepted") and OS.RecordSummon then
     OS.RecordSummon(entry)
   end
-  table.remove(Driver.queue, idx)
-  BroadcastQueuePositions()
-  if Driver.IsBroadcasting() then
-    OS.AdapterHost.BroadcastShift(Driver.GetShift())
-  end
-  OS.Emit("DRIVER_CHANGED")
+  RemoveQueueEntry(entry, idx)
   return true
 end
 
@@ -1126,22 +938,15 @@ function Driver.ReachabilityStatus()
 end
 
 function Driver.CheckReachabilityNow()
-  if Driver.IsBroadcasting() then
-    OS.AdapterHost.BroadcastShift(Driver.GetShift())
-  end
-  OS.AdapterHost.PingAll(true)
-  OS.Emit("DRIVER_CHANGED")
+  if Driver.IsBroadcasting() then BroadcastShiftNow() end
+  OS.AdapterHost.PingAll(true); OS.Emit("DRIVER_CHANGED")
   return Driver.ReachabilityStatus()
 end
 
--- Unified 1-button state machine for OpenSummonCastButton (docked in Drive & floating Mini-HUD).
 local function CompactSlashTarget(raw)
   local full = OS.FullName(raw)
   local nm, rlm = full:match("^(.-)%-(.+)$")
-  if nm and rlm then
-    return (nm:gsub("%s+", "") .. "-" .. rlm:gsub("[%s']+", ""))
-  end
-  return (full:gsub("%s+", ""))
+  return (nm and rlm) and (nm:gsub("%s+", "") .. "-" .. rlm:gsub("[%s']+", "")) or (full:gsub("%s+", ""))
 end
 
 function Driver.NextButtonPlan(macroBuilder, selectedReqId)
@@ -1157,12 +962,9 @@ function Driver.NextButtonPlan(macroBuilder, selectedReqId)
   if OS.InCombat() then
     return { mode = "wait", title = "Paused during combat", sub = "Actions resume when combat ends", macro = "", reqId = nil }
   end
+  if OS.IsTestMode and OS.IsTestMode() then macroBuilder = function() return "" end end
 
-  if OS.IsTestMode and OS.IsTestMode() then
-    macroBuilder = function() return "" end
-  end
-  local q = Driver.queue
-  local paidE, joinedE, summonE, portalE, arrivedE, invitedE, queuedE
+  local q, paidE, joinedE, summonE, portalE, arrivedE, invitedE, queuedE = Driver.queue
   local function Consider(e)
     local st = OS.Str(e.stage, e.status)
     if st == "paid" and not paidE then paidE = e
@@ -1186,129 +988,63 @@ function Driver.NextButtonPlan(macroBuilder, selectedReqId)
       uninv = "/uninvite " .. target
     end
     local wPrefix = (target ~= "") and ("/w " .. target .. " ") or ""
-    local reserved = (uninv ~= "" and (#uninv + 1) or 0) + #wPrefix
-    local avail = math.max(0, 255 - reserved)
+    local avail = math.max(0, 255 - ((uninv ~= "" and (#uninv + 1) or 0) + #wPrefix))
     local thanks = (wPrefix ~= "" and avail > 0) and OS.FormatTemplate(OS.Str(dCfg.thanksText, "Thanks for riding with OpenSummons!"), {
       rider = paidE.rider, driver = OS.PlayerName(), dest = sh.dest or "", price = paidE.price or 0,
     }, avail) or ""
     local lines = {}
     if thanks ~= "" then lines[#lines + 1] = wPrefix .. thanks end
     if uninv ~= "" then lines[#lines + 1] = uninv end
-    local macro = table.concat(lines, "\n")
-    return {
-      mode = "thanks",
-      title = "Thank " .. OS.TruncUtf8(paidE.rider, 20) .. " & Finish",
-      sub = "Click: whispers thanks & finishes ride",
-      macro = macro,
-      reqId = paidE.id,
-    }
+    return { mode = "thanks", title = "Thank " .. OS.TruncUtf8(paidE.rider, 20) .. " & Finish", sub = "Click: whispers thanks & finishes ride", macro = table.concat(lines, "\n"), reqId = paidE.id }
   end
 
   if Driver.tradeState and Driver.tradeState.open and Driver.tradeState.reqId then
     local te = FindEntry(Driver.tradeState.reqId)
     if te then
-      local offStr = OS.FormatMoney(Driver.tradeState.offered, "0c")
-      local expStr = OS.FormatMoney(te.price, "0c")
-      return {
-        mode = "wait",
-        title = OS.TruncUtf8(te.rider, 18) .. " is trading",
-        sub = "Offered " .. offStr .. " / " .. expStr .. " - click Trade in game window",
-        macro = "",
-        reqId = te.id,
-      }
+      return { mode = "wait", title = OS.TruncUtf8(te.rider, 18) .. " is trading", sub = "Offered " .. OS.FormatMoney(Driver.tradeState.offered, "0c") .. " / " .. OS.FormatMoney(te.price, "0c") .. " - click Trade in game window", macro = "", reqId = te.id }
     end
   end
-
   if joinedE then
-    local mac = type(macroBuilder) == "function" and macroBuilder(joinedE) or ""
-    return {
-      mode = "summon",
-      title = "Summon: " .. OS.TruncUtf8(joinedE.rider, 22),
-      sub = "Click: dismounts, targets & casts Ritual of Summoning",
-      macro = mac,
-      reqId = joinedE.id,
-    }
+    return { mode = "summon", title = "Summon: " .. OS.TruncUtf8(joinedE.rider, 22), sub = "Click: dismounts, targets & casts Ritual of Summoning", macro = type(macroBuilder) == "function" and macroBuilder(joinedE) or "", reqId = joinedE.id }
   end
   if summonE then
-    return {
-      mode = "wait",
-      title = "Summoning " .. OS.TruncUtf8(summonE.rider, 22),
-      sub = "Your crew clicks the portal",
-      macro = "",
-      reqId = summonE.id,
-    }
+    return { mode = "wait", title = "Summoning " .. OS.TruncUtf8(summonE.rider, 22), sub = "Your crew clicks the portal", macro = "", reqId = summonE.id }
   end
   if portalE then
     if portalE.adapterId == "whisper" then
-      local mac = type(macroBuilder) == "function" and macroBuilder(portalE) or ""
-      return {
-        mode = "summon",
-        title = "Re-summon or wait: " .. OS.TruncUtf8(portalE.rider, 16),
-        sub = "Whisper rider has no addon; click Done after trade",
-        macro = mac,
-        reqId = portalE.id,
-      }
+      return { mode = "summon", title = "Re-summon or wait: " .. OS.TruncUtf8(portalE.rider, 16), sub = "Whisper rider has no addon; click Done after trade", macro = type(macroBuilder) == "function" and macroBuilder(portalE) or "", reqId = portalE.id }
     end
-    return {
-      mode = "wait",
-      title = "Summon sent to " .. OS.TruncUtf8(portalE.rider, 20),
-      sub = "Waiting for rider to accept summon",
-      macro = "",
-      reqId = portalE.id,
-    }
+    return { mode = "wait", title = "Summon sent to " .. OS.TruncUtf8(portalE.rider, 20), sub = "Waiting for rider to accept summon", macro = "", reqId = portalE.id }
   end
   if arrivedE then
     if math.floor(OS.Num(arrivedE.price, 0)) <= 0 then
-      return {
-        mode = "thanks",
-        title = "Finish free ride: " .. OS.TruncUtf8(arrivedE.rider, 16),
-        sub = "Click to finish ride",
-        macro = "",
-        reqId = arrivedE.id,
-      }
+      return { mode = "thanks", title = "Finish free ride: " .. OS.TruncUtf8(arrivedE.rider, 16), sub = "Click to finish ride", macro = "", reqId = arrivedE.id }
     end
-    return {
-      mode = "wait",
-      title = "Waiting for " .. OS.TruncUtf8(arrivedE.rider, 18) .. "'s " .. OS.FormatMoney(arrivedE.price),
-      sub = "Rider will trade you (or click Paid in row)",
-      macro = "",
-      reqId = arrivedE.id,
-    }
+    return { mode = "wait", title = "Waiting for " .. OS.TruncUtf8(arrivedE.rider, 18) .. "'s " .. OS.FormatMoney(arrivedE.price), sub = "Rider will trade you (or click Paid in row)", macro = "", reqId = arrivedE.id }
   end
   if invitedE then
-    -- Keep cast macro armed while invited so roster-lagged clicks still summon smoothly.
-    local mac = type(macroBuilder) == "function" and macroBuilder(invitedE) or ""
-    return {
-      mode = "summon",
-      title = "Invited " .. OS.TruncUtf8(invitedE.rider, 22),
-      sub = "Waiting to join group (click once joined to summon)",
-      macro = mac,
-      reqId = invitedE.id,
-    }
+    return { mode = "summon", title = "Invited " .. OS.TruncUtf8(invitedE.rider, 22), sub = "Waiting to join group (click once joined to summon)", macro = type(macroBuilder) == "function" and macroBuilder(invitedE) or "", reqId = invitedE.id }
   end
   if Driver.state == "paused" then
     local reason = Driver.pauseReason and (" (" .. Driver.pauseReason .. ")") or ""
     return { mode = "wait", title = "Paused" .. reason, sub = "No new invites - click Resume", macro = "", reqId = nil }
   end
   if queuedE then
-    local qTag = queuedE.isQuickRide and "[QUICK] " or ""
-    return {
-      mode = "invite",
-      title = "Invite " .. qTag .. OS.TruncUtf8(queuedE.rider, 20),
-      sub = (queuedE.isQuickRide and ("Quick Ride · " .. OS.FormatMoney(queuedE.price)) or "Click to invite rider into group"),
-      macro = "",
-      reqId = queuedE.id,
-      isQuickRide = queuedE.isQuickRide and true or false,
-    }
+    if queuedE.isQuickRide then
+      local rem = math.max(1, math.ceil((queuedE.qrExpiresAt or (OS.Now() + QR_ACCEPT_TIMEOUT)) - OS.Now()))
+      return { mode = "invite", title = "Accept Quick Ride: " .. OS.TruncUtf8(queuedE.rider, 16) .. " (" .. rem .. "s)", sub = "Quick Ride · " .. OS.FormatMoney(queuedE.price) .. " · Click to auto-invite", macro = "", reqId = queuedE.id, isQuickRide = true }
+    end
+    return { mode = "invite", title = "Invite " .. OS.TruncUtf8(queuedE.rider, 20), sub = "Click to invite rider into group", macro = "", reqId = queuedE.id, isQuickRide = false }
   end
+  return { mode = "idle", title = "Available - waiting for riders", sub = OS.FormatMoney(sh.price) .. " to " .. OS.Str(sh.dest, "") .. " - whisper word: " .. kw, macro = "", reqId = nil }
+end
 
-  return {
-    mode = "idle",
-    title = "Available - waiting for riders",
-    sub = OS.FormatMoney(sh.price) .. " to " .. OS.Str(sh.dest, "") .. " - whisper word: " .. kw,
-    macro = "",
-    reqId = nil,
-  }
+function Driver.HasPendingQuickRide()
+  for i = 1, #Driver.queue do
+    local e = Driver.queue[i]
+    if e and e.isQuickRide and e.stage == "queued" then return true end
+  end
+  return false
 end
 
 local VALID_QR_PRICES = { [5000] = true, [10000] = true, [15000] = true, [20000] = true }
@@ -1318,75 +1054,73 @@ local function EnqueueAndMaybeAutoInvite(req)
   local riderKey = OS.Key(rawRider)
   if riderKey == "" or riderKey == OS.Key(OS.PlayerName()) then return false end
   if OS.Block and OS.Block.IsBlocked(rawRider, "rider") then
-    OS.EnsureDB()
-    OS.db.stats.blockedDrops = (OS.db.stats.blockedDrops or 0) + 1
-    return false
+    OS.EnsureDB(); OS.db.stats.blockedDrops = (OS.db.stats.blockedDrops or 0) + 1; return false
   end
-  if Driver.state == "closed" then
-    if req.adapterId and req.adapterId ~= "whisper" then
-      OS.AdapterHost.SendDecline(req.adapterId, rawRider, req.id, "closed")
-    end
-    return false
-  end
+  if Driver.state == "closed" then SendDeclineIfAddon(req.adapterId, rawRider, req.id, "closed"); return false end
   Driver.EvaluateAutoPause()
-  if Driver.state == "paused" then
-    if req.adapterId and req.adapterId ~= "whisper" then
-      OS.AdapterHost.SendDecline(req.adapterId, rawRider, req.id, Driver.pauseReason or "busy")
-    end
-    return false
-  end
-  if FindEntry(req.id) or #Driver.queue >= 25 then return false end
-  -- Dedupe requests from riders already in queue across all adapters.
+  if Driver.state == "paused" then SendDeclineIfAddon(req.adapterId, rawRider, req.id, Driver.pauseReason or "busy"); return false end
+  if FindEntry(req.id) then return false end
   for i = 1, #Driver.queue do if Driver.queue[i].key == riderKey then return false end end
 
   local isQr = req.isQuickRide and true or false
   local reqPrice = math.max(0, math.floor(OS.Num(req.price, 0)))
+  OS.EnsureDB()
+  local recentInv = inviteCooldown[riderKey] and (OS.Now() - inviteCooldown[riderKey]) < 60
   if isQr then
-    OS.EnsureDB()
-    if not (OS.db.driver and OS.db.driver.acceptQuickRides == true and OS.IsQuickRideEligible()) then
-      if req.adapterId and req.adapterId ~= "whisper" then
-        OS.AdapterHost.SendDecline(req.adapterId, rawRider, req.id, "no_quickride")
-      end
-      return false
+    if not (OS.db.driver and OS.db.driver.acceptQuickRides == true and OS.db.driver.autoInvite ~= false and OS.IsQuickRideEligible()) then
+      SendDeclineIfAddon(req.adapterId, rawRider, req.id, "no_quickride"); return false
     end
-    if not VALID_QR_PRICES[reqPrice] then
-      if req.adapterId and req.adapterId ~= "whisper" then
-        OS.AdapterHost.SendDecline(req.adapterId, rawRider, req.id, "price")
-      end
-      return false
+    if not VALID_QR_PRICES[reqPrice] then SendDeclineIfAddon(req.adapterId, rawRider, req.id, "price"); return false end
+    if #Driver.queue > 0 or OS.InCombat() or OS.IsRestricted() or OS.PlayerIsAFK() or OS.PlayerIsDead()
+      or not CanInviteOrManage(false) or Driver.ComputeSeats() <= 0 or recentInv then
+      SendDeclineIfAddon(req.adapterId, rawRider, req.id, "busy"); return false
     end
+  elseif #Driver.queue >= 25 then
+    return false
   end
 
   Driver.cancelledKeys[riderKey] = nil
+  local now = OS.Now()
   local entry = {
-    id = req.id,
-    rider = OS.CleanName(rawRider),
-    rawRider = rawRider,
-    key = riderKey,
-    adapterId = req.adapterId,
-    dest = OS.Sanitize(req.dest or "", 40),
-    price = reqPrice,
-    isQuickRide = isQr,
-    note = OS.Sanitize(req.note or "", 48),
-    status = "pending",
-    stage = "queued",
-    ts = OS.Now(),
+    id = req.id, rider = OS.CleanName(rawRider), rawRider = rawRider, key = riderKey,
+    adapterId = req.adapterId, dest = OS.Sanitize(req.dest or "", 40), price = reqPrice,
+    isQuickRide = isQr, qrExpiresAt = isQr and (now + QR_ACCEPT_TIMEOUT) or nil,
+    note = OS.Sanitize(req.note or "", 48), status = "pending", stage = "queued", ts = now,
   }
   Driver.queue[#Driver.queue + 1] = entry
-  Driver.lastRiderAskAt = OS.Now()
-  if req.adapterId and req.adapterId ~= "whisper" then BroadcastQueuePositions() end
-  OS.Emit("DRIVER_CHANGED")
-  OS.PlayAlert("request")
-  local tag = isQr and "|cfffbbf24QUICK RIDE|r" or "|cff38bdf8normal ride|r"
-  OS.Print("New " .. tag .. " from " .. entry.rider .. " (" .. OS.FormatMoney(entry.price) .. ")")
+  Driver.lastRiderAskAt = now
 
-  OS.EnsureDB()
-  local recentInv = inviteCooldown[riderKey] and (OS.Now() - inviteCooldown[riderKey]) < 60
+  if isQr then
+    if Driver.IsBroadcasting() then BroadcastShiftNow() end
+    if req.adapterId and req.adapterId ~= "whisper" then BroadcastQueuePositions() end
+    OS.Emit("DRIVER_CHANGED"); OS.PlayAlert("request")
+    OS.Print("New Quick Ride from " .. entry.rider .. " (" .. OS.FormatMoney(entry.price) .. ") — click Accept within 5s!")
+    local reqIdCopy = entry.id
+    OS.After(QR_ACCEPT_TIMEOUT, function()
+      local cur, idx = FindEntry(reqIdCopy)
+      if not cur or cur.stage ~= "queued" then return end
+      cur.qrExpiresAt = nil
+      table.remove(Driver.queue, idx)
+      SendDeclineIfAddon(cur.adapterId, cur.rawRider or cur.rider, cur.id, "timeout")
+      OS.EnsureDB(); OS.db.driver.acceptQuickRides = false
+      BroadcastQueuePositions()
+      if Driver.IsBroadcasting() then BroadcastShiftNow() end
+      OS.Print("Quick Ride turned off (not accepted within 5s). Your normal shift is still open.")
+      OS.Emit("DRIVER_CHANGED")
+    end)
+    return true
+  end
+
+  if req.adapterId and req.adapterId ~= "whisper" then BroadcastQueuePositions() end
+  OS.Emit("DRIVER_CHANGED"); OS.PlayAlert("request")
+  OS.Print("New |cff38bdf8normal ride|r from " .. entry.rider .. " (" .. OS.FormatMoney(entry.price) .. ")")
+  local autoInvoked = false
   if not recentInv and OS.db.driver and OS.db.driver.autoInvite ~= false and not OS.InCombat() and not OS.IsRestricted()
     and CanInviteOrManage(false) and Driver.ComputeSeats() > 0 then
     inviteCooldown[riderKey] = OS.Now()
-    Driver.OnInviteClicked(entry.id)
+    autoInvoked = Driver.OnInviteClicked(entry.id) and true or false
   end
+  if not autoInvoked then BroadcastShiftIfAvailabilityChanged() end
   return true
 end
 
@@ -1402,11 +1136,16 @@ OS.On("BLOCKLIST_CHANGED", function()
   for i = #Driver.queue, 1, -1 do
     local e = Driver.queue[i]
     if e and e.stage ~= "arrived" and e.stage ~= "paid" and OS.Block.IsBlocked(e.rawRider or e.rider, "rider") then
+      e.qrExpiresAt = nil
       table.remove(Driver.queue, i)
       changed = true
     end
   end
-  if changed then BroadcastQueuePositions(); OS.Emit("DRIVER_CHANGED") end
+  if changed then
+    BroadcastQueuePositions()
+    BroadcastShiftIfAvailabilityChanged()
+    OS.Emit("DRIVER_CHANGED")
+  end
 end)
 
 -- Whisper keyword trigger (e.g., player whispers "summon" while driver is Available).
@@ -1465,116 +1204,68 @@ OS.On("RIDE_EVENT", function(evt)
 
   if evt.kind == "C" then
     Driver.cancelledKeys[entry.key] = OS.Now()
-    Driver.pendingInvites[entry.key] = nil
-    if Driver.pendingSummonReqId == entry.id then
-      Driver.pendingSummonReqId = nil
-    end
-    if Driver.castingReqId == entry.id then
-      Driver.castingReqId = nil
-    end
     if entry.stage == "invited" or entry.stage == "joined" or entry.stage == "summoning" or entry.stage == "portal" or entry.stage == "summon_accepted" then
-      OS.Print(entry.rider .. " cancelled while " .. entry.stage .. "!")
-      OS.PlayAlert("cancel")
+      OS.Print(entry.rider .. " cancelled while " .. entry.stage .. "!"); OS.PlayAlert("cancel")
     end
-    table.remove(Driver.queue, idx)
-    BroadcastQueuePositions()
-    if Driver.IsBroadcasting() then
-      OS.AdapterHost.BroadcastShift(Driver.GetShift())
-    end
-    OS.Emit("DRIVER_CHANGED")
+    RemoveQueueEntry(entry, idx)
   elseif evt.kind == "Y" then
-    entry.stage = "summon_accepted"
-    OS.Emit("DRIVER_CHANGED")
+    entry.stage = "summon_accepted"; OS.Emit("DRIVER_CHANGED")
   elseif evt.kind == "L" then
-    entry.stage = "arrived"
-    OS.Emit("DRIVER_CHANGED")
+    entry.stage = "arrived"; OS.Emit("DRIVER_CHANGED")
   elseif evt.kind == "T" then
     local st = math.floor(OS.Num(evt.stars, 0))
     if st >= 1 and st <= 5 and not ratedReqIds[evt.id] and OS.RecordRating then
       ratedReqIds[evt.id] = true
       OS.RecordRating(entry.rawRider or entry.rider, st, "received")
-      OS.Print(entry.rider .. " rated your summon " .. st .. "/5 stars.")
-      OS.Emit("DRIVER_CHANGED")
+      OS.Print(entry.rider .. " rated your summon " .. st .. "/5 stars."); OS.Emit("DRIVER_CHANGED")
     end
   end
 end)
 
--- Spellcast confirmation for Ritual of Summoning.
 local function MatchesSummonSpell(arg2, arg3)
-  if arg3 ~= nil and not OS.IsSecret(arg3) and OS.Num(arg3, 0) == SUMMON_SPELL_ID then
-    return true
-  end
-  if arg2 ~= nil and not OS.IsSecret(arg2) and OS.Num(arg2, 0) == SUMMON_SPELL_ID then
-    return true
-  end
+  if (arg3 ~= nil and not OS.IsSecret(arg3) and OS.Num(arg3, 0) == SUMMON_SPELL_ID)
+    or (arg2 ~= nil and not OS.IsSecret(arg2) and OS.Num(arg2, 0) == SUMMON_SPELL_ID) then return true end
   local localized = nil
   if type(C_Spell) == "table" and type(C_Spell.GetSpellName) == "function" then
     local ok, nm = pcall(C_Spell.GetSpellName, SUMMON_SPELL_ID)
-    if ok and not OS.IsSecret(nm) and type(nm) == "string" and nm ~= "" then
-      localized = nm:lower()
-    end
+    if ok and not OS.IsSecret(nm) and type(nm) == "string" and nm ~= "" then localized = nm:lower() end
   end
   for _, v in ipairs({ arg2, arg3 }) do
     if type(v) == "string" and not OS.IsSecret(v) then
       local lv = v:lower()
-      if (localized and lv == localized) or lv:find("summon", 1, true) then
-        return true
-      end
+      if (localized and lv == localized) or lv:find("summon", 1, true) then return true end
     end
   end
   return arg2 == nil and arg3 == nil
 end
 
 local function OnSpellcastBegin(event, unit, arg2, arg3)
-  if OS.IsSecret(unit) or unit ~= "player" then
-    return
-  end
-  if not MatchesSummonSpell(arg2, arg3) then
-    return
-  end
+  if OS.IsSecret(unit) or unit ~= "player" or not MatchesSummonSpell(arg2, arg3) then return end
   local now = OS.Now()
   if Driver.pendingSummonReqId and (now - Driver.pendingSummonAt) <= 10 then
     local entry = FindEntry(Driver.pendingSummonReqId)
-    if entry then
-      ConfirmSummonStage(entry, "summoning")
-      return
-    end
+    if entry then ConfirmSummonStage(entry, "summoning"); return end
   end
   if event == "UNIT_SPELLCAST_CHANNEL_START" and Driver.castingReqId then
     local entry = FindEntry(Driver.castingReqId)
-    if entry and entry.stage == "summoning" then
-      ConfirmSummonStage(entry, "portal")
-      return
-    end
+    if entry and entry.stage == "summoning" then ConfirmSummonStage(entry, "portal"); return end
   end
   Driver.lastSummonCastAt = now
 end
 
 local function OnSpellcastAbort(_, unit, arg2, arg3)
-  if OS.IsSecret(unit) or unit ~= "player" then
-    return
-  end
-  if not MatchesSummonSpell(arg2, arg3) then
-    return
-  end
+  if OS.IsSecret(unit) or unit ~= "player" or not MatchesSummonSpell(arg2, arg3) then return end
   local changed = false
-  if Driver.pendingSummonReqId then
-    Driver.pendingSummonReqId = nil
-    Driver.pendingSummonAt = 0
-    changed = true
-  end
+  if Driver.pendingSummonReqId then Driver.pendingSummonReqId, Driver.pendingSummonAt, changed = nil, 0, true end
   if Driver.castingReqId then
     local entry = FindEntry(Driver.castingReqId)
     Driver.castingReqId = nil
     if entry and entry.stage == "summoning" then
       entry.stage = Driver.FindUnitToken(entry.rawRider or entry.rider) and "joined" or "accepted"
-      OS.Print("Summon failed or interrupted for " .. entry.rider .. ".")
-      changed = true
+      OS.Print("Summon failed or interrupted for " .. entry.rider .. "."); changed = true
     end
   end
-  if changed then
-    OS.Emit("DRIVER_CHANGED")
-  end
+  if changed then OS.Emit("DRIVER_CHANGED") end
 end
 
 OS.RegisterEvent("UNIT_SPELLCAST_START", OnSpellcastBegin)
@@ -1582,66 +1273,31 @@ OS.RegisterEvent("UNIT_SPELLCAST_CHANNEL_START", OnSpellcastBegin)
 OS.RegisterEvent("UNIT_SPELLCAST_FAILED", OnSpellcastAbort)
 OS.RegisterEvent("UNIT_SPELLCAST_INTERRUPTED", OnSpellcastAbort)
 OS.RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP", function(_, unit)
-  if not OS.IsSecret(unit) and unit == "player" then
-    if Driver.castingReqId then
-      local entry = FindEntry(Driver.castingReqId)
-      if entry and entry.stage == "summoning" then
-        entry.stage = Driver.FindUnitToken(entry.rawRider or entry.rider) and "joined" or "accepted"
-        OS.Emit("DRIVER_CHANGED")
-      end
-      Driver.castingReqId = nil
+  if not OS.IsSecret(unit) and unit == "player" and Driver.castingReqId then
+    local entry = FindEntry(Driver.castingReqId)
+    if entry and entry.stage == "summoning" then
+      entry.stage = Driver.FindUnitToken(entry.rawRider or entry.rider) and "joined" or "accepted"
+      OS.Emit("DRIVER_CHANGED")
     end
+    Driver.castingReqId = nil
   end
 end)
 
--- Monitor shard count, combat lockdown, death, AFK, taxi, instances, and group roster.
-OS.RegisterEvent("BAG_UPDATE", function()
-  Driver.EvaluateAutoPause()
-end)
-OS.RegisterEvent("BAG_UPDATE_DELAYED", function()
-  Driver.EvaluateAutoPause()
-end)
-OS.RegisterEvent("PLAYER_REGEN_DISABLED", function()
-  Driver.EvaluateAutoPause()
-end)
-OS.RegisterEvent("PLAYER_REGEN_ENABLED", function()
-  Driver.EvaluateAutoPause()
-end)
-OS.RegisterEvent("PLAYER_DEAD", function()
-  Driver.EvaluateAutoPause()
-end)
-OS.RegisterEvent("PLAYER_ALIVE", function()
-  Driver.EvaluateAutoPause()
-end)
-OS.RegisterEvent("PLAYER_UNGHOST", function()
-  Driver.EvaluateAutoPause()
-end)
+local function OnAvailEvent() Driver.EvaluateAutoPause(); BroadcastShiftIfAvailabilityChanged() end
+for _, ev in ipairs({ "BAG_UPDATE", "BAG_UPDATE_DELAYED", "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED" }) do
+  OS.RegisterEvent(ev, Driver.EvaluateAutoPause)
+end
+for _, ev in ipairs({ "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST" }) do
+  OS.RegisterEvent(ev, OnAvailEvent)
+end
 OS.RegisterEvent("PLAYER_FLAGS_CHANGED", function(_, unit)
-  if unit == nil or (not OS.IsSecret(unit) and unit == "player") then
-    Driver.EvaluateAutoPause()
-  end
+  if unit == nil or (not OS.IsSecret(unit) and unit == "player") then OnAvailEvent() end
 end)
-OS.RegisterEvent("PLAYER_CONTROL_LOST", function()
-  Driver.EvaluateAutoPause()
-end)
-OS.RegisterEvent("PLAYER_CONTROL_GAINED", function()
-  Driver.EvaluateAutoPause()
-end)
-OS.RegisterEvent("ZONE_CHANGED_NEW_AREA", function()
-  Driver.EvaluateAutoPause()
-end)
+OS.RegisterEvent("ZONE_CHANGED_NEW_AREA", function() cachedCoordsAt = -1; OnAvailEvent() end)
 OS.RegisterEvent("PLAYER_ENTERING_WORLD", function()
-  Driver.ScanRoster()
-  Driver.RequestCrewExternalRefresh()
-  Driver.EvaluateAutoPause()
+  cachedCoordsAt = -1; Driver.ScanRoster(); Driver.RequestCrewExternalRefresh(); OnAvailEvent()
 end)
-OS.RegisterEvent("GROUP_ROSTER_UPDATE", function()
-  local prevSeats = Driver.ComputeSeats()
-  Driver.ScanRoster()
-  if Driver.IsBroadcasting() and Driver.ComputeSeats() ~= prevSeats then
-    OS.AdapterHost.BroadcastShift(Driver.GetShift())
-  end
-end)
+OS.RegisterEvent("GROUP_ROSTER_UPDATE", function() Driver.ScanRoster(); BroadcastShiftIfAvailabilityChanged() end)
 local function ScheduleExternalCrewScan()
   OS.EnsureDB()
   local crew = OS.db and OS.db.driver and OS.db.driver.crew

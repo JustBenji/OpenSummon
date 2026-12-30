@@ -142,7 +142,7 @@ local function IsLetDownActive(val, nowEpoch)
 end
 FairSort.IsLetDownActive = IsLetDownActive
 
--- 4-tier Golden Quick Ride pool pricing based on open lvl 20+ Warlock supply.
+-- 4-tier Quick Ride pool pricing based on open lvl 20+ Warlock supply.
 function FairSort.QuickRidePrice(openQrCount)
   local n = math.floor(OS.Num(openQrCount, 0))
   if n <= 0 then return nil end

@@ -19,12 +19,42 @@ local MAX_DEMAND_PLACES = 60
 local PING_GAP = 20
 local BEACON_BASE = 60
 local BEACON_JITTER = 10
+local PRUNE_THROTTLE = 2
 
 local lastBeacon = 0
 local nextBeaconAt = 0
 local lastPing = -PING_GAP
 local dirtyBroadcast = false
 local dirtyCloseShift = nil
+
+local lastPruneAt = -PRUNE_THROTTLE
+local pruning = false
+local driversVersion = 0
+local driverCache = nil -- { version, faction, hour, list }
+local mergedCache = nil -- { version, faction, list }
+local inSelfEmit = false
+
+function Host.GetDriversVersion()
+  return driversVersion
+end
+
+function Host.InvalidateDriverCache()
+  driverCache = nil
+  mergedCache = nil
+end
+
+local function BumpDriversVersion()
+  driversVersion = driversVersion + 1
+  driverCache = nil
+  mergedCache = nil
+end
+
+local function EmitDriversChanged()
+  local prev = inSelfEmit
+  inSelfEmit = true
+  OS.Emit("DRIVERS_CHANGED")
+  inSelfEmit = prev
+end
 
 local function IsTestMode()
   return type(OS.IsTestMode) == "function" and OS.IsTestMode() == true
@@ -38,13 +68,9 @@ local function ScheduleNextBeacon(now)
 end
 
 local function NormalizeSeats(v)
-  if v == nil or OS.IsSecret(v) then
-    return nil
-  end
+  if v == nil or OS.IsSecret(v) then return nil end
   local n = tonumber(v)
-  if n == nil or n ~= n then
-    return nil
-  end
+  if n == nil or n ~= n then return nil end
   return math.max(0, math.floor(n))
 end
 
@@ -52,11 +78,7 @@ local function RecomputeDemandEntry(entry, now)
   local unique = 0
   if type(entry.senders) == "table" then
     for sk, ts in pairs(entry.senders) do
-      if now - ts > DEMAND_TTL then
-        entry.senders[sk] = nil
-      else
-        unique = unique + 1
-      end
+      if now - ts > DEMAND_TTL then entry.senders[sk] = nil else unique = unique + 1 end
     end
   end
   local maxCopper, bountyCount = 0, 0
@@ -78,10 +100,7 @@ local function RecomputeDemandEntry(entry, now)
       if now - ts <= DEMAND_TTL then anonKept[#anonKept + 1] = ts end
     end
   end
-  entry.anonTs = anonKept
-  entry.anonCount = #anonKept
-  entry.maxCopper = maxCopper
-  entry.bountyCount = bountyCount
+  entry.anonTs, entry.anonCount, entry.maxCopper, entry.bountyCount = anonKept, #anonKept, maxCopper, bountyCount
   entry.count = unique + #anonKept
   return entry.count
 end
@@ -90,84 +109,59 @@ local function PruneDemand(now)
   local changed = false
   for k, entry in pairs(demandCounts) do
     if now - OS.Num(entry.last, 0) > DEMAND_TTL then
-      demandCounts[k] = nil
-      changed = true
+      demandCounts[k], changed = nil, true
     else
       local prev = entry.count
       local cur = RecomputeDemandEntry(entry, now)
-      if cur <= 0 then
-        demandCounts[k] = nil
-        changed = true
-      elseif cur ~= prev then
-        changed = true
-      end
+      if cur <= 0 then demandCounts[k], changed = nil, true
+      elseif cur ~= prev then changed = true end
     end
   end
   return changed
 end
 
 function Host.Register(adapter)
-  if type(adapter) ~= "table" or type(adapter.id) ~= "string" or adapter.id == "" then
-    return false
-  end
+  if type(adapter) ~= "table" or type(adapter.id) ~= "string" or adapter.id == "" then return false end
   local id = adapter.id:lower()
-  if not adapters[id] then
-    order[#order + 1] = id
-  end
+  if not adapters[id] then order[#order + 1] = id end
   adapters[id] = adapter
   rawSightings[id] = rawSightings[id] or {}
   if OS.db and OS.db.adapters and OS.db.adapters[id] == nil then
     OS.db.adapters[id] = adapter.enabledDefault and true or false
   end
-  if type(adapter.Init) == "function" then
-    pcall(adapter.Init, adapter, Host)
-  end
+  if type(adapter.Init) == "function" then pcall(adapter.Init, adapter, Host) end
+  Host.InvalidateDriverCache()
   return true
 end
 
 function Host.Get(id)
-  if type(id) ~= "string" then
-    return nil
-  end
+  if type(id) ~= "string" then return nil end
   return adapters[id:lower()]
 end
 
 function Host.List()
   local out = {}
-  for i = 1, #order do
-    out[i] = adapters[order[i]]
-  end
+  for i = 1, #order do out[i] = adapters[order[i]] end
   return out
 end
 
 function Host.IsEnabled(id)
   local a = Host.Get(id)
-  if not a then
-    return false
-  end
-  if OS.db and OS.db.adapters and OS.db.adapters[a.id] ~= nil then
-    return OS.db.adapters[a.id] and true or false
-  end
+  if not a then return false end
+  if OS.db and OS.db.adapters and OS.db.adapters[a.id] ~= nil then return OS.db.adapters[a.id] and true or false end
   return a.enabledDefault and true or false
 end
 
 function Host.SetEnabled(id, on)
   local a = Host.Get(id)
-  if not a then
-    return false
-  end
+  if not a then return false end
   local enabled = on and true or false
-  if OS.db and OS.db.adapters then
-    OS.db.adapters[a.id] = enabled
-  end
-  if not enabled then
-    rawSightings[a.id] = {}
-  end
-  if type(a.SetEnabled) == "function" then
-    pcall(a.SetEnabled, a, enabled)
-  end
+  if OS.db and OS.db.adapters then OS.db.adapters[a.id] = enabled end
+  if not enabled then rawSightings[a.id] = {} end
+  if type(a.SetEnabled) == "function" then pcall(a.SetEnabled, a, enabled) end
+  BumpDriversVersion()
   OS.Emit("NETWORKS_CHANGED")
-  OS.Emit("DRIVERS_CHANGED")
+  EmitDriversChanged()
   return true
 end
 
@@ -214,7 +208,8 @@ function Host.ReportDriver(adapterId, s)
 
   if state == "offline" then
     bucket[key] = nil
-    OS.Emit("DRIVERS_CHANGED")
+    BumpDriversVersion()
+    EmitDriversChanged()
     return true
   end
 
@@ -283,7 +278,8 @@ function Host.ReportDriver(adapterId, s)
     ts = ts,
   }
 
-  OS.Emit("DRIVERS_CHANGED")
+  BumpDriversVersion()
+  EmitDriversChanged()
   return true
 end
 
@@ -296,7 +292,8 @@ function Host.RemoveDriver(adapterId, name)
   local key = OS.Key(name)
   if bucket and key ~= "" then
     bucket[key] = nil
-    OS.Emit("DRIVERS_CHANGED")
+    BumpDriversVersion()
+    EmitDriversChanged()
   end
 end
 
@@ -455,7 +452,12 @@ function Host.GetDemand()
 end
 
 function Host.Prune()
+  if pruning then
+    return
+  end
+  pruning = true
   local now = OS.Now()
+  lastPruneAt = now
   local removed = false
   for id, bucket in pairs(rawSightings) do
     local a = adapters[id]
@@ -469,7 +471,11 @@ function Host.Prune()
   end
   local demandChanged = PruneDemand(now)
   if removed then
-    OS.Emit("DRIVERS_CHANGED")
+    BumpDriversVersion()
+  end
+  pruning = false
+  if removed then
+    EmitDriversChanged()
   end
   if demandChanged then
     OS.Emit("DEMAND_CHANGED")
@@ -481,7 +487,8 @@ function Host.ClearSightings()
     rawSightings[id] = {}
   end
   demandCounts = {}
-  OS.Emit("DRIVERS_CHANGED")
+  BumpDriversVersion()
+  EmitDriversChanged()
   OS.Emit("DEMAND_CHANGED")
 end
 
@@ -498,23 +505,44 @@ function Host.GetSightingCount(adapterId)
 end
 
 function Host.GetDrivers(destFilter, includeHidden, maxPrice)
-  Host.Prune()
-  local active = {}
-  for id, bucket in pairs(rawSightings) do
-    if Host.IsEnabled(id) then
-      active[id] = bucket
-    end
+  local now = OS.Now()
+  if not pruning and ((now - lastPruneAt) >= PRUNE_THROTTLE or now < lastPruneAt) then
+    Host.Prune()
   end
 
-  local merged = OS.FairSort.Merge(active)
-  local filtered = {}
   local wanted = OS.Str(destFilter, "")
+  local incHidden = includeHidden and true or false
   local cap = math.max(0, math.floor(OS.Num(maxPrice, 0)))
+  local faction = OS.PlayerFaction()
+  local hour = OS.CurrentHour()
+  local isBase = (wanted == "" and not incHidden and cap == 0)
 
+  if isBase and driverCache
+    and driverCache.version == driversVersion
+    and driverCache.faction == faction
+    and driverCache.hour == hour then
+    return driverCache.list
+  end
+
+  local merged
+  if mergedCache and mergedCache.version == driversVersion and mergedCache.faction == faction then
+    merged = mergedCache.list
+  else
+    local active = {}
+    for id, bucket in pairs(rawSightings) do
+      if Host.IsEnabled(id) then
+        active[id] = bucket
+      end
+    end
+    merged = OS.FairSort.Merge(active)
+    mergedCache = { version = driversVersion, faction = faction, list = merged }
+  end
+
+  local filtered = {}
   for i = 1, #merged do
     local d = merged[i]
     local skip = false
-    if not includeHidden and OS.Block and OS.Block.IsBlocked(d.key, "driver") then
+    if not incHidden and OS.Block and OS.Block.IsBlocked(d.key, "driver") then
       skip = true
     end
     if not skip and wanted ~= "" and not OS.Places.GoesTo(d.dest, wanted) then
@@ -531,10 +559,14 @@ function Host.GetDrivers(destFilter, includeHidden, maxPrice)
   local ctx = {
     favs = (OS.db and OS.db.rider and OS.db.rider.favs) or {},
     letDown = (OS.db and OS.db.rider and OS.db.rider.letDown) or {},
-    hour = OS.CurrentHour(),
+    hour = hour,
     dest = wanted,
   }
-  return OS.FairSort.Sort(filtered, ctx)
+  local sorted = OS.FairSort.Sort(filtered, ctx)
+  if isBase then
+    driverCache = { version = driversVersion, faction = faction, hour = hour, list = sorted }
+  end
+  return sorted
 end
 
 -- Outbound fan-out for shift beacons and queries.
@@ -601,270 +633,113 @@ function Host.BroadcastBounty(place, copper, minsLeft)
 end
 
 function Host.ConnectionHealth()
-  local now = OS.Now()
-  local testMode = IsTestMode()
-  local na = Host.Get("native")
-  local wb = Host.Get("wuber")
-  local naOn = Host.IsEnabled("native")
-  local wbOn = Host.IsEnabled("wuber")
-  local defaultNativeChan = OS.PlayerFaction() == "A" and "OpenSummonA" or "OpenSummonH"
-  local defaultWuberChan = OS.PlayerFaction() == "A" and "WuberRideA" or "WuberRideH"
-  local nf = (na and type(na.ReachFacts) == "function") and na.ReachFacts() or { enabled = naOn, channel = defaultNativeChan, joined = false, lastOwnEchoAt = 0, lastOtherHeardAt = 0 }
-  local wf = (wb and type(wb.ReachFacts) == "function") and wb.ReachFacts() or { enabled = wbOn, channel = defaultWuberChan, joined = false, locked = false, needsManualJoin = false, lastOwnEchoAt = 0, lastOtherHeardAt = 0 }
-  local nChan = OS.Str(nf.channel, "") ~= "" and nf.channel or defaultNativeChan
-  local wChan = OS.Str(wf.channel, "") ~= "" and wf.channel or defaultWuberChan
+  local now, testMode = OS.Now(), IsTestMode()
+  local na, wb = Host.Get("native"), Host.Get("wuber")
+  local naOn, wbOn = Host.IsEnabled("native"), Host.IsEnabled("wuber")
+  local defN = OS.PlayerFaction() == "A" and "OpenSummonA" or "OpenSummonH"
+  local defW = OS.PlayerFaction() == "A" and "WuberRideA" or "WuberRideH"
+  local nf = (na and type(na.ReachFacts) == "function") and na.ReachFacts() or { enabled = naOn, channel = defN, joined = false, lastOwnEchoAt = 0, lastOtherHeardAt = 0 }
+  local wf = (wb and type(wb.ReachFacts) == "function") and wb.ReachFacts() or { enabled = wbOn, channel = defW, joined = false, locked = false, needsManualJoin = false, lastOwnEchoAt = 0, lastOtherHeardAt = 0 }
+  local nChan = OS.Str(nf.channel, "") ~= "" and nf.channel or defN
+  local wChan = OS.Str(wf.channel, "") ~= "" and wf.channel or defW
   local seenTotal = Host.GetSightingCount("native") + Host.GetSightingCount("wuber")
   local isDriving = OS.Driver and type(OS.Driver.IsBroadcasting) == "function" and OS.Driver.IsBroadcasting() or false
 
   local rows = {}
+  local function AddRow(l, v, lv, fx) rows[#rows + 1] = { label = l, value = v, level = lv, fix = fx } end
 
   -- (a) Networks enabled
-  if not naOn and not wbOn then
-    rows[#rows + 1] = {
-      label = "Networks",
-      value = "Both OFF",
-      level = "error",
-      fix = { label = "Enable", kind = "enable_nets", target = "all" },
-    }
-  elseif naOn and wbOn then
-    rows[#rows + 1] = { label = "Networks", value = "OPENSUM + Wuber", level = "ok", fix = nil }
-  else
-    rows[#rows + 1] = {
-      label = "Networks",
-      value = naOn and "OPENSUM only" or "Wuber only",
-      level = "ok",
-      fix = nil,
-    }
-  end
+  if not naOn and not wbOn then AddRow("Networks", "Both OFF", "error", { label = "Enable", kind = "enable_nets", target = "all" })
+  elseif naOn and wbOn then AddRow("Networks", "OPENSUM + Wuber", "ok")
+  else AddRow("Networks", naOn and "OPENSUM only" or "Wuber only", "ok") end
 
   -- (b) OPENSUM channel
-  if not naOn then
-    rows[#rows + 1] = {
-      label = "OpenSummon ch",
-      value = "Disabled",
-      level = wbOn and "ok" or "error",
-      fix = { label = "Enable", kind = "enable_nets", target = "native" },
-    }
-  elseif testMode then
-    rows[#rows + 1] = { label = "OpenSummon ch", value = nChan .. " (test)", level = "ok", fix = nil }
-  elseif nf.joined then
-    rows[#rows + 1] = { label = "OpenSummon ch", value = nChan, level = "ok", fix = nil }
-  else
-    rows[#rows + 1] = {
-      label = "OpenSummon ch",
-      value = "Not on " .. nChan,
-      level = "error",
-      fix = { label = "Join", kind = "join", target = nChan },
-    }
-  end
+  if not naOn then AddRow("OpenSummon ch", "Disabled", wbOn and "ok" or "error", { label = "Enable", kind = "enable_nets", target = "native" })
+  elseif testMode then AddRow("OpenSummon ch", nChan .. " (test)", "ok")
+  elseif nf.joined then AddRow("OpenSummon ch", nChan, "ok")
+  else AddRow("OpenSummon ch", "Not on " .. nChan, "error", { label = "Join", kind = "join", target = nChan }) end
 
-  -- (c) Wuber channel / walk / manual-join
-  if not wbOn then
-    rows[#rows + 1] = {
-      label = "Wuber channel",
-      value = "Disabled",
-      level = naOn and "ok" or "error",
-      fix = { label = "Enable", kind = "enable_nets", target = "wuber" },
-    }
-  elseif testMode then
-    rows[#rows + 1] = { label = "Wuber channel", value = wChan .. " (test)", level = "ok", fix = nil }
-  elseif wf.joined and wf.locked then
-    rows[#rows + 1] = { label = "Wuber channel", value = wChan .. " (live)", level = "ok", fix = nil }
-  elseif wf.needsManualJoin then
-    rows[#rows + 1] = {
-      label = "Wuber channel",
-      value = "Join " .. wChan,
-      level = "error",
-      fix = { label = "Join", kind = "join", target = wChan },
-    }
-  elseif wf.joined then
-    rows[#rows + 1] = {
-      label = "Wuber channel",
-      value = wChan .. " (checking)",
-      level = "loading",
-      fix = nil,
-    }
-  else
-    rows[#rows + 1] = {
-      label = "Wuber channel",
-      value = "Joining " .. wChan .. "...",
-      level = "loading",
-      fix = { label = "Join", kind = "join", target = wChan },
-    }
-  end
+  -- (c) Wuber channel
+  if not wbOn then AddRow("Wuber channel", "Disabled", naOn and "ok" or "error", { label = "Enable", kind = "enable_nets", target = "wuber" })
+  elseif testMode then AddRow("Wuber channel", wChan .. " (test)", "ok")
+  elseif wf.joined and wf.locked then AddRow("Wuber channel", wChan .. " (live)", "ok")
+  elseif wf.needsManualJoin then AddRow("Wuber channel", "Join " .. wChan, "error", { label = "Join", kind = "join", target = wChan })
+  elseif wf.joined then AddRow("Wuber channel", wChan .. " (checking)", "loading")
+  else AddRow("Wuber channel", "Joining " .. wChan .. "...", "loading", { label = "Join", kind = "join", target = wChan }) end
 
   -- (d) Peer / driver proof
   local echoAt = math.max(naOn and OS.Num(nf.lastOwnEchoAt, 0) or 0, wbOn and OS.Num(wf.lastOwnEchoAt, 0) or 0)
   local otherAt = math.max(naOn and OS.Num(nf.lastOtherHeardAt, 0) or 0, wbOn and OS.Num(wf.lastOtherHeardAt, 0) or 0)
-  local echoFresh = echoAt > 0 and (now - echoAt) <= 600
-  local otherFresh = otherAt > 0 and (now - otherAt) <= 300
+  local echoFresh, otherFresh = echoAt > 0 and (now - echoAt) <= 600, otherAt > 0 and (now - otherAt) <= 300
   local riderFresh = isDriving and OS.Driver and OS.Num(OS.Driver.lastRiderAskAt, 0) > 0 and (now - OS.Num(OS.Driver.lastRiderAskAt, 0)) <= 900
 
-  if testMode then
-    rows[#rows + 1] = {
-      label = "Peers & drivers",
-      value = seenTotal .. (seenTotal == 1 and " test driver" or " test drivers"),
-      level = "ok",
-      fix = nil,
-    }
-  elseif not naOn and not wbOn then
-    rows[#rows + 1] = {
-      label = "Peers & drivers",
-      value = "Networks off",
-      level = "error",
-      fix = { label = "Enable", kind = "enable_nets", target = "all" },
-    }
-  elseif (wbOn and wf.needsManualJoin) and (not naOn or not nf.joined) then
-    rows[#rows + 1] = {
-      label = "Peers & drivers",
-      value = "Manual join needed",
-      level = "error",
-      fix = { label = "Join", kind = "join", target = wChan },
-    }
+  if testMode then AddRow("Peers & drivers", seenTotal .. (seenTotal == 1 and " test driver" or " test drivers"), "ok")
+  elseif not naOn and not wbOn then AddRow("Peers & drivers", "Networks off", "error", { label = "Enable", kind = "enable_nets", target = "all" })
+  elseif (wbOn and wf.needsManualJoin) and (not naOn or not nf.joined) then AddRow("Peers & drivers", "Manual join needed", "error", { label = "Join", kind = "join", target = wChan })
   elseif seenTotal > 0 or otherFresh or riderFresh then
-    local val = seenTotal > 0 and (seenTotal .. (seenTotal == 1 and " driver seen" or " drivers seen"))
-      or (otherFresh and ("Peers " .. math.floor(now - otherAt) .. "s ago") or "Rider heard")
-    rows[#rows + 1] = { label = "Peers & drivers", value = val, level = "ok", fix = nil }
-  elseif echoFresh then
-    rows[#rows + 1] = { label = "Peers & drivers", value = "Echo ok, listening...", level = "loading", fix = nil }
-  else
-    rows[#rows + 1] = { label = "Peers & drivers", value = "Waiting for peers...", level = "loading", fix = nil }
-  end
+    local val = seenTotal > 0 and (seenTotal .. (seenTotal == 1 and " driver seen" or " drivers seen")) or (otherFresh and ("Peers " .. math.floor(now - otherAt) .. "s ago") or "Rider heard")
+    AddRow("Peers & drivers", val, "ok")
+  elseif echoFresh then AddRow("Peers & drivers", "Echo ok, listening...", "loading")
+  else AddRow("Peers & drivers", "Waiting for peers...", "loading") end
 
-  -- (e) Driver shift checks when broadcasting
+  -- (e) Driver shift checks
   if isDriving then
     local sh = (OS.Driver and type(OS.Driver.GetShift) == "function") and OS.Driver.GetShift() or {}
     local price = math.floor(OS.Num(sh.price, 0))
     local seats = (OS.Driver and type(OS.Driver.ComputeSeats) == "function") and OS.Driver.ComputeSeats() or math.floor(OS.Num(sh.seats, 0))
     if OS.Driver.state == "paused" then
-      local pr = OS.Driver.pauseReason and (" (" .. OS.Driver.pauseReason .. ")") or ""
-      rows[#rows + 1] = {
-        label = "Driver shift",
-        value = "Paused" .. pr,
-        level = "loading",
-        fix = { label = "Drive", kind = "open_drive", target = "drive" },
-      }
+      AddRow("Driver shift", "Paused" .. (OS.Driver.pauseReason and (" (" .. OS.Driver.pauseReason .. ")") or ""), "loading", { label = "Drive", kind = "open_drive", target = "drive" })
     end
     if wbOn then
-      if price < 5000 then
-        rows[#rows + 1] = {
-          label = "Wuber min price",
-          value = OS.FormatMoney(price) .. " (< 50s)",
-          level = "error",
-          fix = { label = "Set 50s", kind = "price50s", target = "5000" },
-        }
-      else
-        rows[#rows + 1] = { label = "Shift price", value = OS.FormatMoney(price) .. " (ok)", level = "ok", fix = nil }
-      end
+      if price < 5000 then AddRow("Wuber min price", OS.FormatMoney(price) .. " (< 50s)", "error", { label = "Set 50s", kind = "price50s", target = "5000" })
+      else AddRow("Shift price", OS.FormatMoney(price) .. " (ok)", "ok") end
     end
-    if seats <= 0 then
-      rows[#rows + 1] = {
-        label = "Driver seats",
-        value = "0 (Group full)",
-        level = "error",
-        fix = { label = "Drive", kind = "open_drive", target = "drive" },
-      }
-    else
-      rows[#rows + 1] = { label = "Driver seats", value = tostring(seats) .. " open", level = "ok", fix = nil }
-    end
+    if seats <= 0 then AddRow("Driver seats", "0 (Group full)", "error", { label = "Drive", kind = "open_drive", target = "drive" })
+    else AddRow("Driver seats", tostring(seats) .. " open", "ok") end
   end
 
-  -- Summarize overall health level and primary fix
-  local level = "ok"
-  local primaryFix = nil
-  local summary = testMode and "Test Mode (sandbox)" or "Connected"
-  local firstErrRow, firstLoadRow = nil, nil
+  local level, primaryFix, summary, firstErrRow, firstLoadRow = "ok", nil, testMode and "Test Mode (sandbox)" or "Connected", nil, nil
   for i = 1, #rows do
     local r = rows[i]
-    if r.level == "error" and not firstErrRow then
-      firstErrRow = r
-    elseif r.level == "loading" and not firstLoadRow then
-      firstLoadRow = r
-    end
-    if not primaryFix and r.level == "error" and r.fix then
-      primaryFix = r.fix
-    end
+    if r.level == "error" and not firstErrRow then firstErrRow = r
+    elseif r.level == "loading" and not firstLoadRow then firstLoadRow = r end
+    if not primaryFix and r.level == "error" and r.fix then primaryFix = r.fix end
   end
   if firstErrRow then
-    level = "error"
-    summary = firstErrRow.label .. ": " .. firstErrRow.value
+    level, summary = "error", firstErrRow.label .. ": " .. firstErrRow.value
   elseif firstLoadRow then
-    level = "loading"
-    summary = firstLoadRow.label .. ": " .. firstLoadRow.value
-    for i = 1, #rows do
-      if rows[i].level == "loading" and rows[i].fix then
-        primaryFix = rows[i].fix
-        break
-      end
-    end
+    level, summary = "loading", firstLoadRow.label .. ": " .. firstLoadRow.value
+    for i = 1, #rows do if rows[i].level == "loading" and rows[i].fix then primaryFix = rows[i].fix; break end end
   end
-
-  return {
-    level = level,
-    summary = summary,
-    rows = rows,
-    primaryFix = primaryFix,
-  }
+  return { level = level, summary = summary, rows = rows, primaryFix = primaryFix }
 end
 
 function Host.RunFix(fix)
-  if type(fix) ~= "table" or type(fix.kind) ~= "string" then
-    return false, "invalid_fix"
-  end
-  local kind = fix.kind:lower()
-  local target = OS.Str(fix.target, "")
-  local testMode = IsTestMode()
+  if type(fix) ~= "table" or type(fix.kind) ~= "string" then return false, "invalid_fix" end
+  local kind, target, testMode = fix.kind:lower(), OS.Str(fix.target, ""), IsTestMode()
 
   if kind == "join" then
     local ch = OS.Sanitize(target, 48)
     if ch == "" then return false, "invalid_target" end
-    if OS.InCombat() or OS.IsRestricted() then
-      OS.Print("Cannot join channel during combat. Type /join " .. ch .. " after combat.")
-      return false, "combat"
-    end
-    if testMode then
-      OS.Print("[Test Mode] Simulated /join " .. ch .. ".")
-      return true, "test_mode"
-    end
+    if OS.InCombat() or OS.IsRestricted() then OS.Print("Cannot join channel during combat. Type /join " .. ch .. " after combat."); return false, "combat" end
+    if testMode then OS.Print("[Test Mode] Simulated /join " .. ch .. "."); return true, "test_mode" end
     local cid = OS.JoinChan(ch)
-    if cid and cid > 0 then
-      OS.Print("Joined channel " .. ch .. ".")
-      OS.Emit("NETWORKS_CHANGED")
-      Host.PingAll(true)
-      return true
-    end
+    if cid and cid > 0 then OS.Print("Joined channel " .. ch .. "."); OS.Emit("NETWORKS_CHANGED"); Host.PingAll(true); return true end
     OS.Print("Type /join " .. ch .. " in chat to join manually.")
-    if type(ChatFrame_OpenChat) == "function" then
-      pcall(ChatFrame_OpenChat, "/join " .. ch)
-    end
+    if type(ChatFrame_OpenChat) == "function" then pcall(ChatFrame_OpenChat, "/join " .. ch) end
     OS.Emit("NETWORKS_CHANGED")
     return false, "manual_join"
   elseif kind == "enable_nets" then
-    if not testMode and (OS.InCombat() or OS.IsRestricted()) then
-      OS.Print("Cannot enable networks during combat.")
-      return false, "combat"
-    end
-    if target == "native" then
-      Host.SetEnabled("native", true)
-    elseif target == "wuber" then
-      Host.SetEnabled("wuber", true)
-    else
-      Host.SetEnabled("native", true)
-      Host.SetEnabled("wuber", true)
-    end
-    if testMode then
-      OS.Print("[Test Mode] Enabled network adapters.")
-      return true, "test_mode"
-    end
+    if not testMode and (OS.InCombat() or OS.IsRestricted()) then OS.Print("Cannot enable networks during combat."); return false, "combat" end
+    if target == "native" or target == "wuber" then Host.SetEnabled(target, true)
+    else Host.SetEnabled("native", true); Host.SetEnabled("wuber", true) end
+    if testMode then OS.Print("[Test Mode] Enabled network adapters."); return true, "test_mode" end
     OS.Print("Enabled OPENSUM and Wuber Bridge networks.")
     return true
   elseif kind == "price50s" then
     if OS.Driver and type(OS.Driver.SetPrice) == "function" then
       OS.Driver.SetPrice(5000)
-      if testMode then
-        OS.Print("[Test Mode] Set shift price to 50s (Wuber minimum).")
-        return true, "test_mode"
-      end
+      if testMode then OS.Print("[Test Mode] Set shift price to 50s (Wuber minimum)."); return true, "test_mode" end
       OS.Print("Shift price set to 50s (minimum for Wuber visibility).")
       return true
     end
@@ -872,262 +747,136 @@ function Host.RunFix(fix)
   elseif kind == "whisper" then
     local who = OS.CleanName(target)
     if who == "" then return false, "invalid_target" end
-    if OS.InCombat() or OS.IsRestricted() then
-      OS.Print("Cannot open whisper during combat.")
-      return false, "combat"
-    end
-    if testMode then
-      OS.Print("[Test Mode] Simulated opening whisper to " .. who .. ".")
-      return true, "test_mode"
-    end
-    if type(ChatFrame_OpenChat) == "function" then
-      local ok = pcall(ChatFrame_OpenChat, "/w " .. who .. " ")
-      return ok and true or false
-    end
+    if OS.InCombat() or OS.IsRestricted() then OS.Print("Cannot open whisper during combat."); return false, "combat" end
+    if testMode then OS.Print("[Test Mode] Simulated opening whisper to " .. who .. "."); return true, "test_mode" end
+    if type(ChatFrame_OpenChat) == "function" then return pcall(ChatFrame_OpenChat, "/w " .. who .. " ") and true or false end
     return false, "unavailable"
   elseif kind == "reload" then
-    if OS.InCombat() or OS.IsRestricted() then
-      OS.Print("Cannot reload UI during combat.")
-      return false, "combat"
-    end
-    if testMode then
-      OS.Print("[Test Mode] Simulated ReloadUI().")
-      return true, "test_mode"
-    end
-    if type(ReloadUI) == "function" then
-      local ok = pcall(ReloadUI)
-      return ok and true or false
-    end
+    if OS.InCombat() or OS.IsRestricted() then OS.Print("Cannot reload UI during combat."); return false, "combat" end
+    if testMode then OS.Print("[Test Mode] Simulated ReloadUI()."); return true, "test_mode" end
+    if type(ReloadUI) == "function" then return pcall(ReloadUI) and true or false end
     return false, "unavailable"
   elseif kind == "relog" then
-    if OS.InCombat() or OS.IsRestricted() then
-      OS.Print("Cannot log out during combat.")
-      return false, "combat"
-    end
-    if testMode then
-      OS.Print("[Test Mode] Simulated Logout().")
-      return true, "test_mode"
-    end
-    if type(Logout) == "function" then
-      local ok = pcall(Logout)
-      return ok and true or false
-    end
+    if OS.InCombat() or OS.IsRestricted() then OS.Print("Cannot log out during combat."); return false, "combat" end
+    if testMode then OS.Print("[Test Mode] Simulated Logout()."); return true, "test_mode" end
+    if type(Logout) == "function" then return pcall(Logout) and true or false end
     return false, "unavailable"
   elseif kind == "open_drive" then
     if OS.MainWindow and type(OS.MainWindow.ShowTab) == "function" then
       OS.MainWindow.ShowTab("drive")
-      if testMode then
-        OS.Print("[Test Mode] Opened Drive tab.")
-        return true, "test_mode"
-      end
+      if testMode then OS.Print("[Test Mode] Opened Drive tab."); return true, "test_mode" end
       return true
     end
-    if testMode then
-      OS.Print("[Test Mode] Simulated opening Drive tab.")
-      return true, "test_mode"
-    end
+    if testMode then OS.Print("[Test Mode] Simulated opening Drive tab."); return true, "test_mode" end
     return false, "unavailable"
   end
-
   return false, "unknown_fix"
 end
 
 function Host.PingCooldownRemaining()
   local rem = PING_GAP - (OS.Now() - lastPing)
-  if rem <= 0 then
-    return 0
-  end
-  return math.ceil(rem)
+  return rem <= 0 and 0 or math.ceil(rem)
 end
 
 function Host.PingAll(force)
   local now = OS.Now()
-  if not force and (now - lastPing) < PING_GAP then
-    return 0, math.ceil(PING_GAP - (now - lastPing))
-  end
+  if not force and (now - lastPing) < PING_GAP then return 0, math.ceil(PING_GAP - (now - lastPing)) end
   local sent = 0
   for i = 1, #order do
     local a = adapters[order[i]]
     if a and Host.IsEnabled(a.id) and not a.readOnly and type(a.Ping) == "function" then
       local ok, res = pcall(a.Ping, a)
-      if ok and res then
-        sent = sent + 1
-      end
+      if ok and res then sent = sent + 1 end
     end
   end
-  if sent > 0 then
-    lastPing = now
-  end
+  if sent > 0 then lastPing = now end
   return sent, 0
 end
 
--- Prefer "native" across sources even if driver.adapterId == "wuber".
 local function PickSendAdapter(adapterId, sources)
   if adapterId == "whisper" or adapterId == "chat" then return nil end
   if type(sources) == "table" then
     for i = 1, #sources do
       if sources[i] == "native" then
         local na = Host.Get("native")
-        if na and Host.IsEnabled("native") and not na.readOnly then
-          return na
-        end
+        if na and Host.IsEnabled("native") and not na.readOnly then return na end
       end
     end
   end
   if adapterId ~= nil then
     local a = Host.Get(adapterId)
-    if a and Host.IsEnabled(a.id) and not a.readOnly then
-      return a
-    end
-    return nil
+    return (a and Host.IsEnabled(a.id) and not a.readOnly) and a or nil
   end
   if type(sources) == "table" then
     for i = 1, #sources do
       local sa = Host.Get(sources[i])
-      if sa and Host.IsEnabled(sa.id) and not sa.readOnly then
-        return sa
-      end
+      if sa and Host.IsEnabled(sa.id) and not sa.readOnly then return sa end
     end
   end
-  local fallback = Host.Get("native")
-  if fallback and Host.IsEnabled(fallback.id) and not fallback.readOnly then
-    return fallback
+  local fb = Host.Get("native")
+  return (fb and Host.IsEnabled(fb.id) and not fb.readOnly) and fb or nil
+end
+
+local function SendAdapterCall(adapterId, method, ...)
+  local a = PickSendAdapter(adapterId)
+  if a and type(a[method]) == "function" then
+    local ok, res, err = pcall(a[method], a, ...)
+    if not ok then return false, res end
+    return res and true or false, err
   end
-  return nil
+  return false, "no_adapter"
 end
 
 function Host.SendRequest(driver, req)
   if type(driver) ~= "table" then return false, nil, "invalid_driver" end
   local a = PickSendAdapter(driver.adapterId, driver.sources)
-  if not a or a.readOnly or type(a.SendRequest) ~= "function" then
-    return false, nil, "no_adapter"
-  end
-  local target = driver.rawName or driver.name
-  local ok, res, err = pcall(a.SendRequest, a, target, req)
+  if not a or a.readOnly or type(a.SendRequest) ~= "function" then return false, nil, "no_adapter" end
+  local ok, res, err = pcall(a.SendRequest, a, driver.rawName or driver.name, req)
   if not ok then return false, a.id, res end
   return res and true or false, a.id, err
 end
 
-function Host.SendAccept(adapterId, target, reqId, price, eta)
-  local a = PickSendAdapter(adapterId)
-  if a and type(a.SendAccept) == "function" then
-    local ok, res, err = pcall(a.SendAccept, a, target, reqId, price, eta)
-    if not ok then return false, res end
-    return res and true or false, err
-  end
-  return false, "no_adapter"
-end
+function Host.SendAccept(adapterId, target, reqId, price, eta) return SendAdapterCall(adapterId, "SendAccept", target, reqId, price, eta) end
+function Host.SendDecline(adapterId, target, reqId, reason) return SendAdapterCall(adapterId, "SendDecline", target, reqId, reason) end
+function Host.SendCancel(adapterId, target, reqId) return SendAdapterCall(adapterId, "SendCancel", target, reqId) end
+function Host.SendQueuePos(adapterId, target, reqId, pos, eta) return SendAdapterCall(adapterId, "SendQueuePos", target, reqId, pos, eta) end
+function Host.SendStage(adapterId, target, reqId, stage, payee, crew) return SendAdapterCall(adapterId, "SendStage", target, reqId, stage, payee, crew) end
+function Host.SendLanded(adapterId, target, reqId) return SendAdapterCall(adapterId, "SendLanded", target, reqId) end
+function Host.SendSummonAccepted(adapterId, target, reqId) return SendAdapterCall(adapterId, "SendSummonAccepted", target, reqId) end
+function Host.SendRating(adapterId, target, reqId, stars) return SendAdapterCall(adapterId, "SendRating", target, reqId, stars) end
 
-function Host.SendDecline(adapterId, target, reqId, reason)
-  local a = PickSendAdapter(adapterId)
-  if a and type(a.SendDecline) == "function" then
-    local ok, res, err = pcall(a.SendDecline, a, target, reqId, reason)
-    if not ok then return false, res end
-    return res and true or false, err
-  end
-  return false, "no_adapter"
-end
-
-function Host.SendCancel(adapterId, target, reqId)
-  local a = PickSendAdapter(adapterId)
-  if a and type(a.SendCancel) == "function" then
-    local ok, res, err = pcall(a.SendCancel, a, target, reqId)
-    if not ok then return false, res end
-    return res and true or false, err
-  end
-  return false, "no_adapter"
-end
-
-function Host.SendQueuePos(adapterId, target, reqId, pos, eta)
-  local a = PickSendAdapter(adapterId)
-  if a and type(a.SendQueuePos) == "function" then
-    local ok, res, err = pcall(a.SendQueuePos, a, target, reqId, pos, eta)
-    if not ok then return false, res end
-    return res and true or false, err
-  end
-  return false, "no_adapter"
-end
-
-function Host.SendStage(adapterId, target, reqId, stage, payee, crew)
-  local a = PickSendAdapter(adapterId)
-  if a and type(a.SendStage) == "function" then
-    local ok, res, err = pcall(a.SendStage, a, target, reqId, stage, payee, crew)
-    if not ok then return false, res end
-    return res and true or false, err
-  end
-  return false, "no_adapter"
-end
-
-function Host.SendLanded(adapterId, target, reqId)
-  local a = PickSendAdapter(adapterId)
-  if a and type(a.SendLanded) == "function" then
-    local ok, res, err = pcall(a.SendLanded, a, target, reqId)
-    if not ok then return false, res end
-    return res and true or false, err
-  end
-  return false, "no_adapter"
-end
-
-function Host.SendSummonAccepted(adapterId, target, reqId)
-  local a = PickSendAdapter(adapterId)
-  if a and type(a.SendSummonAccepted) == "function" then
-    local ok, res, err = pcall(a.SendSummonAccepted, a, target, reqId)
-    if not ok then return false, res end
-    return res and true or false, err
-  end
-  return false, "no_adapter"
-end
-
-function Host.SendRating(adapterId, target, reqId, stars)
-  local a = PickSendAdapter(adapterId)
-  if a and type(a.SendRating) == "function" then
-    local ok, res, err = pcall(a.SendRating, a, target, reqId, stars)
-    if not ok then return false, res end
-    return res and true or false, err
-  end
-  return false, "no_adapter"
-end
-
--- Inbound ride event routing.
 function Host.OnIncomingRequest(adapterId, req)
-  if type(req) ~= "table" then
-    return
-  end
+  if type(req) ~= "table" then return end
   req.adapterId = adapterId
   OS.Emit("RIDE_REQUEST", req)
 end
 
 function Host.OnRideEvent(adapterId, evt)
-  if type(evt) ~= "table" then
-    return
-  end
+  if type(evt) ~= "table" then return end
   evt.adapterId = adapterId
   OS.Emit("RIDE_EVENT", evt)
 end
 
--- Flush any shift pause/close deferred while in combat.
 OS.RegisterEvent("PLAYER_REGEN_ENABLED", function()
   if dirtyCloseShift then
-    local shift = dirtyCloseShift
-    dirtyCloseShift = nil
-    Host.CloseShift(shift)
+    local shift = dirtyCloseShift; dirtyCloseShift = nil; Host.CloseShift(shift)
   elseif dirtyBroadcast then
     dirtyBroadcast = false
-    if OS.Driver and OS.Driver.IsBroadcasting and OS.Driver.IsBroadcasting() then
-      Host.BroadcastShift(OS.Driver.GetShift())
-    end
+    if OS.Driver and OS.Driver.IsBroadcasting and OS.Driver.IsBroadcasting() then Host.BroadcastShift(OS.Driver.GetShift()) end
   end
 end)
 
--- Periodic housekeeping & jittered 60+/-10s shift beacon heartbeat.
+OS.On("BLOCKLIST_CHANGED", BumpDriversVersion)
+OS.On("TESTMODE_CHANGED", BumpDriversVersion)
+OS.On("TEST_MODE_CHANGED", BumpDriversVersion)
+OS.On("DB_READY", BumpDriversVersion)
+OS.On("DRIVERS_CHANGED", function() if not inSelfEmit then BumpDriversVersion() end end)
+
 OS.Every(5, function()
   Host.Prune()
   if OS.Driver and OS.Driver.IsBroadcasting and OS.Driver.IsBroadcasting() then
     local now = OS.Now()
-    if nextBeaconAt <= 0 then
-      ScheduleNextBeacon(now)
-    elseif now >= nextBeaconAt then
-      Host.BroadcastShift(OS.Driver.GetShift())
-    end
+    if nextBeaconAt <= 0 then ScheduleNextBeacon(now)
+    elseif now >= nextBeaconAt then Host.BroadcastShift(OS.Driver.GetShift()) end
   end
 end)

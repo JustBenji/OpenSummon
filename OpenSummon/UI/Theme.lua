@@ -86,12 +86,38 @@ local FILL_SPEC = {
   insets = { left = 6, right = 6, top = 6, bottom = 6 },
 }
 
+local function ClearBackdropCache(f)
+  if not f then return end
+  f._osBackdropSpec = nil
+  f._osBgR, f._osBgG, f._osBgB, f._osBgA = nil, nil, nil, nil
+  f._osBdR, f._osBdG, f._osBdB, f._osBdA = nil, nil, nil, nil
+end
+
+local function SetBgColor(f, r, g, b, a)
+  if f._osBgR == r and f._osBgG == g and f._osBgB == b and f._osBgA == a then return end
+  f:SetBackdropColor(r, g, b, a)
+  f._osBgR, f._osBgG, f._osBgB, f._osBgA = r, g, b, a
+end
+
+local function SetBdColor(f, r, g, b, a)
+  if f._osBdR == r and f._osBdG == g and f._osBdB == b and f._osBdA == a then return end
+  f:SetBackdropBorderColor(r, g, b, a)
+  f._osBdR, f._osBdG, f._osBdB, f._osBdA = r, g, b, a
+end
+
+local function EnsureSpec(f, spec)
+  if f._osBackdropSpec == spec then return end
+  f:SetBackdrop(spec)
+  ClearBackdropCache(f)
+  f._osBackdropSpec = spec
+end
+
 local function PaintBackdrop(f, bg, bd)
   if not f or not f.SetBackdrop then return end
-  f:SetBackdrop(FLAT_SPEC)
+  EnsureSpec(f, FLAT_SPEC)
   local c, b = bg or Theme.PALETTE.cardBg, bd or Theme.PALETTE.stoneBorder
-  f:SetBackdropColor(c[1], c[2], c[3], c[4] or 0.96)
-  f:SetBackdropBorderColor(b[1], b[2], b[3], b[4] or 1.0)
+  SetBgColor(f, c[1], c[2], c[3], c[4] or 0.96)
+  SetBdColor(f, b[1], b[2], b[3], b[4] or 1.0)
 end
 Theme.PaintBackdrop = PaintBackdrop
 
@@ -108,11 +134,14 @@ end
 
 local function SetSolid(tex, c)
   if not tex or not c then return end
+  local r, g, b, a = c[1], c[2], c[3], c[4] or 1
+  if tex._osSolidR == r and tex._osSolidG == g and tex._osSolidB == b and tex._osSolidA == a then return end
+  tex._osSolidR, tex._osSolidG, tex._osSolidB, tex._osSolidA = r, g, b, a
   if type(tex.SetColorTexture) == "function" then
-    tex:SetColorTexture(c[1], c[2], c[3], c[4] or 1)
+    tex:SetColorTexture(r, g, b, a)
   elseif type(tex.SetTexture) == "function" then
-    tex:SetTexture("Interface\\Buttons\\WHITE8X8")
-    if type(tex.SetVertexColor) == "function" then tex:SetVertexColor(c[1], c[2], c[3], c[4] or 1) end
+    if not tex._osSolidTexInit then tex:SetTexture("Interface\\Buttons\\WHITE8X8"); tex._osSolidTexInit = true end
+    if type(tex.SetVertexColor) == "function" then tex:SetVertexColor(r, g, b, a) end
   end
 end
 Theme.SetSolid = SetSolid
@@ -162,13 +191,13 @@ function Theme.ApplyWindowChrome(panel, opts)
   opts = type(opts) == "table" and opts or nil
   local bg = (opts and opts.bg) or Theme.PALETTE.obsidian
   if panel.SetBackdrop then
-    panel:SetBackdrop(FILL_SPEC)
-    panel:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 0.98)
+    EnsureSpec(panel, FILL_SPEC)
+    SetBgColor(panel, bg[1], bg[2], bg[3], bg[4] or 0.98)
   end
   if panel._osChrome then
     if opts and opts.accent ~= nil then
-      panel._osChrome._accent = (opts.accent == "gold") and "gold" or "purple"
-      panel._osChrome._lastSig = nil
+      local na = (opts.accent == "gold") and "gold" or "purple"
+      if panel._osChrome._accent ~= na then panel._osChrome._accent, panel._osChrome._lastSig = na, nil end
     end
     if panel._osChrome.Layout then panel._osChrome:Layout() end
     return panel._osChrome
@@ -246,7 +275,9 @@ end
 function Theme.SetWindowChromeAccent(panel, accent)
   local chrome = panel and panel._osChrome
   if not chrome then return end
-  chrome._accent = (accent == "gold") and "gold" or "purple"
+  local nextAccent = (accent == "gold") and "gold" or "purple"
+  if chrome._accent == nextAccent and chrome._lastSig ~= nil then return end
+  chrome._accent = nextAccent
   chrome._lastSig = nil
   if chrome.Layout then chrome:Layout() end
 end
@@ -290,6 +321,7 @@ function Theme.AttachGlowHover(btn, opts)
   if not btn or btn._osGlowReady then return btn end
   opts = type(opts) == "table" and opts or {}
   local isGold = (opts.accent == "gold")
+  local glowAccent = isGold and "gold" or "purple"
   local glowCol = isGold and { 0.984, 0.749, 0.141 } or { 0.680, 0.360, 1.000 }
 
   local glow = MakeTex(btn, "BACKGROUND", -1)
@@ -386,7 +418,10 @@ function Theme.AttachGlowHover(btn, opts)
   end
 
   btn._osSetGlowAccent = function(accent)
-    if accent == "gold" then glowCol = { 0.984, 0.749, 0.141 }
+    local nextAcc = (accent == "gold") and "gold" or "purple"
+    if glowAccent == nextAcc then return end
+    glowAccent = nextAcc
+    if nextAcc == "gold" then glowCol = { 0.984, 0.749, 0.141 }
     else glowCol = { 0.680, 0.360, 1.000 } end
     if glow and glow.SetVertexColor then
       local hi = math.max(0, math.min(1.15, s))
@@ -397,9 +432,14 @@ function Theme.AttachGlowHover(btn, opts)
 
   btn._osSetAttention = function(active, accent)
     local on = active and true or false
-    if accent == "gold" then glowCol = { 0.984, 0.749, 0.141 }
-    elseif accent == "green" then glowCol = { 0.204, 0.827, 0.600 }
-    else glowCol = { 0.680, 0.360, 1.000 } end
+    local nextAcc = accent ~= nil and ((accent == "gold" or accent == "green") and accent or "purple") or glowAccent
+    if attn == on and glowAccent == nextAcc then return end
+    if accent ~= nil then
+      glowAccent = nextAcc
+      if nextAcc == "gold" then glowCol = { 0.984, 0.749, 0.141 }
+      elseif nextAcc == "green" then glowCol = { 0.204, 0.827, 0.600 }
+      else glowCol = { 0.680, 0.360, 1.000 } end
+    end
     local wasOn = attn
     attn = on
     btn._osAttention = on
@@ -455,19 +495,23 @@ function Theme.AttachButtonPress(btn)
     shade:Hide()
     btn._osPressShade = shade
   end
+  local pressed = false
   local function Restore()
+    if not pressed then return end
+    pressed = false
     if btn.text then btn.text:ClearAllPoints(); btn.text:SetPoint("CENTER", btn, "CENTER", 0, 0) end
     if btn._osPressShade then btn._osPressShade:Hide() end
     if btn._osTopSpec then btn._osTopSpec:Show() end
     local bg = btn._osBg
-    if bg and btn.SetBackdropColor then btn:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 0.96) end
+    if bg and btn.SetBackdropColor then SetBgColor(btn, bg[1], bg[2], bg[3], bg[4] or 0.96) end
   end
   btn:HookScript("OnMouseDown", function()
+    pressed = true
     if btn.text then btn.text:ClearAllPoints(); btn.text:SetPoint("CENTER", btn, "CENTER", 0, -1) end
     if btn._osPressShade then btn._osPressShade:Show() end
     if btn._osTopSpec then btn._osTopSpec:Hide() end
     local bg = btn._osBg
-    if bg and btn.SetBackdropColor then btn:SetBackdropColor(bg[1] * 0.76, bg[2] * 0.76, bg[3] * 0.76, bg[4] or 0.98) end
+    if bg and btn.SetBackdropColor then SetBgColor(btn, bg[1] * 0.76, bg[2] * 0.76, bg[3] * 0.76, bg[4] or 0.98) end
   end)
   btn:HookScript("OnMouseUp", Restore)
   btn:HookScript("OnLeave", Restore)
@@ -532,20 +576,21 @@ function Theme.CreateScrollbar(parent, width, height, onChange)
   end
 
   local dragGrab = nil
+  local function StepDrag()
+    local y = CursorY(sb)
+    local stop = (type(sb.GetTop) == "function") and sb:GetTop() or nil
+    if not y or not stop or sb.maxOffset <= 0 then return end
+    local travel = math.max(1, sb._trackH - (thumb:GetHeight() or 24))
+    local frac = math.max(0, math.min(1, ((stop - y) - dragGrab) / travel))
+    SetOffset(frac * sb.maxOffset)
+  end
   thumb:SetScript("OnEnter", function() PaintBackdrop(thumb, Theme.PALETTE.runeLavender, Theme.PALETTE.runeLavender) end)
   thumb:SetScript("OnLeave", function() if not dragGrab then PaintBackdrop(thumb, Theme.PALETTE.voidPurpleLight, Theme.PALETTE.runeLavender) end end)
   thumb:SetScript("OnMouseDown", function()
     local cy = CursorY(sb)
     local ttop = (type(thumb.GetTop) == "function") and thumb:GetTop() or nil
     dragGrab = (cy and ttop) and (ttop - cy) or 0
-    thumb:SetScript("OnUpdate", function()
-      local y = CursorY(sb)
-      local stop = (type(sb.GetTop) == "function") and sb:GetTop() or nil
-      if not y or not stop or sb.maxOffset <= 0 then return end
-      local travel = math.max(1, sb._trackH - (thumb:GetHeight() or 24))
-      local frac = math.max(0, math.min(1, ((stop - y) - dragGrab) / travel))
-      SetOffset(frac * sb.maxOffset)
-    end)
+    thumb:SetScript("OnUpdate", StepDrag)
   end)
   thumb:SetScript("OnMouseUp", function()
     dragGrab = nil
@@ -565,7 +610,7 @@ end
 
 function Theme.ApplySummonButton(btn)
   if not btn then return nil end
-  if btn.SetBackdrop then btn:SetBackdrop(nil) end
+  if btn.SetBackdrop then btn:SetBackdrop(nil); ClearBackdropCache(btn) end
   btn._osVariant, btn._osBg, btn._osBorder = "cta", nil, nil
   btn._osAccent = "purple"
   btn._osSummonAsset = Theme.ASSETS.summon_btn
@@ -594,7 +639,7 @@ end
 
 function Theme.ApplyChoiceCard(btn, assetPath, accent)
   if not btn then return nil end
-  if btn.SetBackdrop then btn:SetBackdrop(nil) end
+  if btn.SetBackdrop then btn:SetBackdrop(nil); ClearBackdropCache(btn) end
   btn._osVariant, btn._osBg, btn._osBorder = "cta", nil, nil
   btn._osCardAsset = assetPath
   local tex = MakeTex(btn, "BACKGROUND", 0)
@@ -610,32 +655,30 @@ end
 function Theme.SetSummonButtonAccent(btn, accent)
   if not btn then return end
   local isGold = (accent == "gold")
-  btn._osAccent = isGold and "gold" or "purple"
+  local na = isGold and "gold" or "purple"
   local asset = isGold and Theme.ASSETS.summon_btn_gold or Theme.ASSETS.summon_btn
-  btn._osSummonAsset = asset
-  if btn._osSummonTex and btn._osSummonTex.SetTexture then
-    btn._osSummonTex:SetTexture(asset)
-  end
-  if btn._osSetGlowAccent then btn._osSetGlowAccent(btn._osAccent) end
+  if btn._osAccent == na and btn._osSummonAsset == asset then return end
+  btn._osAccent, btn._osSummonAsset = na, asset
+  if btn._osSummonTex and btn._osSummonTex.SetTexture then btn._osSummonTex:SetTexture(asset) end
+  if btn._osSetGlowAccent then btn._osSetGlowAccent(na) end
   if not btn._osDimmed and btn.sub and btn.sub.SetTextColor then
-    if isGold then btn.sub:SetTextColor(0.996, 0.941, 0.541, 0.96)
-    else btn.sub:SetTextColor(0.886, 0.831, 0.980, 0.95) end
+    if isGold then btn.sub:SetTextColor(0.996, 0.941, 0.541, 0.96) else btn.sub:SetTextColor(0.886, 0.831, 0.980, 0.95) end
   end
 end
 
 function Theme.SetSummonButtonDim(btn, dimmed)
   if not btn then return end
-  btn._osDimmed = dimmed and true or false
+  local d = dimmed and true or false
+  if btn._osDimmed == d and btn._osDimAccent == btn._osAccent then return end
+  btn._osDimmed, btn._osDimAccent = d, btn._osAccent
   if btn._osSummonTex and btn._osSummonTex.SetVertexColor then
-    if dimmed then btn._osSummonTex:SetVertexColor(0.52, 0.46, 0.62, 1)
-    else btn._osSummonTex:SetVertexColor(1, 1, 1, 1) end
+    if d then btn._osSummonTex:SetVertexColor(0.52, 0.46, 0.62, 1) else btn._osSummonTex:SetVertexColor(1, 1, 1, 1) end
   end
   if btn.text and btn.text.SetTextColor then
-    if dimmed then btn.text:SetTextColor(0.68, 0.68, 0.74, 1)
-    else btn.text:SetTextColor(1, 1, 1, 1) end
+    if d then btn.text:SetTextColor(0.68, 0.68, 0.74, 1) else btn.text:SetTextColor(1, 1, 1, 1) end
   end
   if btn.sub and btn.sub.SetTextColor then
-    if dimmed then btn.sub:SetTextColor(0.55, 0.55, 0.62, 0.85)
+    if d then btn.sub:SetTextColor(0.55, 0.55, 0.62, 0.85)
     elseif btn._osAccent == "gold" then btn.sub:SetTextColor(0.996, 0.941, 0.541, 0.96)
     else btn.sub:SetTextColor(0.886, 0.831, 0.980, 0.95) end
   end
@@ -643,7 +686,7 @@ end
 
 function Theme.ApplyMinimapLogo(btn)
   if not btn then return nil end
-  if btn.SetBackdrop then btn:SetBackdrop(nil) end
+  if btn.SetBackdrop then btn:SetBackdrop(nil); ClearBackdropCache(btn) end
   btn._osLogoAsset = Theme.ASSETS.logo64
   local tex = MakeTex(btn, "ARTWORK", 1)
   if tex then
@@ -664,7 +707,11 @@ end
 
 function Theme.ApplyActionButton(btn, variant)
   if not btn then return end
-  local p, v = Theme.PALETTE, variant or "default"
+  local v = variant or "default"
+  if btn._osIsTab == false and btn._osVariant == v and btn._osBackdropSpec == FLAT_SPEC then
+    return
+  end
+  local p = Theme.PALETTE
   local bg, bd = p.btnBg, p.btnBorder
   if v == "primary" or v == "cta" then bg, bd = p.primaryBg, p.primaryBorder
   elseif v == "success" then bg, bd = p.successBg, p.successBorder
@@ -693,8 +740,13 @@ Theme.ApplyButtonStyle = Theme.ApplyActionButton
 
 function Theme.ApplyTab(btn, active)
   if not btn then return end
-  if btn.SetBackdrop then btn:SetBackdrop(nil) end
-  btn._osIsTab, btn._osTabActive, btn._osBg, btn._osBorder = true, active and true or false, nil, nil
+  local isAct = active and true or false
+  if btn._osIsTab == true and btn._osTabActive == isAct then return end
+  if (not btn._osIsTab or btn._osBackdropSpec ~= nil) and btn.SetBackdrop then
+    btn:SetBackdrop(nil)
+    ClearBackdropCache(btn)
+  end
+  btn._osIsTab, btn._osTabActive, btn._osBg, btn._osBorder = true, isAct, nil, nil
   if not btn._osTabGlow then
     local gl = MakeTex(btn, "BACKGROUND", 0)
     if gl then SetSolid(gl, { 0.659, 0.333, 0.969, 0.10 }); FillRect(gl, btn, 0, 0, 0, 0); btn._osTabGlow = gl end
@@ -709,8 +761,8 @@ function Theme.ApplyTab(btn, active)
       btn._osTabBar = bar
     end
   end
-  if btn._osTabGlow then if active then btn._osTabGlow:Show() else btn._osTabGlow:Hide() end end
-  if btn._osTabBar then if active then btn._osTabBar:Show() else btn._osTabBar:Hide() end end
-  local tc = active and Theme.PALETTE.tabActiveText or Theme.PALETTE.tabIdleText
+  if btn._osTabGlow then if isAct then btn._osTabGlow:Show() else btn._osTabGlow:Hide() end end
+  if btn._osTabBar then if isAct then btn._osTabBar:Show() else btn._osTabBar:Hide() end end
+  local tc = isAct and Theme.PALETTE.tabActiveText or Theme.PALETTE.tabIdleText
   if btn.text and btn.text.SetTextColor then btn.text:SetTextColor(tc[1], tc[2], tc[3], tc[4]) end
 end

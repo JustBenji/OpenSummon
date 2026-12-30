@@ -102,6 +102,7 @@ function createLuaState(initOverridesLua = "") {
       },
       reloaded = 0,
       loggedOut = 0,
+      setBackdropCalls = 0,
       mapArtLayers = nil,
       mapArtTextures = nil,
       worldPosFn = nil,
@@ -426,6 +427,7 @@ function createLuaState(initOverridesLua = "") {
       function w:SetClipsChildren(b) self._clipsChildren = b end
       function w:SetEnabled(b) self._enabled = b end
       function w:IsEnabled() return self._enabled ~= false end
+      function w:SetMotionScriptsWhileDisabled(b) self._motionWhileDisabled = b and true or false end
       function w:RegisterForDrag(...) end
       function w:RegisterForClicks(...) end
       function w:RegisterEvent(e) end
@@ -434,7 +436,7 @@ function createLuaState(initOverridesLua = "") {
       function w:HookScript(k, fn) self._hooks[k] = fn end
       function w:SetAttribute(k, v) self._attrs[k] = v end
       function w:GetAttribute(k) return self._attrs[k] end
-      function w:SetBackdrop(bd) self._backdrop = bd end
+      function w:SetBackdrop(bd) MockState.setBackdropCalls = MockState.setBackdropCalls + 1; self._backdrop = bd end
       function w:SetBackdropColor(...) end
       function w:SetBackdropBorderColor(...) end
       function w:SetAlpha(a) self._alpha = a end
@@ -468,8 +470,9 @@ function createLuaState(initOverridesLua = "") {
     UIParent = NewMockWidget("Frame", "UIParent")
     Minimap = NewMockWidget("Frame", "Minimap")
     GameTooltip = NewMockWidget("GameTooltip", "GameTooltip")
-    function GameTooltip:SetOwner() end
-    function GameTooltip:AddLine() end
+    GameTooltip._lines = {}
+    function GameTooltip:SetOwner() self._lines = {} end
+    function GameTooltip:AddLine(txt) self._lines[#self._lines + 1] = tostring(txt or "") end
 
     function CreateFrame(wtype, name, parent, template)
       local w = NewMockWidget(wtype, name, parent)
@@ -1784,7 +1787,8 @@ const suites = [
           if listOrg[i].key == "legit lock" then assert(listOrg[i].quickRide == true, "WL:20 MUST count in QR pool") end
         end
 
-        -- 4. Driver rejects Quick Ride when opted out or bogus price
+        -- 4. Driver rejects Quick Ride when opted out or bogus price, and 5s Accept -> Auto-Invite flow
+        OS.MainWindow.Create()
         OS.Driver.Open("Orgrimmar", 40000, 3, "")
         OS.Driver.SetAcceptQuickRides(false)
         MockState.sentAddon = {}
@@ -1793,8 +1797,118 @@ const suites = [
         OS.Driver.SetAcceptQuickRides(true)
         OS.Emit("RIDE_REQUEST", { id = "QrBadP", rider = "Buy B", rawRider = "Buy B", adapterId = "native", dest = "Orgrimmar", price = 1234, isQuickRide = true })
         assert(#OS.Driver.queue == 0, "Driver must reject non-tier Quick Ride price")
+
+        -- 4a. Quick Ride Auto-Invite gate & disabled hover tooltip
+        assert(OS.Driver.SetAutoInvite(false) == true)
+        assert(OS.db.driver.acceptQuickRides == false, "SetAutoInvite(false) must turn Quick Ride OFF")
+        local okAiOff, errAiOff = OS.Driver.SetAcceptQuickRides(true)
+        assert(not okAiOff and errAiOff == "auto_invite_off", "SetAcceptQuickRides(true) while autoInvite==false must return false, auto_invite_off")
+        OS.MainWindow.RefreshDrive()
+        OS.MainWindow.SyncCastButton()
+        local dp13 = OS.MainWindow.panels.drive
+        local mh13 = OS.MainWindow.miniHud
+        assert(dp13.qrOptInBtn:IsEnabled() == false and dp13.qrOptInBtn._motionWhileDisabled == true, "Drive QR button must be disabled with SetMotionScriptsWhileDisabled(true)")
+        assert(mh13.qrBtn:IsEnabled() == false and mh13.qrBtn._motionWhileDisabled == true, "MiniHUD QR button must be disabled with SetMotionScriptsWhileDisabled(true)")
+        dp13.qrOptInBtn._scripts["OnEnter"](dp13.qrOptInBtn)
+        assert(GameTooltip._lines[2] == "Auto-invite must be enabled", "Drive QR disabled hover tooltip mismatch: " .. tostring(GameTooltip._lines[2]))
+        mh13.qrBtn._scripts["OnEnter"](mh13.qrBtn)
+        assert(GameTooltip._lines[2] == "Auto-invite must be enabled", "MiniHUD QR disabled hover tooltip mismatch: " .. tostring(GameTooltip._lines[2]))
+        assert(OS.Driver.SetAutoInvite(true) == true and OS.Driver.SetAcceptQuickRides(true) == true)
+
+        -- 4b. Live GetShift().quickRide drops (combat + holdInCombat, AFK, seats==0, non-leader, queue>0, autoInvite==false) & deduplicated broadcast
+        assert(OS.Driver.GetShift().quickRide == true, "Open eligible QR driver with empty queue must advertise quickRide=true")
+        local bcastCalls, lastBcastQr = 0, nil
+        local origBcast = OS.AdapterHost.BroadcastShift
+        OS.AdapterHost.BroadcastShift = function(sh)
+          bcastCalls = bcastCalls + 1
+          lastBcastQr = sh and sh.quickRide
+          return origBcast(sh)
+        end
+        OS.db.driver.holdInCombat = true
+        MockState.combat = true
+        OS.FireWowEvent("PLAYER_REGEN_DISABLED")
+        assert(OS.Driver.state == "open" and OS.Driver.GetShift().quickRide == false, "holdInCombat combat must keep shift open but drop quickRide=false")
+        assert(bcastCalls == 1 and lastBcastQr == false, "Combat availability drop must trigger BroadcastShift once with quickRide=false, got " .. bcastCalls)
+        OS.FireWowEvent("PLAYER_REGEN_DISABLED")
+        assert(bcastCalls == 1, "Repeated PLAYER_REGEN_DISABLED with unchanged availability must NOT re-broadcast")
+        MockState.combat = false
+        bcastCalls = 0
+        OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+        assert(OS.Driver.GetShift().quickRide == true and bcastCalls >= 1 and lastBcastQr == true, "Leaving combat must restore quickRide=true and broadcast")
+        local postCombatCalls = bcastCalls
+        OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+        assert(bcastCalls == postCombatCalls, "Repeated PLAYER_REGEN_ENABLED must NOT spam broadcast")
+        OS.db.driver.holdInCombat = false
+
+        local prevAutoPause = OS.db.driver.autoPause
+        OS.db.driver.autoPause = false
+        MockState.time = MockState.time + 5
+        MockState.sentAddon = {}
+        bcastCalls = 0
+        MockState.afk = true
+        OS.FireWowEvent("PLAYER_FLAGS_CHANGED", "player")
+        assert(OS.Driver.GetShift().quickRide == false and bcastCalls == 1 and lastBcastQr == false and #MockState.sentAddon > 0, "AFK must drop quickRide=false and broadcast immediately")
+        OS.FireWowEvent("PLAYER_FLAGS_CHANGED", "player")
+        assert(bcastCalls == 1, "Repeated AFK event must NOT spam broadcast")
+        MockState.afk = false
+        OS.FireWowEvent("PLAYER_FLAGS_CHANGED", "player")
+        assert(OS.Driver.GetShift().quickRide == true and bcastCalls == 2 and lastBcastQr == true, "Clearing AFK must restore quickRide=true")
+        OS.db.driver.autoPause = prevAutoPause
+        OS.AdapterHost.BroadcastShift = origBcast
+
+        OS.Driver.SetSeatsMode("manual")
+        OS.Driver.SetSeats(0)
+        assert(OS.Driver.GetShift().quickRide == false, "seats==0 must drop quickRide=false")
+        OS.Driver.SetSeatsMode("auto")
+        assert(OS.Driver.GetShift().quickRide == true, "Restoring seats>0 must restore quickRide=true")
+
+        MockState.inGroup = true; MockState.isLeader = false; MockState.isAssist = false
+        assert(OS.Driver.GetShift().quickRide == false, "Non-leader/non-assist must drop quickRide=false")
+        MockState.inGroup = false; MockState.isLeader = true
+        assert(OS.Driver.GetShift().quickRide == true)
+
+        -- 4c. 5s Quick Ride Accept -> Auto-Invite (NO auto-invite before click; live countdown; golden CastButton only on Accept; busy safety net; 5s timeout)
+        MockState.invited = {}
+        MockState.sentAddon = {}
         OS.Emit("RIDE_REQUEST", { id = "QrGood", rider = "Buy C", rawRider = "Buy C", adapterId = "native", dest = "Orgrimmar", price = 15000, isQuickRide = true })
-        assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].isQuickRide == true and OS.Driver.queue[1].price == 15000, "Opted-in driver must accept valid QR tier locked at 1g50s")
+        assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].isQuickRide == true and OS.Driver.queue[1].price == 15000, "Opted-in driver must enqueue valid QR tier locked at 1g50s")
+        assert(OS.Driver.queue[1].stage == "queued" and #MockState.invited == 0, "Quick Ride MUST NOT auto-invite before Driver clicks Accept")
+        assert(OS.Driver.GetShift().quickRide == false and OS.Driver.HasPendingQuickRide() == true, "Active QR queue must drop quickRide=false and flag HasPendingQuickRide")
+        local castBtn13 = MockState.frames["OpenSummonCastButton"]
+        assert(castBtn13._osAccent == "gold" and castBtn13.text:GetText():find("Accept Quick Ride: Buy C %(5s%)", 1), "Golden CastButton must show 5s countdown: " .. tostring(castBtn13.text:GetText()))
+        assert(mh13.stepBar.accent == "purple", "Driver MiniHUD StepBar must remain purple (not gold) during Quick Ride")
+        MockState.time = MockState.time + 2
+        OS.RunTickers()
+        assert(castBtn13.text:GetText():find("%(3s%)", 1), "1s ticker must update countdown to 3s: " .. tostring(castBtn13.text:GetText()))
+
+        -- Simultaneous/busy Quick Ride safety net sends N~busy without disabling QR
+        MockState.sentAddon = {}
+        OS.Emit("RIDE_REQUEST", { id = "QrBusy", rider = "Buy D", rawRider = "Buy D", adapterId = "native", dest = "Orgrimmar", price = 15000, isQuickRide = true })
+        assert(#OS.Driver.queue == 1, "Second QR while queue>0 must not enqueue")
+        local sawBusyDecline = false
+        for i = 1, #MockState.sentAddon do
+          if MockState.sentAddon[i].msg == "N~1~QrBusy~busy" then sawBusyDecline = true end
+        end
+        assert(sawBusyDecline and OS.db.driver.acceptQuickRides == true, "Busy QR safety net must send N~busy without turning QR off")
+
+        -- Clicking golden CastButton accepts & auto-invites, and flips CastButton back to purple
+        castBtn13._scripts["PostClick"](castBtn13, "LeftButton", false)
+        assert(OS.Driver.queue[1].stage == "invited" and MockState.invited[#MockState.invited] == "Buy C", "Clicking Accept must invite rider")
+        assert(castBtn13._osAccent == "purple" and castBtn13._osSummonAsset == OS.UITheme.ASSETS.summon_btn, "CastButton must flip back to purple immediately after Accept")
+        OS.Driver.MarkDone("QrGood")
+
+        -- 5s unaccepted timeout declines "timeout", turns QR OFF, and keeps normal shift OPEN
+        MockState.sentAddon = {}
+        OS.Emit("RIDE_REQUEST", { id = "QrDrop", rider = "Buy E", rawRider = "Buy E", adapterId = "native", dest = "Orgrimmar", price = 15000, isQuickRide = true })
+        assert(#OS.Driver.queue == 1 and OS.Driver.HasPendingQuickRide() == true)
+        MockState.time = MockState.time + 5.2
+        OS.RunTickers()
+        local sawTimeoutDecline = false
+        for i = 1, #MockState.sentAddon do
+          if MockState.sentAddon[i].msg == "N~1~QrDrop~timeout" then sawTimeoutDecline = true end
+        end
+        assert(#OS.Driver.queue == 0 and sawTimeoutDecline, "5s unaccepted QR must remove entry and send N~timeout")
+        assert(OS.db.driver.acceptQuickRides == false and OS.Driver.state == "open", "5s timeout must turn QR OFF while keeping normal shift OPEN")
         OS.Driver.Close()
 
         -- 5. GetQuickBookLocations: Golden QR tier on top, Blue Normal fallback ("No QR"), Wuber excluded from QR pool
@@ -1808,14 +1922,78 @@ const suites = [
         assert(locs[1].key == "orgrimmar" and locs[1].qrAvailable == true and locs[1].qrPrice == 15000, "3 lvl 60 WL -> 1g 50s Golden QR")
         assert(locs[2].key == "everlook" and locs[2].qrAvailable == false and locs[2].canBookNormal == true, "Wuber-only hub must show No QR / Blue Normal")
 
-        -- 6. QuickRideLocation TOCTOU abort + exact-key booking + sequential fallback
+        -- 6. QuickRideLocation TOCTOU abort, Fisher-Yates shuffle (max 5 tries), 6s backup timeout (no 8s resend, zero letDown), & timer disarm
         local okStale, errStale, newP = OS.Rider.QuickRideLocation("orgrimmar", 10000)
         assert(not okStale and errStale == "price_changed" and newP == 15000, "Must abort if QR price rose above clicked")
         local okQr = OS.Rider.QuickRideLocation("orgrimmar", 15000)
-        assert(okQr == true and OS.Rider.active.isQuickRide == true and OS.Rider.active.price == 15000, "Golden QR must lock 1g 50s")
+        assert(okQr == true and OS.Rider.active.isQuickRide == true and OS.Rider.active.price == 15000, "QR must lock 1g 50s")
         OS.Rider.Cancel()
         local okNoQr, errNoQr = OS.Rider.QuickRideLocation("everlook", 20000)
         assert(not okNoQr and errNoQr == "no_quickride", "Must return no_quickride for normal-only hub")
+
+        -- Seed 6 QR drivers at Orgrimmar (tier 6-9 = 1g = 10000c), verify <=5 tries, 6s timeout, no resend, zero letDown writes, cache not mutated
+        OS.AdapterHost.ClearSightings()
+        OS.db.rider.letDown = {}
+        for i = 1, 6 do
+          na.HandleMessage("D~1~Orgrimmar~1454~452~638~30000~open~3~0~H~0.2.0~~~EU-PvE~1~WL:60", "CHANNEL", "PoolLock" .. i)
+        end
+        local locsBefore = OS.Rider.GetQuickBookLocations({})
+        local snapBefore = {}
+        for i = 1, #locsBefore[1].qrDrivers do snapBefore[i] = locsBefore[1].qrDrivers[i].key end
+
+        MockState.sentAddon = {}
+        assert(OS.Rider.QuickRideLocation("orgrimmar", 10000) == true)
+        -- Verify cached qrDrivers order was NOT mutated in place by Fisher-Yates shuffle
+        for i = 1, #snapBefore do
+          assert(locsBefore[1].qrDrivers[i].key == snapBefore[i], "QuickRideLocation must copy pool before Fisher-Yates shuffle")
+        end
+        -- Walk through all 5 sequential tries via 6s timeouts (no resend at 5s, stops after 5th try)
+        local triedDrivers = { [OS.Rider.active.driverKey] = true }
+        local tryCount = 1
+        local prevId = OS.Rider.active.id
+        MockState.time = MockState.time + 5.0
+        OS.RunTickers()
+        assert(OS.Rider.active and OS.Rider.active.id == prevId and OS.Rider.active.resent ~= true, "QR must NOT resend or timeout before 6s")
+        for step = 2, 5 do
+          MockState.time = MockState.time + (step == 2 and 1.2 or 6.2)
+          OS.RunTickers()
+          assert(OS.Rider.active ~= nil, "Expected QR fallback try #" .. step)
+          assert(not triedDrivers[OS.Rider.active.driverKey], "Fallback must try a distinct driver on try #" .. step)
+          triedDrivers[OS.Rider.active.driverKey] = true
+          tryCount = tryCount + 1
+        end
+        assert(tryCount == 5, "QR must try up to 5 drivers")
+        MockState.time = MockState.time + 6.2
+        OS.RunTickers()
+        assert(OS.Rider.active == nil, "QR must stop after 5 tries (never 6th)")
+        assert(next(OS.db.rider.letDown) == nil, "QR timeouts must write ZERO letDown penalties")
+
+        -- Timer disarm on PARTY_INVITE_REQUEST, P, and S events
+        assert(OS.Rider.QuickRideLocation("orgrimmar", 10000) == true)
+        local actP = OS.Rider.active
+        OS.Emit("RIDE_EVENT", { kind = "P", id = actP.id, from = actP.driver, pos = 1, eta = 15 })
+        MockState.time = MockState.time + 8.0
+        OS.RunTickers()
+        assert(OS.Rider.active and OS.Rider.active.id == actP.id, "P event must disarm 6s QR timeout")
+        OS.Rider.Cancel()
+
+        assert(OS.Rider.QuickRideLocation("orgrimmar", 10000) == true)
+        local actS = OS.Rider.active
+        OS.Emit("RIDE_EVENT", { kind = "S", id = actS.id, from = actS.driver, stage = "invited" })
+        MockState.time = MockState.time + 8.0
+        OS.RunTickers()
+        assert(OS.Rider.active and OS.Rider.active.id == actS.id, "S event must disarm 6s QR timeout")
+        OS.Rider.Cancel()
+
+        assert(OS.Rider.QuickRideLocation("orgrimmar", 10000) == true)
+        local actInv = OS.Rider.active
+        MockState.popups["PARTY_INVITE"] = {}
+        OS.FireWowEvent("PARTY_INVITE_REQUEST", actInv.driver)
+        assert(OS.Rider.active.status == "accepted", "PARTY_INVITE_REQUEST must promote status to accepted")
+        MockState.time = MockState.time + 8.0
+        OS.RunTickers()
+        assert(OS.Rider.active and OS.Rider.active.id == actInv.id, "PARTY_INVITE_REQUEST must disarm 6s QR timeout")
+        OS.Rider.Cancel()
 
         -- 7. Places.MiniMapPos covers all 106 catalog entries (0 missing!)
         local allP = OS.Places.All()
@@ -2602,6 +2780,70 @@ const suites = [
         OS.MainWindow.SetRideMode("qb_list")
         assert(QBM.listScroll ~= nil and QBM.listScroll:IsShown(), "QuickBook list scrollbar must show for >7 hubs")
         assert(QBM.rows[1]:GetWidth() == 452, "QuickBook rows must narrow to 452px when scrollbar is visible")
+
+        -- 10. Gold-only UI rule & <20ms click perf regression gates (0 SetBackdrop on click, hovering=true click/scroll, projection & GetDrivers cache)
+        assert(QBM.reqSubmitBtn._osVariant == "primary", "Bounty Request a Ride button must use primary (not gold)")
+
+        -- Rider Quick Ride StepBar stays purple (never gold) in both RiderHud and MainWindow banner
+        OS.AdapterHost.ReportDriver("native", { name = "QrPurp Lock", dest = "Orgrimmar", mapID = 1454, x = 0.45, y = 0.64, price = 20000, state = "open", seats = 3, queue = 0, quickRide = true, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+        assert(OS.Rider.QuickRideLocation("orgrimmar", 20000) == true)
+        assert(rh:IsShown() and rh.stepBar.accent == "purple", "RiderHud StepBar must stay purple during active Quick Ride")
+        OS.MainWindow.ShowTab("ride")
+        assert(rp.banner:IsShown() and rp.banner.stepBar.accent == "purple", "MainWindow Ride banner StepBar must stay purple during active Quick Ride")
+        OS.Rider.Cancel()
+
+        -- QBM.hovering == true must NOT block user row click or mousewheel scroll, and SetBackdrop calls MUST stay 0!
+        OS.MainWindow.SetRideMode("qb_list")
+        assert(QBM.rows[1].loc ~= nil and QBM.rows[2].loc ~= nil and QBM.rows[3].loc ~= nil)
+        QBM.hovering = true
+        MockState.setBackdropCalls = 0
+        QBM.rows[2]._scripts["OnClick"](QBM.rows[2], "LeftButton")
+        assert(OS.MainWindow.selectedLocationKey == QBM.rows[2].loc.key, "QBM.hovering==true must still update selection immediately on row click")
+        assert(MockState.setBackdropCalls == 0, "Repeated qb_list row click must make 0 SetBackdrop calls, got " .. MockState.setBackdropCalls)
+        QBM.rows[3]._scripts["OnClick"](QBM.rows[3], "LeftButton")
+        assert(OS.MainWindow.selectedLocationKey == QBM.rows[3].loc.key and MockState.setBackdropCalls == 0, "Second qb_list row click must update immediately with 0 SetBackdrop calls")
+        QBM.listWrap._scripts["OnMouseWheel"](QBM.listWrap, -1)
+        assert(OS.MainWindow.qbScrollOffset == 1 and MockState.setBackdropCalls == 0, "QBM.hovering==true must still scroll immediately on MouseWheel with 0 SetBackdrop calls")
+        QBM.hovering = false
+
+        -- qb_map pin clicks: 0 SetBackdrop calls + ProjectToCroppedAzeroth caches C_Map calls
+        OS.MainWindow.SetRideMode("qb_map")
+        assert(QBM.pins[1]:IsShown() and QBM.pins[2]:IsShown())
+        MockState.setBackdropCalls = 0
+        QBM.pins[1]._scripts["OnClick"](QBM.pins[1], "LeftButton")
+        QBM.pins[2]._scripts["OnClick"](QBM.pins[2], "LeftButton")
+        assert(OS.MainWindow.selectedLocationKey == QBM.pins[2].cluster.primary.key, "qb_map pin click must update selectedLocationKey")
+        assert(MockState.setBackdropCalls == 0, "Repeated qb_map pin click must make 0 SetBackdrop calls, got " .. MockState.setBackdropCalls)
+
+        QBM.InvalidateCache()
+        local wposCalls = 0
+        MockState.worldPosFn = function() wposCalls = wposCalls + 1; return 1, { x = 100, y = 200 } end
+        local px1, py1 = QBM.ProjectToCroppedAzeroth(1454, 0.452, 0.638)
+        local px2, py2 = QBM.ProjectToCroppedAzeroth(1454, 0.452, 0.638)
+        assert(px1 == px2 and py1 == py2 and wposCalls == 1, "ProjectToCroppedAzeroth must cache repeated lookups, got wposCalls=" .. wposCalls)
+
+        -- Drivers list row clicks: 0 SetBackdrop calls
+        OS.MainWindow.SetRideMode("drivers")
+        assert(rp.rows[1].driverKey ~= nil and rp.rows[2].driverKey ~= nil)
+        MockState.setBackdropCalls = 0
+        rp.rows[1]._scripts["OnClick"](rp.rows[1])
+        rp.rows[2]._scripts["OnClick"](rp.rows[2])
+        assert(OS.MainWindow.selectedDriverKey == rp.rows[2].driverKey and MockState.setBackdropCalls == 0, "Drivers row click must update selection with 0 SetBackdrop calls")
+
+        -- AdapterHost.GetDrivers versioned cache: 0 redundant FairSort.Merge on repeated calls, fresh after ReportDriver
+        local origMerge = OS.FairSort.Merge
+        local mergeCalls = 0
+        OS.FairSort.Merge = function(...) mergeCalls = mergeCalls + 1; return origMerge(...) end
+        local v0 = OS.AdapterHost.GetDriversVersion()
+        local l1 = OS.AdapterHost.GetDrivers("", false, 0)
+        local l2 = OS.AdapterHost.GetDrivers("", false, 0)
+        assert(l1 == l2 and mergeCalls == 0, "Repeated base GetDrivers with same version must hit cache with 0 Merge calls, got " .. mergeCalls)
+        OS.AdapterHost.ReportDriver("native", { name = "Cache Bust Lock", dest = "Orgrimmar", price = 15000, state = "open", seats = 2, faction = "H" })
+        assert(OS.AdapterHost.GetDriversVersion() > v0, "ReportDriver must bump GetDriversVersion")
+        local l3 = OS.AdapterHost.GetDrivers("", false, 0)
+        assert(mergeCalls == 1 and #l3 == #l1 + 1, "Cache must refresh cleanly after ReportDriver, got mergeCalls=" .. mergeCalls)
+        OS.FairSort.Merge = origMerge
+
         QBM.HideAll()
         assert(not QBM.listScroll:IsShown(), "QBM.HideAll must hide listScroll")
       `,

@@ -9,6 +9,17 @@ local LOGO_TEX = "Interface\\AddOns\\OpenSummon\\Media\\logo64.tga"
 local GLOW_TEX = "Interface\\Cooldown\\star4"
 local CLUSTER_DIST = 0.025
 local PIN_BASE_SZ, ICON_BASE_SZ = 26, 26
+local REFRESH_COALESCE = 0.05
+
+local projCache = {}
+local projCacheSize = 0
+local lastBgRefreshAt = -1
+local bgRefreshPending = false
+
+function WMP.InvalidateProjCache()
+  projCache = {}
+  projCacheSize = 0
+end
 
 local function OpenMapStitchedAPI()
   local api = _G.OpenMapAPI
@@ -16,6 +27,12 @@ local function OpenMapStitchedAPI()
   local ok, on = pcall(api.IsStitched)
   if not ok or OS.IsSecret(on) or on ~= true then return nil end
   return api
+end
+
+local function CacheProj(k, v)
+  if projCacheSize >= 512 then projCache = {}; projCacheSize = 0 end
+  projCache[k] = v
+  projCacheSize = projCacheSize + 1
 end
 
 local function ProjectToMap(mapID, x, y, shownMapID)
@@ -26,23 +43,31 @@ local function ProjectToMap(mapID, x, y, shownMapID)
     local okW, u, v = pcall(om.WorldFromMap, mapID, x, y)
     if okW and not OS.IsSecret(u) and not OS.IsSecret(v) and type(u) == "number" and type(v) == "number" then
       local okM, cx, cy = pcall(om.MapFromWorld, shownMapID, u, v)
-      if okM and not OS.IsSecret(cx) and not OS.IsSecret(cy) and type(cx) == "number" and type(cy) == "number" then
-        if cx == cx and cy == cy then return cx, cy end
+      if okM and not OS.IsSecret(cx) and not OS.IsSecret(cy) and type(cx) == "number" and type(cy) == "number" and cx == cx and cy == cy then
+        return cx, cy
       end
     end
   end
   if mapID == shownMapID then return x, y end
+  local cKey = shownMapID .. ":" .. mapID .. ":" .. math.floor(x * 1000 + 0.5) .. ":" .. math.floor(y * 1000 + 0.5)
+  local cached = projCache[cKey]
+  if cached ~= nil then
+    if cached == false then return nil, nil end
+    return cached[1], cached[2]
+  end
   if type(C_Map) ~= "table" or type(C_Map.GetWorldPosFromMapPos) ~= "function" or type(C_Map.GetMapPosFromWorldPos) ~= "function" then
     return nil, nil
   end
   local posObj = (type(CreateVector2D) == "function") and CreateVector2D(x, y) or { x = x, y = y, GetXY = function(s) return s.x, s.y end }
   local ok1, contID, worldPos = pcall(C_Map.GetWorldPosFromMapPos, mapID, posObj)
-  if not ok1 or OS.IsSecret(contID) or OS.IsSecret(worldPos) or not contID or not worldPos then return nil, nil end
+  if not ok1 or OS.IsSecret(contID) or OS.IsSecret(worldPos) or not contID or not worldPos then CacheProj(cKey, false); return nil, nil end
   local ok2, _, outPos = pcall(C_Map.GetMapPosFromWorldPos, contID, worldPos, shownMapID)
-  if not ok2 or OS.IsSecret(outPos) or type(outPos) ~= "table" or type(outPos.GetXY) ~= "function" then return nil, nil end
+  if not ok2 or OS.IsSecret(outPos) or type(outPos) ~= "table" or type(outPos.GetXY) ~= "function" then CacheProj(cKey, false); return nil, nil end
   local okXY, ox, oy = pcall(outPos.GetXY, outPos)
-  if not okXY or OS.IsSecret(ox) or OS.IsSecret(oy) or type(ox) ~= "number" or type(oy) ~= "number" then return nil, nil end
-  if ox ~= ox or oy ~= oy or ox < 0 or ox > 1 or oy < 0 or oy > 1 then return nil, nil end
+  if not okXY or OS.IsSecret(ox) or OS.IsSecret(oy) or type(ox) ~= "number" or type(oy) ~= "number" or ox ~= ox or oy ~= oy or ox < 0 or ox > 1 or oy < 0 or oy > 1 then
+    CacheProj(cKey, false); return nil, nil
+  end
+  CacheProj(cKey, { ox, oy })
   return ox, oy
 end
 
@@ -106,6 +131,14 @@ local function GetCanvas()
     return child
   end
   return nil
+end
+
+local function SetPriceBorder(pin, r, g, b, a)
+  local bg = pin and pin.priceBg
+  if not bg or not bg.SetBackdropBorderColor then return end
+  if bg._osBdR == r and bg._osBdG == g and bg._osBdB == b and bg._osBdA == a then return end
+  bg:SetBackdropBorderColor(r, g, b, a)
+  bg._osBdR, bg._osBdG, bg._osBdB, bg._osBdA = r, g, b, a
 end
 
 local function EnsurePin(idx, canvas)
@@ -173,12 +206,9 @@ local function EnsurePin(idx, canvas)
       elseif c and c.hasOpen then pin.glow:SetVertexColor(0.76, 0.44, 1.0, 0.14 + t * 0.66)
       else pin.glow:SetVertexColor(0.58, 0.56, 0.72, 0.08 + t * 0.42) end
     end
-    if pin.priceBg.SetBackdropBorderColor then
-      if pin.cluster and pin.cluster.hasQuickRide then
-        pin.priceBg:SetBackdropBorderColor(0.984, 0.749, 0.141, 1.0)
-      elseif t > 0.05 then pin.priceBg:SetBackdropBorderColor(0.88, 0.66, 1.0, 1.0)
-      else pin.priceBg:SetBackdropBorderColor(0.659, 0.333, 0.969, 0.95) end
-    end
+    if pin.cluster and pin.cluster.hasQuickRide then SetPriceBorder(pin, 0.984, 0.749, 0.141, 1.0)
+    elseif t > 0.05 then SetPriceBorder(pin, 0.88, 0.66, 1.0, 1.0)
+    else SetPriceBorder(pin, 0.659, 0.333, 0.969, 0.95) end
     pin._hoverLevel = t
   end
   local function StepHover(self, elapsed)
@@ -225,7 +255,7 @@ end
 local function ResolvePinOffer(cluster)
   local rawDest = OS.Str(cluster.dest, "")
   local normName, destKey = OS.Places.Normalize(rawDest)
-  if destKey ~= "" and OS.Rider and type(OS.Rider.GetQuickBookLocations) == "function" then
+  if cluster.hasQuickRide and destKey ~= "" and OS.Rider and type(OS.Rider.GetQuickBookLocations) == "function" then
     local locs = OS.Rider.GetQuickBookLocations({ maxPrice = 0 })
     for i = 1, #locs do
       local loc = locs[i]
@@ -407,36 +437,36 @@ function WMP.ShowPopover(pin)
   pop.browseBtn.text:SetText(o.count > 1 and ("Browse drivers (" .. o.count .. ")") or "Browse list")
 
   pop:ClearAllPoints()
-  if (pin.cluster.x or 0) > 0.65 then
-    pop:SetPoint("TOPRIGHT", pin, "TOPLEFT", -10, 16)
-  else
-    pop:SetPoint("TOPLEFT", pin, "TOPRIGHT", 10, 16)
-  end
-  pop:SetFrameLevel(9100)
+  if (pin.cluster.x or 0) > 0.65 then pop:SetPoint("TOPRIGHT", pin, "TOPLEFT", -10, 16)
+  else pop:SetPoint("TOPLEFT", pin, "TOPRIGHT", 10, 16) end
+  if pop._osPopLevel ~= 9100 then pop:SetFrameLevel(9100); pop._osPopLevel = 9100 end
   pop:Show()
 end
 
 function WMP.HideAll()
+  WMP._lastRefreshSig = nil
   WMP.HidePopover()
-  for i = 1, #WMP.pins do
-    WMP.pins[i].cluster = nil
-    WMP.pins[i]:Hide()
-  end
+  for i = 1, #WMP.pins do WMP.pins[i].cluster = nil; WMP.pins[i]:Hide() end
+end
+
+local function IsWorldMapShown()
+  local map = _G.WorldMapFrame
+  if not map or type(map.IsShown) ~= "function" then return false end
+  local ok, shown = pcall(map.IsShown, map)
+  return ok and not OS.IsSecret(shown) and shown and true or false
 end
 
 function WMP.Refresh()
   local map = _G.WorldMapFrame
   if not map or type(map.IsShown) ~= "function" then return end
-  local okS, shown = pcall(map.IsShown, map)
-  if not okS or OS.IsSecret(shown) or not shown then WMP.HideAll(); return end
+  if not IsWorldMapShown() then WMP.HideAll(); return end
   local canvas = GetCanvas()
   if not canvas then WMP.HideAll(); return end
   local okM, mapID = pcall(map.GetMapID, map)
   if not okM or OS.IsSecret(mapID) or type(mapID) ~= "number" or mapID <= 0 then WMP.HideAll(); return end
   local okW, cw = pcall(canvas.GetWidth, canvas)
   local okH, ch = pcall(canvas.GetHeight, canvas)
-  local w = (okW and not OS.IsSecret(cw)) and OS.Num(cw, 0) or 0
-  local h = (okH and not OS.IsSecret(ch)) and OS.Num(ch, 0) or 0
+  local w, h = (okW and not OS.IsSecret(cw)) and OS.Num(cw, 0) or 0, (okH and not OS.IsSecret(ch)) and OS.Num(ch, 0) or 0
   if w <= 0 or h <= 0 then WMP.HideAll(); return end
   local pinScale = 1
   if type(canvas.GetScale) == "function" then
@@ -447,10 +477,13 @@ function WMP.Refresh()
   local level = ((canvas.GetFrameLevel and canvas:GetFrameLevel()) or 1) + 300
   if om and type(om.ArtTopLevel) == "function" then
     local okTop, top = pcall(om.ArtTopLevel)
-    if okTop and not OS.IsSecret(top) and type(top) == "number" and (top + 10) > level then
-      level = math.min(9000, math.floor(top + 10))
-    end
+    if okTop and not OS.IsSecret(top) and type(top) == "number" and (top + 10) > level then level = math.min(9000, math.floor(top + 10)) end
   end
+  local showPins = not (OS.db and OS.db.ui and OS.db.ui.showMapPins == false)
+  local dVer = (OS.AdapterHost and type(OS.AdapterHost.GetDriversVersion) == "function") and OS.AdapterHost.GetDriversVersion() or nil
+  local sig = (not om and dVer ~= nil) and (dVer .. ":" .. mapID .. ":" .. math.floor(w + 0.5) .. "x" .. math.floor(h + 0.5) .. ":" .. string.format("%.3f", pinScale) .. ":" .. level .. ":" .. (showPins and "1" or "0")) or nil
+  if sig ~= nil and WMP._lastRefreshSig == sig then return end
+  WMP._lastRefreshSig = sig
 
   local clusters = WMP.ComputePins(mapID)
   for i = 1, #clusters do
@@ -461,17 +494,14 @@ function WMP.Refresh()
       if pin.SetFrameLevel then pin:SetFrameLevel(level) end
       if pin.SetScale then pin:SetScale(pinScale) end
       pin:ClearAllPoints()
-      -- Divide pixel offsets by pinScale so SetScale keeps pins pinned to exact map coordinates!
       pin:SetPoint("CENTER", canvas, "TOPLEFT", (c.x * w) / pinScale, -(c.y * h) / pinScale)
       if pin.icon and pin.icon.SetVertexColor then
         if c.hasOpen then pin.icon:SetVertexColor(1, 1, 1, 1) else pin.icon:SetVertexColor(0.55, 0.55, 0.65, 1) end
       end
       local pLabel = c.count > 1 and ("~" .. OS.FormatMoney(c.minPrice)) or OS.FormatMoney(c.minPrice)
       pin.priceText:SetText((c.hasQuickRide and "|cfffbbf24" or (c.hasOpen and "|cfffef08a" or "|cff94a3b8")) .. pLabel .. "|r")
-      if pin.priceBg.SetBackdropBorderColor then
-        if c.hasQuickRide then pin.priceBg:SetBackdropBorderColor(0.984, 0.749, 0.141, 1.0)
-        else pin.priceBg:SetBackdropBorderColor(0.659, 0.333, 0.969, 0.95) end
-      end
+      if c.hasQuickRide then SetPriceBorder(pin, 0.984, 0.749, 0.141, 1.0)
+      else SetPriceBorder(pin, 0.659, 0.333, 0.969, 0.95) end
       if pin.glow and pin.glow.SetVertexColor then
         if c.hasQuickRide then pin.glow:SetVertexColor(0.984, 0.749, 0.141, 0.22)
         elseif c.hasOpen then pin.glow:SetVertexColor(0.680, 0.360, 1.000, 0.14)
@@ -483,9 +513,21 @@ function WMP.Refresh()
       pin:Show()
     end
   end
-  for i = #clusters + 1, #WMP.pins do
-    WMP.pins[i].cluster = nil
-    WMP.pins[i]:Hide()
+  for i = #clusters + 1, #WMP.pins do WMP.pins[i].cluster = nil; WMP.pins[i]:Hide() end
+end
+
+local function ScheduleBackgroundRefresh()
+  if not IsWorldMapShown() then return end
+  local now = OS.Now()
+  if (now - lastBgRefreshAt) >= REFRESH_COALESCE or now < lastBgRefreshAt then
+    lastBgRefreshAt, bgRefreshPending = now, false
+    WMP.Refresh()
+  elseif not bgRefreshPending then
+    bgRefreshPending = true
+    OS.After(REFRESH_COALESCE, function()
+      bgRefreshPending, lastBgRefreshAt = false, OS.Now()
+      if IsWorldMapShown() then WMP.Refresh() end
+    end)
   end
 end
 
@@ -502,14 +544,10 @@ local function HookMap()
   end
 end
 
-OS.On("DRIVERS_CHANGED", function() WMP.Refresh() end)
+OS.On("DRIVERS_CHANGED", ScheduleBackgroundRefresh)
 OS.On("RIDER_CHANGED", function() if OS.Rider and OS.Rider.active then WMP.HidePopover() end end)
 OS.On("DB_READY", function() HookMap(); WMP.Refresh() end)
 OS.RegisterEvent("PLAYER_LOGIN", function() HookMap() end)
 OS.Every(0.5, function()
-  local map = _G.WorldMapFrame
-  if map and type(map.IsShown) == "function" then
-    local ok, shown = pcall(map.IsShown, map)
-    if ok and not OS.IsSecret(shown) and shown then WMP.Refresh() end
-  end
+  if IsWorldMapShown() then WMP.Refresh() end
 end)
