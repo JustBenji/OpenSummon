@@ -39,11 +39,9 @@ function FairSort.StateRank(state, queue, seats)
   local s = OS.Str(state, ""):lower()
   local q = math.floor(OS.Num(queue, 0))
   if s == "open" then
-    if seats ~= nil and not OS.IsSecret(seats) then
-      local sn = tonumber(seats)
-      if sn ~= nil and sn == sn and math.floor(sn) <= 0 then
-        return 3
-      end
+    local sn = OS.OptNum(seats)
+    if sn ~= nil and math.floor(sn) <= 0 then
+      return 3
     end
     if q <= 0 then
       return 1
@@ -58,11 +56,8 @@ function FairSort.StateRank(state, queue, seats)
 end
 
 local function NormSeats(v)
-  if v == nil or OS.IsSecret(v) then
-    return nil
-  end
-  local n = tonumber(v)
-  if n == nil or n ~= n then
+  local n = OS.OptNum(v)
+  if n == nil then
     return nil
   end
   return math.max(0, math.floor(n))
@@ -76,35 +71,40 @@ local function CopyTable(src)
   return dst
 end
 
+local function NormDestKey(s)
+  local dk = OS.Str(s.destKey, ""):lower():match("^%s*(.-)%s*$") or ""
+  if dk ~= "" then return dk end
+  local d = OS.Str(s.dest, ""):lower():match("^%s*(.-)%s*$") or ""
+  if d ~= "" and OS.Places and type(OS.Places.Normalize) == "function" then
+    local _, k = OS.Places.Normalize(d)
+    return k
+  end
+  return d
+end
+
 local function PreserveSparse(dst, src)
   if type(dst) ~= "table" or type(src) ~= "table" then
     return
   end
-  if (dst.avgSummon == nil or OS.Num(dst.avgSummon, 0) <= 0)
-    and src.avgSummon ~= nil and OS.Num(src.avgSummon, 0) > 0 then
-    dst.avgSummon = math.floor(OS.Num(src.avgSummon, 0))
-  end
-  if (dst.note == nil or dst.note == "") and type(src.note) == "string" and src.note ~= "" then
+  if (dst.note == nil or OS.IsSecret(dst.note) or dst.note == "")
+    and src.note ~= nil and not OS.IsSecret(src.note) and type(src.note) == "string" and src.note ~= "" then
     dst.note = src.note
   end
   if dst.seats == nil and src.seats ~= nil then
     dst.seats = NormSeats(src.seats)
   end
-  if (dst.danger == nil or dst.danger == "") and src.danger ~= nil and not OS.IsSecret(src.danger) and src.danger ~= "" then
-    dst.danger = src.danger
-  end
-  if dst.guildHouse == nil and src.guildHouse ~= nil and not OS.IsSecret(src.guildHouse) then
-    dst.guildHouse = src.guildHouse
-  end
-  if (dst.team == nil or OS.Num(dst.team, 0) <= 0)
-    and src.team ~= nil and OS.Num(src.team, 0) > 0 then
-    dst.team = math.floor(OS.Num(src.team, 0))
-  end
-  if not dst.quickRide and src.quickRide == true and OS.Num(src.driverLevel, 0) >= 20 then
+  local sameDest = (NormDestKey(dst) == NormDestKey(src))
+  local dstState = OS.Str(dst.state, "open"):lower()
+  if not dst.quickRide and src.quickRide == true and OS.Num(src.driverLevel, 0) >= 20
+    and dst.adapterId ~= "native"
+    and dstState == "open"
+    and OS.Num(dst.queue, 0) == 0
+    and (dst.seats == nil or OS.Num(dst.seats, 0) > 0)
+    and sameDest then
     dst.quickRide = true
     dst.driverLevel = math.floor(OS.Num(src.driverLevel, 0))
   end
-  if OS.Num(dst.mapID, 0) <= 0 and OS.Num(src.mapID, 0) > 0 then
+  if sameDest and OS.Num(dst.mapID, 0) <= 0 and OS.Num(src.mapID, 0) > 0 then
     dst.mapID = math.floor(OS.Num(src.mapID, 0))
     dst.x = OS.Num(src.x, 0)
     dst.y = OS.Num(src.y, 0)
@@ -175,7 +175,7 @@ function FairSort.SortLocations(list)
 end
 
 -- Merge sightings grouped by adapterId into one deduplicated array.
--- Input: table of { [adapterId] = { [driverKey] = sighting } } OR flat array of sightings.
+-- Input: table of { [adapterId] = { [driverKey] = sighting } }.
 function FairSort.Merge(sightingsByAdapter)
   local merged = {}
   if type(sightingsByAdapter) ~= "table" then
@@ -251,17 +251,10 @@ function FairSort.Merge(sightingsByAdapter)
     end
   end
 
-  -- Support flat array or nested map-of-maps.
-  if #sightingsByAdapter > 0 then
-    for i = 1, #sightingsByAdapter do
-      Ingest(sightingsByAdapter[i])
-    end
-  else
-    for _, bucket in pairs(sightingsByAdapter) do
-      if type(bucket) == "table" then
-        for _, s in pairs(bucket) do
-          Ingest(s)
-        end
+  for _, bucket in pairs(sightingsByAdapter) do
+    if type(bucket) == "table" then
+      for _, s in pairs(bucket) do
+        Ingest(s)
       end
     end
   end
@@ -269,7 +262,7 @@ function FairSort.Merge(sightingsByAdapter)
   local out = {}
   for _, v in pairs(merged) do
     v._hadPrice = nil
-    table.sort(v.sources)
+    if #v.sources > 1 then table.sort(v.sources) end
     out[#out + 1] = v
   end
   return out
@@ -282,8 +275,10 @@ function FairSort.Sort(list, ctx)
   if type(list) ~= "table" then
     return out
   end
-  for i = 1, #list do
-    out[i] = list[i]
+  local n = #list
+  if n <= 1 then
+    if n == 1 then out[1] = list[1] end
+    return out
   end
 
   ctx = type(ctx) == "table" and ctx or {}
@@ -299,69 +294,49 @@ function FairSort.Sort(list, ctx)
   end
   local ctxDest = OS.Str(ctx.dest, "")
 
-  table.sort(out, function(a, b)
-    local ka = OS.Key(a.key or a.name)
-    local kb = OS.Key(b.key or b.name)
+  local keyed = {}
+  for i = 1, n do
+    local item = list[i]
+    local k = OS.Key(item.key or item.name)
+    local p = math.max(0, math.floor(OS.Num(item.price, 0)))
+    local q = math.max(0, math.floor(OS.Num(item.queue, 0)))
+    local dest = ctxDest ~= "" and ctxDest or OS.Str(item.dest, "")
+    keyed[i] = {
+      item = item,
+      k = k,
+      ld = IsLetDownActive(letDown[k], nowEpoch),
+      fav = favs[k] and true or false,
+      rank = FairSort.StateRank(item.state, q, item.seats),
+      priced = p > 0,
+      price = p,
+      queue = q,
+      ro = item.readOnly and true or false,
+      hash = FairSort.TieHash(k, dest, hour),
+    }
+  end
 
+  table.sort(keyed, function(a, b)
     -- 1. Local let-down penalty (active only, sorts last).
-    local lda = IsLetDownActive(letDown[ka], nowEpoch)
-    local ldb = IsLetDownActive(letDown[kb], nowEpoch)
-    if lda ~= ldb then
-      return not lda
-    end
-
+    if a.ld ~= b.ld then return not a.ld end
     -- 2. Local favorites (user-chosen only, sorts first).
-    local fa = favs[ka] and true or false
-    local fb = favs[kb] and true or false
-    if fa ~= fb then
-      return fa
-    end
-
+    if a.fav ~= b.fav then return a.fav end
     -- 3. Availability state (open free > open queued > open full > busy > paused).
-    local ra = FairSort.StateRank(a.state, a.queue, a.seats)
-    local rb = FairSort.StateRank(b.state, b.queue, b.seats)
-    if ra ~= rb then
-      return ra < rb
-    end
-
+    if a.rank ~= b.rank then return a.rank < b.rank end
     -- 4. Price ascending (listed > 0 ahead of unpriced == 0).
-    local pa = math.max(0, math.floor(OS.Num(a.price, 0)))
-    local pb = math.max(0, math.floor(OS.Num(b.price, 0)))
-    local aPriced = pa > 0
-    local bPriced = pb > 0
-    if aPriced ~= bPriced then
-      return aPriced
-    end
-    if pa ~= pb then
-      return pa < pb
-    end
-
+    if a.priced ~= b.priced then return a.priced end
+    if a.price ~= b.price then return a.price < b.price end
     -- 5. Queue length ascending.
-    local qa = math.max(0, math.floor(OS.Num(a.queue, 0)))
-    local qb = math.max(0, math.floor(OS.Num(b.queue, 0)))
-    if qa ~= qb then
-      return qa < qb
-    end
-
+    if a.queue ~= b.queue then return a.queue < b.queue end
     -- 6. Structured ([OS]/[W]) ahead of passive readOnly ([Chat]).
-    local roA = a.readOnly and true or false
-    local roB = b.readOnly and true or false
-    if roA ~= roB then
-      return not roA
-    end
-
+    if a.ro ~= b.ro then return not a.ro end
     -- 7. Hourly deterministic TieHash.
-    local destA = ctxDest ~= "" and ctxDest or OS.Str(a.dest, "")
-    local destB = ctxDest ~= "" and ctxDest or OS.Str(b.dest, "")
-    local ha = FairSort.TieHash(ka, destA, hour)
-    local hb = FairSort.TieHash(kb, destB, hour)
-    if ha ~= hb then
-      return ha < hb
-    end
-
+    if a.hash ~= b.hash then return a.hash < b.hash end
     -- 8. Canonical driver key.
-    return ka < kb
+    return a.k < b.k
   end)
 
+  for i = 1, n do
+    out[i] = keyed[i].item
+  end
   return out
 end

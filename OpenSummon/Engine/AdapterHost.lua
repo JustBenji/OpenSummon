@@ -9,7 +9,7 @@ OS.AdapterHost = Host
 local adapters = {}
 local order = {}
 local rawSightings = {} -- [adapterId][driverKey] = sighting
-local demandCounts = {} -- [placeKey] = { name, key, count, anonCount, senders, last, sample }
+local demandCounts = {} -- [placeKey] = { name, key, count, anonTs, senders, bounties, maxCopper, bountyCount, last }
 
 local STRUCTURED_TTL = 180
 local WUBER_TTL = 660
@@ -21,7 +21,6 @@ local BEACON_BASE = 60
 local BEACON_JITTER = 10
 local PRUNE_THROTTLE = 2
 
-local lastBeacon = 0
 local nextBeaconAt = 0
 local lastPing = -PING_GAP
 local dirtyBroadcast = false
@@ -30,17 +29,12 @@ local dirtyCloseShift = nil
 local lastPruneAt = -PRUNE_THROTTLE
 local pruning = false
 local driversVersion = 0
-local driverCache = nil -- { version, faction, hour, list }
+local driverCache = nil -- { version, faction, hour, nextLetDownExp, list }
 local mergedCache = nil -- { version, faction, list }
 local inSelfEmit = false
 
 function Host.GetDriversVersion()
   return driversVersion
-end
-
-function Host.InvalidateDriverCache()
-  driverCache = nil
-  mergedCache = nil
 end
 
 local function BumpDriversVersion()
@@ -60,6 +54,14 @@ local function IsTestMode()
   return type(OS.IsTestMode) == "function" and OS.IsTestMode() == true
 end
 
+local function OptNum(v)
+  if type(OS.OptNum) == "function" then return OS.OptNum(v) end
+  if v == nil or OS.IsSecret(v) then return nil end
+  local n = tonumber(v)
+  if n == nil or n ~= n or n == math.huge or n == -math.huge then return nil end
+  return n
+end
+
 local function ScheduleNextBeacon(now)
   local base = now or OS.Now()
   local offset = math.random(-BEACON_JITTER, BEACON_JITTER)
@@ -68,10 +70,22 @@ local function ScheduleNextBeacon(now)
 end
 
 local function NormalizeSeats(v)
-  if v == nil or OS.IsSecret(v) then return nil end
-  local n = tonumber(v)
-  if n == nil or n ~= n then return nil end
+  local n = OptNum(v)
+  if n == nil then return nil end
   return math.max(0, math.floor(n))
+end
+
+local function NextLetDownExpiry(letDown, nowEpoch)
+  if type(letDown) ~= "table" then return nil end
+  local soonest = nil
+  for _, v in pairs(letDown) do
+    local ts = type(v) == "table" and OptNum(v.ts) or OptNum(v)
+    if ts and ts > 0 then
+      local exp = ts + 86400
+      if exp > nowEpoch and (soonest == nil or exp < soonest) then soonest = exp end
+    end
+  end
+  return soonest
 end
 
 local function RecomputeDemandEntry(entry, now)
@@ -93,15 +107,18 @@ local function RecomputeDemandEntry(entry, now)
       end
     end
   end
-  local anonKept = {}
-  if type(entry.anonTs) == "table" then
+  local anonCount = 0
+  if type(entry.anonTs) == "table" and #entry.anonTs > 0 then
+    local anonKept = {}
     for i = 1, #entry.anonTs do
       local ts = entry.anonTs[i]
       if now - ts <= DEMAND_TTL then anonKept[#anonKept + 1] = ts end
     end
+    entry.anonTs = anonKept
+    anonCount = #anonKept
   end
-  entry.anonTs, entry.anonCount, entry.maxCopper, entry.bountyCount = anonKept, #anonKept, maxCopper, bountyCount
-  entry.count = unique + #anonKept
+  entry.maxCopper, entry.bountyCount = maxCopper, bountyCount
+  entry.count = unique + anonCount
   return entry.count
 end
 
@@ -130,7 +147,7 @@ function Host.Register(adapter)
     OS.db.adapters[id] = adapter.enabledDefault and true or false
   end
   if type(adapter.Init) == "function" then pcall(adapter.Init, adapter, Host) end
-  Host.InvalidateDriverCache()
+  BumpDriversVersion()
   return true
 end
 
@@ -207,46 +224,55 @@ function Host.ReportDriver(adapterId, s)
   end
 
   if state == "offline" then
-    bucket[key] = nil
-    BumpDriversVersion()
-    EmitDriversChanged()
+    if bucket[key] ~= nil then
+      bucket[key] = nil
+      BumpDriversVersion()
+      EmitDriversChanged()
+    end
     return true
   end
 
   local now = OS.Now()
   local ts = math.min(OS.Num(s.ts, now), now)
 
-  -- Allowlist optional neutral metadata (never leak wuberHour or status flags).
-  local danger = nil
-  if s.danger ~= nil and not OS.IsSecret(s.danger) then
-    if type(s.danger) == "boolean" then
-      danger = s.danger
-    else
-      local ds = OS.Sanitize(s.danger, 32)
-      if ds ~= "" and ds ~= "0" then
-        danger = ds
-      end
-    end
-  end
-
-  local guildHouse = nil
-  if s.guildHouse ~= nil and not OS.IsSecret(s.guildHouse) then
-    if type(s.guildHouse) == "boolean" then
-      guildHouse = s.guildHouse
-    else
-      local gs = OS.Sanitize(s.guildHouse, 32)
-      if gs ~= "" and gs ~= "0" then
-        guildHouse = gs
-      end
-    end
-  end
-
   local team = nil
-  if s.team ~= nil and not OS.IsSecret(s.team) then
-    local tn = tonumber(s.team)
-    if tn ~= nil and tn == tn and tn > 0 then
-      team = math.floor(tn)
+  local tn = OptNum(s.team)
+  if tn ~= nil and tn > 0 then
+    team = math.floor(tn)
+  end
+
+  local mapID = math.floor(OS.Num(s.mapID, 0))
+  local x = OS.Num(s.x, 0)
+  local y = OS.Num(s.y, 0)
+  local price = math.max(0, math.floor(OS.Num(s.price, 0)))
+  local seats = NormalizeSeats(s.seats)
+  local queue = math.max(0, math.floor(OS.Num(s.queue, 0)))
+  local avgSummon = math.max(0, math.floor(OS.Num(s.avgSummon, 0)))
+  local note = OS.Sanitize(s.note, 64)
+  local version = OS.Sanitize(s.version, 16)
+  local realm = OS.Sanitize(s.realm, 32)
+  local quickRide = (a.id == "native" and s.quickRide == true and OS.Str(s.driverClass, "") == "WARLOCK" and OS.Num(s.driverLevel, 0) >= 20) and true or false
+  local driverLevel = (a.id == "native" and OS.Str(s.driverClass, "") == "WARLOCK") and math.floor(OS.Num(s.driverLevel, 0)) or 0
+  local readOnly = (s.readOnly or a.readOnly) and true or false
+
+  -- Pure heartbeat ts refresh: update in place and skip version bump when no other enabled adapter can change merge winner.
+  local prev = bucket[key]
+  if prev and prev.name == name and prev.rawName == rawName and prev.dest == destDisplay and prev.destKey == destKey
+    and prev.mapID == mapID and prev.x == x and prev.y == y and prev.price == price and prev.state == state
+    and prev.seats == seats and prev.queue == queue and prev.faction == faction and prev.avgSummon == avgSummon
+    and prev.note == note and prev.version == version and prev.realm == realm and prev.team == team
+    and prev.quickRide == quickRide and prev.driverLevel == driverLevel and prev.readOnly == readOnly then
+    local prevTs, canSkipBump = OS.Num(prev.ts, 0), true
+    for oid, ob in pairs(rawSightings) do
+      if oid ~= a.id and ob[key] ~= nil and Host.IsEnabled(oid) then
+        if prevTs <= OS.Num(ob[key].ts, 0) or ts < prevTs then canSkipBump = false; break end
+      end
     end
+    prev.ts = ts
+    if canSkipBump then return true end
+    BumpDriversVersion()
+    EmitDriversChanged()
+    return true
   end
 
   -- Only allow clean, neutral, fair fields into the sighting directory.
@@ -257,24 +283,22 @@ function Host.ReportDriver(adapterId, s)
     rawName = rawName,
     dest = destDisplay,
     destKey = destKey,
-    mapID = math.floor(OS.Num(s.mapID, 0)),
-    x = OS.Num(s.x, 0),
-    y = OS.Num(s.y, 0),
-    price = math.max(0, math.floor(OS.Num(s.price, 0))),
+    mapID = mapID,
+    x = x,
+    y = y,
+    price = price,
     state = state,
-    seats = NormalizeSeats(s.seats),
-    queue = math.max(0, math.floor(OS.Num(s.queue, 0))),
+    seats = seats,
+    queue = queue,
     faction = faction,
-    avgSummon = math.max(0, math.floor(OS.Num(s.avgSummon, 0))),
-    note = OS.Sanitize(s.note, 64),
-    version = OS.Sanitize(s.version, 16),
-    realm = OS.Sanitize(s.realm, 32),
-    danger = danger,
-    guildHouse = guildHouse,
+    avgSummon = avgSummon,
+    note = note,
+    version = version,
+    realm = realm,
     team = team,
-    quickRide = (a.id == "native" and s.quickRide == true and OS.Str(s.driverClass, "") == "WARLOCK" and OS.Num(s.driverLevel, 0) >= 20) and true or false,
-    driverLevel = (a.id == "native" and OS.Str(s.driverClass, "") == "WARLOCK") and math.floor(OS.Num(s.driverLevel, 0)) or 0,
-    readOnly = (s.readOnly or a.readOnly) and true or false,
+    quickRide = quickRide,
+    driverLevel = driverLevel,
+    readOnly = readOnly,
     ts = ts,
   }
 
@@ -290,46 +314,28 @@ function Host.RemoveDriver(adapterId, name)
   end
   local bucket = rawSightings[a.id]
   local key = OS.Key(name)
-  if bucket and key ~= "" then
+  if bucket and key ~= "" and bucket[key] ~= nil then
     bucket[key] = nil
     BumpDriversVersion()
     EmitDriversChanged()
   end
 end
 
-function Host.ReportDemand(a1, a2, a3, a4, a5, a6)
-  local placeName, sample, senderKey, copper, minsLeft, isCancel
+function Host.ReportDemand(a1, a2, a3)
+  local placeName, senderKey, copper, minsLeft, isCancel
   if type(a1) == "string" and adapters[a1:lower()] then
     local aid = a1:lower()
-    if not Host.IsEnabled(aid) then
+    if not Host.IsEnabled(aid) or type(a2) ~= "table" then
       return false
     end
-    if type(a2) == "table" then
-      placeName = a2.place or a2.dest or a2.name
-      sample = a2.sample
-      senderKey = a2.senderKey or a2.sender or a2.who
-      copper = a2.copper ~= nil and a2.copper or a2.price
-      minsLeft = a2.minsLeft or a2.mins
-      isCancel = (a2.cancel == true)
-    elseif type(a3) == "number" then
-      placeName = a2
-      copper = a3
-      senderKey = a4
-      minsLeft = a5
-      sample = a6
-    else
-      placeName = a2
-      sample = a3
-      senderKey = a4
-      copper = a5
-      minsLeft = a6
-    end
+    placeName = a2.place or a2.dest or a2.name
+    senderKey = a2.senderKey or a2.sender or a2.who
+    copper = a2.copper ~= nil and a2.copper or a2.price
+    minsLeft = a2.minsLeft or a2.mins
+    isCancel = (a2.cancel == true)
   else
     placeName = a1
-    sample = a2
     senderKey = a3
-    copper = a4
-    minsLeft = a5
   end
 
   local display, key = OS.Places.Normalize(placeName)
@@ -338,11 +344,9 @@ function Host.ReportDemand(a1, a2, a3, a4, a5, a6)
   end
 
   local copperNum = nil
-  if copper ~= nil and not OS.IsSecret(copper) then
-    local cn = tonumber(copper)
-    if cn ~= nil and cn == cn and cn >= 0 then
-      copperNum = math.floor(cn)
-    end
+  local cn = OptNum(copper)
+  if cn ~= nil and cn >= 0 then
+    copperNum = math.floor(cn)
   end
 
   local now = OS.Now()
@@ -395,14 +399,12 @@ function Host.ReportDemand(a1, a2, a3, a4, a5, a6)
       name = display,
       key = key,
       count = 0,
-      anonCount = 0,
       anonTs = {},
       senders = {},
       bounties = {},
       maxCopper = 0,
       bountyCount = 0,
       last = now,
-      sample = "",
     }
     demandCounts[key] = entry
   end
@@ -416,19 +418,15 @@ function Host.ReportDemand(a1, a2, a3, a4, a5, a6)
         ts = now,
         minsLeft = math.max(1, math.min(60, math.floor(OS.Num(minsLeft, 30)))),
       }
-      if not sample or OS.Str(sample, "") == "" then
-        sample = "Ride request (" .. OS.FormatMoney(copperNum) .. ")"
-      end
     end
   else
     if type(entry.anonTs) ~= "table" then entry.anonTs = {} end
-    entry.anonTs[#entry.anonTs + 1] = now
+    if #entry.anonTs < 64 then
+      entry.anonTs[#entry.anonTs + 1] = now
+    end
   end
   entry.last = now
   RecomputeDemandEntry(entry, now)
-  if sample then
-    entry.sample = OS.Sanitize(sample, 80)
-  end
   OS.Emit("DEMAND_CHANGED")
   return true
 end
@@ -504,7 +502,24 @@ function Host.GetSightingCount(adapterId)
   return n
 end
 
-function Host.GetDrivers(destFilter, includeHidden, maxPrice)
+function Host.HasStructuredDriver(key)
+  local k = OS.Key(key)
+  if k == "" then return false end
+  local now = OS.Now()
+  for id, bucket in pairs(rawSightings) do
+    local a = adapters[id]
+    if a and not a.readOnly and Host.IsEnabled(id) then
+      local s = bucket[k]
+      if s then
+        local ttl = id == "wuber" and WUBER_TTL or STRUCTURED_TTL
+        if now - OS.Num(s.ts, 0) <= ttl then return true end
+      end
+    end
+  end
+  return false
+end
+
+function Host.GetDrivers(destFilter, includeHidden)
   local now = OS.Now()
   if not pruning and ((now - lastPruneAt) >= PRUNE_THROTTLE or now < lastPruneAt) then
     Host.Prune()
@@ -512,15 +527,16 @@ function Host.GetDrivers(destFilter, includeHidden, maxPrice)
 
   local wanted = OS.Str(destFilter, "")
   local incHidden = includeHidden and true or false
-  local cap = math.max(0, math.floor(OS.Num(maxPrice, 0)))
   local faction = OS.PlayerFaction()
   local hour = OS.CurrentHour()
-  local isBase = (wanted == "" and not incHidden and cap == 0)
+  local nowEpoch = OS.Epoch()
+  local isBase = (wanted == "" and not incHidden)
 
   if isBase and driverCache
     and driverCache.version == driversVersion
     and driverCache.faction == faction
-    and driverCache.hour == hour then
+    and driverCache.hour == hour
+    and (driverCache.nextLetDownExp == nil or nowEpoch < driverCache.nextLetDownExp) then
     return driverCache.list
   end
 
@@ -538,6 +554,11 @@ function Host.GetDrivers(destFilter, includeHidden, maxPrice)
     mergedCache = { version = driversVersion, faction = faction, list = merged }
   end
 
+  local _, wantedKey = "", ""
+  if wanted ~= "" then
+    _, wantedKey = OS.Places.Normalize(wanted)
+  end
+
   local filtered = {}
   for i = 1, #merged do
     local d = merged[i]
@@ -545,10 +566,7 @@ function Host.GetDrivers(destFilter, includeHidden, maxPrice)
     if not incHidden and OS.Block and OS.Block.IsBlocked(d.key, "driver") then
       skip = true
     end
-    if not skip and wanted ~= "" and not OS.Places.GoesTo(d.dest, wanted) then
-      skip = true
-    end
-    if not skip and cap > 0 and OS.Num(d.price, 0) > cap then
+    if not skip and wanted ~= "" and not (wantedKey ~= "" and d.destKey == wantedKey) and not OS.Places.GoesTo(d.dest, wanted) then
       skip = true
     end
     if not skip then
@@ -560,11 +578,18 @@ function Host.GetDrivers(destFilter, includeHidden, maxPrice)
     favs = (OS.db and OS.db.rider and OS.db.rider.favs) or {},
     letDown = (OS.db and OS.db.rider and OS.db.rider.letDown) or {},
     hour = hour,
+    epoch = nowEpoch,
     dest = wanted,
   }
   local sorted = OS.FairSort.Sort(filtered, ctx)
   if isBase then
-    driverCache = { version = driversVersion, faction = faction, hour = hour, list = sorted }
+    driverCache = {
+      version = driversVersion,
+      faction = faction,
+      hour = hour,
+      nextLetDownExp = NextLetDownExpiry(ctx.letDown, nowEpoch),
+      list = sorted,
+    }
   end
   return sorted
 end
@@ -572,8 +597,12 @@ end
 -- Outbound fan-out for shift beacons and queries.
 function Host.BroadcastShift(shift)
   local now = OS.Now()
-  lastBeacon = now
   ScheduleNextBeacon(now)
+  if OS.ChannelOutbox and type(OS.ChannelOutbox.DropShiftBeacons) == "function" then
+    OS.ChannelOutbox.DropShiftBeacons()
+  elseif OS.Outbox and type(OS.Outbox.DropShiftBeacons) == "function" then
+    OS.Outbox.DropShiftBeacons()
+  end
   local restricted = OS.IsRestricted()
   if restricted then
     dirtyBroadcast = true
@@ -646,7 +675,7 @@ function Host.ConnectionHealth()
   local isDriving = OS.Driver and type(OS.Driver.IsBroadcasting) == "function" and OS.Driver.IsBroadcasting() or false
 
   local rows = {}
-  local function AddRow(l, v, lv, fx) rows[#rows + 1] = { label = l, value = v, level = lv, fix = fx } end
+  local function AddRow(l, v, lv, fx, aid) rows[#rows + 1] = { label = l, value = v, level = lv, fix = fx, adapterId = aid } end
 
   -- (a) Networks enabled
   if not naOn and not wbOn then AddRow("Networks", "Both OFF", "error", { label = "Enable", kind = "enable_nets", target = "all" })
@@ -654,18 +683,18 @@ function Host.ConnectionHealth()
   else AddRow("Networks", naOn and "OPENSUM only" or "Wuber only", "ok") end
 
   -- (b) OPENSUM channel
-  if not naOn then AddRow("OpenSummon ch", "Disabled", wbOn and "ok" or "error", { label = "Enable", kind = "enable_nets", target = "native" })
-  elseif testMode then AddRow("OpenSummon ch", nChan .. " (test)", "ok")
-  elseif nf.joined then AddRow("OpenSummon ch", nChan, "ok")
-  else AddRow("OpenSummon ch", "Not on " .. nChan, "error", { label = "Join", kind = "join", target = nChan }) end
+  if not naOn then AddRow("OpenSummon ch", "Disabled", wbOn and "ok" or "error", { label = "Enable", kind = "enable_nets", target = "native" }, "native")
+  elseif testMode then AddRow("OpenSummon ch", nChan .. " (test)", "ok", nil, "native")
+  elseif nf.joined then AddRow("OpenSummon ch", nChan, "ok", nil, "native")
+  else AddRow("OpenSummon ch", "Not on " .. nChan, "error", { label = "Join", kind = "join", target = nChan }, "native") end
 
   -- (c) Wuber channel
-  if not wbOn then AddRow("Wuber channel", "Disabled", naOn and "ok" or "error", { label = "Enable", kind = "enable_nets", target = "wuber" })
-  elseif testMode then AddRow("Wuber channel", wChan .. " (test)", "ok")
-  elseif wf.joined and wf.locked then AddRow("Wuber channel", wChan .. " (live)", "ok")
-  elseif wf.needsManualJoin then AddRow("Wuber channel", "Join " .. wChan, "error", { label = "Join", kind = "join", target = wChan })
-  elseif wf.joined then AddRow("Wuber channel", wChan .. " (checking)", "loading")
-  else AddRow("Wuber channel", "Joining " .. wChan .. "...", "loading", { label = "Join", kind = "join", target = wChan }) end
+  if not wbOn then AddRow("Wuber channel", "Disabled", naOn and "ok" or "error", { label = "Enable", kind = "enable_nets", target = "wuber" }, "wuber")
+  elseif testMode then AddRow("Wuber channel", wChan .. " (test)", "ok", nil, "wuber")
+  elseif wf.joined and wf.locked then AddRow("Wuber channel", wChan .. " (live)", "ok", nil, "wuber")
+  elseif wf.needsManualJoin then AddRow("Wuber channel", "Join " .. wChan, "error", { label = "Join", kind = "join", target = wChan }, "wuber")
+  elseif wf.joined then AddRow("Wuber channel", wChan .. " (checking)", "loading", nil, "wuber")
+  else AddRow("Wuber channel", "Joining " .. wChan .. "...", "loading", { label = "Join", kind = "join", target = wChan }, "wuber") end
 
   -- (d) Peer / driver proof
   local echoAt = math.max(naOn and OS.Num(nf.lastOwnEchoAt, 0) or 0, wbOn and OS.Num(wf.lastOwnEchoAt, 0) or 0)
@@ -684,9 +713,9 @@ function Host.ConnectionHealth()
 
   -- (e) Driver shift checks
   if isDriving then
-    local sh = (OS.Driver and type(OS.Driver.GetShift) == "function") and OS.Driver.GetShift() or {}
-    local price = math.floor(OS.Num(sh.price, 0))
-    local seats = (OS.Driver and type(OS.Driver.ComputeSeats) == "function") and OS.Driver.ComputeSeats() or math.floor(OS.Num(sh.seats, 0))
+    local dCfg = (OS.db and OS.db.driver) or {}
+    local price = math.max(0, math.floor(OS.Num(dCfg.price, 0)))
+    local seats = (OS.Driver and type(OS.Driver.ComputeSeats) == "function") and OS.Driver.ComputeSeats() or math.floor(OS.Num(dCfg.seats, 0))
     if OS.Driver.state == "paused" then
       AddRow("Driver shift", "Paused" .. (OS.Driver.pauseReason and (" (" .. OS.Driver.pauseReason .. ")") or ""), "loading", { label = "Drive", kind = "open_drive", target = "drive" })
     end
@@ -731,10 +760,19 @@ function Host.RunFix(fix)
     return false, "manual_join"
   elseif kind == "enable_nets" then
     if not testMode and (OS.InCombat() or OS.IsRestricted()) then OS.Print("Cannot enable networks during combat."); return false, "combat" end
-    if target == "native" or target == "wuber" then Host.SetEnabled(target, true)
-    else Host.SetEnabled("native", true); Host.SetEnabled("wuber", true) end
-    if testMode then OS.Print("[Test Mode] Enabled network adapters."); return true, "test_mode" end
-    OS.Print("Enabled OPENSUM and Wuber Bridge networks.")
+    local tgt = target:lower()
+    if tgt == "" or tgt == "all" then
+      Host.SetEnabled("native", true)
+      Host.SetEnabled("wuber", true)
+      if testMode then OS.Print("[Test Mode] Enabled network adapters."); return true, "test_mode" end
+      OS.Print("Enabled OPENSUM and Wuber Bridge networks.")
+      return true
+    end
+    local a = Host.Get(tgt)
+    if not a or a.isStub then return false, "invalid_target" end
+    Host.SetEnabled(a.id, true)
+    if testMode then OS.Print("[Test Mode] Enabled " .. OS.Str(a.label, a.id) .. "."); return true, "test_mode" end
+    OS.Print("Enabled " .. OS.Str(a.label, a.id) .. ".")
     return true
   elseif kind == "price50s" then
     if OS.Driver and type(OS.Driver.SetPrice) == "function" then
@@ -743,23 +781,6 @@ function Host.RunFix(fix)
       OS.Print("Shift price set to 50s (minimum for Wuber visibility).")
       return true
     end
-    return false, "unavailable"
-  elseif kind == "whisper" then
-    local who = OS.CleanName(target)
-    if who == "" then return false, "invalid_target" end
-    if OS.InCombat() or OS.IsRestricted() then OS.Print("Cannot open whisper during combat."); return false, "combat" end
-    if testMode then OS.Print("[Test Mode] Simulated opening whisper to " .. who .. "."); return true, "test_mode" end
-    if type(ChatFrame_OpenChat) == "function" then return pcall(ChatFrame_OpenChat, "/w " .. who .. " ") and true or false end
-    return false, "unavailable"
-  elseif kind == "reload" then
-    if OS.InCombat() or OS.IsRestricted() then OS.Print("Cannot reload UI during combat."); return false, "combat" end
-    if testMode then OS.Print("[Test Mode] Simulated ReloadUI()."); return true, "test_mode" end
-    if type(ReloadUI) == "function" then return pcall(ReloadUI) and true or false end
-    return false, "unavailable"
-  elseif kind == "relog" then
-    if OS.InCombat() or OS.IsRestricted() then OS.Print("Cannot log out during combat."); return false, "combat" end
-    if testMode then OS.Print("[Test Mode] Simulated Logout()."); return true, "test_mode" end
-    if type(Logout) == "function" then return pcall(Logout) and true or false end
     return false, "unavailable"
   elseif kind == "open_drive" then
     if OS.MainWindow and type(OS.MainWindow.ShowTab) == "function" then
@@ -857,23 +878,37 @@ function Host.OnRideEvent(adapterId, evt)
   OS.Emit("RIDE_EVENT", evt)
 end
 
-OS.RegisterEvent("PLAYER_REGEN_ENABLED", function()
+function Host.FlushCombatDeferred()
+  if OS.IsRestricted() then return end
   if dirtyCloseShift then
-    local shift = dirtyCloseShift; dirtyCloseShift = nil; Host.CloseShift(shift)
+    local shift = dirtyCloseShift
+    dirtyCloseShift = nil
+    Host.CloseShift(shift)
   elseif dirtyBroadcast then
     dirtyBroadcast = false
-    if OS.Driver and OS.Driver.IsBroadcasting and OS.Driver.IsBroadcasting() then Host.BroadcastShift(OS.Driver.GetShift()) end
+    if OS.Driver and OS.Driver.IsBroadcasting and OS.Driver.IsBroadcasting() then
+      Host.BroadcastShift(OS.Driver.GetShift())
+    end
   end
-end)
+end
 
 OS.On("BLOCKLIST_CHANGED", BumpDriversVersion)
 OS.On("TESTMODE_CHANGED", BumpDriversVersion)
-OS.On("TEST_MODE_CHANGED", BumpDriversVersion)
 OS.On("DB_READY", BumpDriversVersion)
 OS.On("DRIVERS_CHANGED", function() if not inSelfEmit then BumpDriversVersion() end end)
 
 OS.Every(5, function()
   Host.Prune()
+  if (dirtyCloseShift or dirtyBroadcast) and not OS.IsRestricted() then
+    if not dirtyCloseShift then
+      if OS.Driver and type(OS.Driver.OnCombatExit) == "function" then
+        OS.Driver.OnCombatExit()
+      elseif OS.Driver and type(OS.Driver.EvaluateAutoPause) == "function" then
+        OS.Driver.EvaluateAutoPause()
+      end
+    end
+    Host.FlushCombatDeferred()
+  end
   if OS.Driver and OS.Driver.IsBroadcasting and OS.Driver.IsBroadcasting() then
     local now = OS.Now()
     if nextBeaconAt <= 0 then ScheduleNextBeacon(now)

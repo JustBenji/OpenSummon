@@ -12,9 +12,6 @@ OS.VERSION = "0.2.6"
 OS.PROTO = 1
 OS.SOUL_SHARD_ID = 6265
 
-local unpack = unpack or table.unpack
-OS.unpack = unpack
-
 function OS.IsSecret(v)
   if type(v) == "nil" then return false end
   if type(issecretvalue) == "function" then
@@ -36,10 +33,16 @@ function OS.Str(v, fallback)
   return fallback or ""
 end
 
-function OS.Num(v, fallback)
-  if OS.IsSecret(v) then return fallback or 0 end
+function OS.OptNum(v)
+  if v == nil or OS.IsSecret(v) then return nil end
   local n = tonumber(v)
-  if n == nil or n ~= n or n == math.huge or n == -math.huge then return fallback or 0 end
+  if n == nil or n ~= n or n == math.huge or n == -math.huge then return nil end
+  return n
+end
+
+function OS.Num(v, fallback)
+  local n = OS.OptNum(v)
+  if n == nil then return fallback or 0 end
   return n
 end
 
@@ -72,18 +75,29 @@ function OS.FullName(name)
   return OS.Str(name, ""):gsub("[%c~|]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
 end
 
-local function StripOwnRealm(full)
+local cachedRealmRaw, cachedRealmSuffixes = nil, nil
+local function GetRealmSuffixes()
   local own = OS.PlayerRealm()
-  if not own or own == "" or own == "Unknown" then return full, false end
-  local lower = full:lower()
+  if not own or own == "" or own == "Unknown" then return nil end
+  if own == cachedRealmRaw and cachedRealmSuffixes then return cachedRealmSuffixes end
   local ownLower = own:lower()
-  local cands = { ownLower }
+  local suffixes = { "-" .. ownLower }
   local noSpace = ownLower:gsub("[%s']+", "")
-  if noSpace ~= "" and noSpace ~= ownLower then cands[#cands + 1] = noSpace end
+  if noSpace ~= "" and noSpace ~= ownLower then suffixes[#suffixes + 1] = "-" .. noSpace end
   local compact = ownLower:gsub("[%s'%-]+", "")
-  if compact ~= "" and compact ~= noSpace and compact ~= ownLower then cands[#cands + 1] = compact end
-  for i = 1, #cands do
-    local suffix = "-" .. cands[i]
+  if compact ~= "" and compact ~= noSpace and compact ~= ownLower then suffixes[#suffixes + 1] = "-" .. compact end
+  cachedRealmRaw = own
+  cachedRealmSuffixes = suffixes
+  return suffixes
+end
+
+local function StripOwnRealm(full)
+  if not full:find("-", 1, true) then return full, false end
+  local suffixes = GetRealmSuffixes()
+  if not suffixes then return full, false end
+  local lower = full:lower()
+  for i = 1, #suffixes do
+    local suffix = suffixes[i]
     local slen = #suffix
     if #lower > slen and lower:sub(#lower - slen + 1) == suffix then
       local base = full:sub(1, #full - slen):match("^%s*(.-)%s*$") or ""
@@ -184,19 +198,33 @@ function OS.ParseMoney(text)
   s = s:gsub(",", ".")
   local total, matched = 0, false
   local g = s:match("(%d+%.?%d*)%s*g")
-  if g then total = total + math.floor(OS.Num(g, 0) * 10000 + 0.5); matched = true end
-  local sv = s:match("(%d+%.?%d*)%s*s")
-  if sv then total = total + math.floor(OS.Num(sv, 0) * 100 + 0.5); matched = true end
-  local cp = s:match("(%d+)%s*c")
-  if cp then total = total + math.floor(OS.Num(cp, 0)); matched = true end
-  if not matched then
-    local plain = tonumber(s)
-    if plain and plain > 0 then total = math.floor(plain * 10000 + 0.5) end
+  if g then
+    local v = OS.OptNum(g)
+    if v and v > 0 then total = total + math.min(999999999, math.floor(v * 10000 + 0.5)) end
+    matched = true
   end
+  local sv = s:match("(%d+%.?%d*)%s*s")
+  if sv then
+    local v = OS.OptNum(sv)
+    if v and v > 0 then total = total + math.min(999999999, math.floor(v * 100 + 0.5)) end
+    matched = true
+  end
+  local cp = s:match("(%d+)%s*c")
+  if cp then
+    local v = OS.OptNum(cp)
+    if v and v > 0 then total = total + math.min(999999999, math.floor(v)) end
+    matched = true
+  end
+  if not matched then
+    local plain = OS.OptNum(s)
+    if plain and plain > 0 then total = math.min(999999999, math.floor(plain * 10000 + 0.5)) end
+  end
+  if total ~= total or total == math.huge or total == -math.huge then return 0 end
+  if total > 999999999 then total = 999999999 end
   return math.max(0, total)
 end
 
-local TPL_KEYS = { rider = true, driver = true, dest = true, price = true, pos = true, eta = true }
+local TPL_KEYS = { rider = true, driver = true, dest = true, price = true }
 
 function OS.FormatTemplate(tpl, vars, maxBytes)
   local raw = OS.Str(tpl, ""):gsub("[%c|]", " ")
@@ -206,8 +234,6 @@ function OS.FormatTemplate(tpl, vars, maxBytes)
     local val = v[key]
     if val == nil then return "" end
     if key == "price" and type(val) == "number" then return OS.FormatMoney(val) end
-    if key == "eta" and type(val) == "number" then return tostring(math.max(0, math.floor(val))) .. "s" end
-    if key == "pos" and type(val) == "number" then return tostring(math.max(0, math.floor(val))) end
     return OS.Str(val, ""):gsub("[%c|]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
   end)
   out = out:gsub("[%c|]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
@@ -250,27 +276,48 @@ function OS.IsQuickRideEligible()
   return cls == "WARLOCK" and lvl >= 20
 end
 
+local cachedRestrictEnum = nil
+local cachedRestrictList = nil
+
+local function GetRestrictionList(enumTbl)
+  if cachedRestrictList ~= nil and cachedRestrictEnum == enumTbl then
+    return cachedRestrictList
+  end
+  local list = {}
+  local checked = {}
+  for i = 1, #RESTRICTION_ORDERED do
+    local item = RESTRICTION_ORDERED[i]
+    local rawCode = enumTbl and enumTbl[item.key] or nil
+    local code = OS.OptNum(rawCode) or item.code
+    checked[code] = true
+    list[#list + 1] = { code = code, reason = item.reason }
+  end
+  if enumTbl then
+    for name, rawCode in pairs(enumTbl) do
+      local code = OS.OptNum(rawCode)
+      if code ~= nil and not checked[code] then
+        checked[code] = true
+        list[#list + 1] = { code = code, reason = RESTRICTION_REASONS[code] or tostring(name):lower() }
+      end
+    end
+  end
+  cachedRestrictEnum = enumTbl
+  cachedRestrictList = list
+  return list
+end
+
 function OS.IsRestricted()
   if OS.InCombat() then return true, "combat" end
   if type(C_RestrictedActions) == "table" and type(C_RestrictedActions.IsAddOnRestrictionActive) == "function" then
-    local enumTbl = (type(Enum) == "table" and type(Enum.AddOnRestrictionType) == "table")
+    local enumTbl = (type(Enum) == "table" and not OS.IsSecret(Enum)
+      and type(Enum.AddOnRestrictionType) == "table" and not OS.IsSecret(Enum.AddOnRestrictionType))
       and Enum.AddOnRestrictionType or nil
-    local checked = {}
-    for i = 1, #RESTRICTION_ORDERED do
-      local item = RESTRICTION_ORDERED[i]
-      local code = (enumTbl and type(enumTbl[item.key]) == "number") and enumTbl[item.key] or item.code
-      checked[code] = true
-      local ok, active = pcall(C_RestrictedActions.IsAddOnRestrictionActive, code)
-      if ok and not OS.IsSecret(active) and active then return true, item.reason end
-    end
-    if enumTbl then
-      for name, code in pairs(enumTbl) do
-        if type(code) == "number" and not checked[code] then
-          local ok, active = pcall(C_RestrictedActions.IsAddOnRestrictionActive, code)
-          if ok and not OS.IsSecret(active) and active then
-            return true, RESTRICTION_REASONS[code] or tostring(name):lower()
-          end
-        end
+    local list = GetRestrictionList(enumTbl)
+    for i = 1, #list do
+      local item = list[i]
+      local ok, active = pcall(C_RestrictedActions.IsAddOnRestrictionActive, item.code)
+      if ok and not OS.IsSecret(active) and active then
+        return true, item.reason
       end
     end
   end
@@ -319,14 +366,6 @@ function OS.ServerId()
     end
   end
   return nil
-end
-
-function OS.PlayerClass()
-  if type(UnitClass) == "function" then
-    local ok, _, cls = pcall(UnitClass, "player")
-    if ok and not OS.IsSecret(cls) then return OS.Str(cls, "") end
-  end
-  return ""
 end
 
 function OS.PlayerIsDead()
@@ -569,7 +608,6 @@ OS.DEFAULTS = {
   },
   rider = {
     favs = {},
-    hidden = {},
     letDown = {},
     watched = {},
     activeByChar = {},
@@ -577,8 +615,6 @@ OS.DEFAULTS = {
     autoAcceptInvite = true,
     autoThank = true,
     thanksText = "Thanks for the summon!",
-    maxPrice = 0,
-    lastDest = "",
     bounty = nil,
   },
   history = {
@@ -601,6 +637,7 @@ OS.DEFAULTS = {
 
 local function MigrateDB(db)
   if type(db) ~= "table" then return db end
+  db._osDefaultsApplied = nil
   local ver = math.floor(OS.Num(db.schemaVersion, 1))
   if ver < 2 then
     db.version = OS.VERSION
@@ -642,9 +679,6 @@ local function MigrateDB(db)
       db.driver.adCooldown = math.max(300, math.min(1800, cd))
     end
   end
-  if type(db.rider) == "table" and db.rider.maxPrice ~= nil then
-    db.rider.maxPrice = math.max(0, math.floor(OS.Num(db.rider.maxPrice, 0)))
-  end
   if type(db.blocklist) == "table" then
     for k, v in pairs(db.blocklist) do
       if type(v) ~= "table" then db.blocklist[k] = nil end
@@ -652,16 +686,27 @@ local function MigrateDB(db)
   end
   return db
 end
-OS.MigrateDB = MigrateDB
 
 function OS.EnsureDB()
-  if type(_G.OpenSummonDB) ~= "table" then _G.OpenSummonDB = {} end
-  if _G.OpenSummonDB.schemaVersion == nil and next(_G.OpenSummonDB) ~= nil then
-    MigrateDB(_G.OpenSummonDB)
+  local db = _G.OpenSummonDB
+  if type(db) ~= "table" then
+    db = {}
+    _G.OpenSummonDB = db
   end
-  DeepCopyDefaults(_G.OpenSummonDB, OS.DEFAULTS)
-  OS.db = _G.OpenSummonDB
-  return OS.db
+  if OS.db == db and db._osDefaultsApplied == true and db.schemaVersion == 2
+    and type(db.driver) == "table" and type(db.rider) == "table"
+    and type(db.stats) == "table" and type(db.ui) == "table"
+    and type(db.blocklist) == "table" and type(db.adapters) == "table"
+    and type(db.history) == "table" then
+    return db
+  end
+  if db.schemaVersion == nil and next(db) ~= nil then
+    MigrateDB(db)
+  end
+  DeepCopyDefaults(db, OS.DEFAULTS)
+  db._osDefaultsApplied = true
+  OS.db = db
+  return db
 end
 
 function OS.RecordRide(entry)
@@ -701,7 +746,7 @@ function OS.UpdateRideStars(reqId, stars)
   return false
 end
 
-function OS.RecordSummon(entry)
+function OS.RecordSummon()
   OS.EnsureDB()
   local h = OS.db.history
   if type(h) ~= "table" then h = { rides = 0, summons = 0, ratings = {}, trips = {} }; OS.db.history = h end
@@ -779,14 +824,6 @@ end
 
 function OS.After(delay, fn)
   if type(fn) ~= "function" then return nil end
-  if #afterQueue >= 64 then
-    local keep = {}
-    for i = 1, #afterQueue do
-      local a = afterQueue[i]
-      if not a.fired and not a.cancelled then keep[#keep + 1] = a end
-    end
-    afterQueue = keep
-  end
   local d = math.max(0, OS.Num(delay, 0))
   local entry = { due = OS.Now() + d, fn = fn, fired = false, cancelled = false }
   function entry.Cancel() entry.cancelled = true end
@@ -796,10 +833,19 @@ function OS.After(delay, fn)
     pcall(entry.fn)
   end
   entry._run = RunOnce
-  afterQueue[#afterQueue + 1] = entry
   if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
-    pcall(C_Timer.After, d, RunOnce)
+    local ok = pcall(C_Timer.After, d, RunOnce)
+    if ok then return entry end
   end
+  if #afterQueue >= 64 then
+    local keep = {}
+    for i = 1, #afterQueue do
+      local a = afterQueue[i]
+      if not a.fired and not a.cancelled then keep[#keep + 1] = a end
+    end
+    afterQueue = keep
+  end
+  afterQueue[#afterQueue + 1] = entry
   return entry
 end
 
@@ -828,6 +874,7 @@ end
 -- Shared channel-only broadcast coalesce/rate-limit outbox (whispers stay sync).
 local Outbox = { BURST = 4, RATE = 1, MAX_QUEUE = 40 }
 OS.ChannelOutbox = Outbox
+OS.Outbox = Outbox
 
 local outboxTokens, outboxLastRefill, outboxBackoffUntil = Outbox.BURST, OS.Now(), 0
 local outboxQueue, outboxByKey, outboxDrainPending = {}, {}, false
@@ -922,6 +969,19 @@ function Outbox.Enqueue(prefix, kind, msg, chatType, target)
   return true, Outbox.Drain()
 end
 
+function Outbox.DropShiftBeacons()
+  local removed = 0
+  for i = #outboxQueue, 1, -1 do
+    local item = outboxQueue[i]
+    if item and (item.kind == "D" or (type(item.msg) == "string" and item.msg:sub(1, 2) == "D~")) then
+      table.remove(outboxQueue, i)
+      if item.key then outboxByKey[item.key] = nil end
+      removed = removed + 1
+    end
+  end
+  return removed
+end
+
 function Outbox.Size() return #outboxQueue end
 function Outbox.Clear() outboxQueue, outboxByKey, outboxDrainPending = {}, {}, false end
 function Outbox.Reset()
@@ -930,7 +990,11 @@ function Outbox.Reset()
 end
 
 OS.Every(1, function() if #outboxQueue > 0 then Outbox.Drain() end end)
-OS.RegisterEvent("PLAYER_REGEN_ENABLED", function() if #outboxQueue > 0 then Outbox.Drain() end end)
+OS.RegisterEvent("PLAYER_REGEN_ENABLED", function()
+  if OS.Driver and type(OS.Driver.OnCombatExit) == "function" then OS.Driver.OnCombatExit() end
+  if OS.AdapterHost and type(OS.AdapterHost.FlushCombatDeferred) == "function" then OS.AdapterHost.FlushCombatDeferred() end
+  Outbox.Drain()
+end)
 
 -- Ephemeral defaults prior to ADDON_LOADED (never mutates _G.OpenSummonDB before MigrateDB).
 OS.db = {}
@@ -947,5 +1011,4 @@ end)
 
 OS.RegisterEvent("PLAYER_LOGIN", function()
   OS.EnsureDB()
-  OS.Emit("LOGIN")
 end)

@@ -2,7 +2,7 @@
 -- Gold = Quick Ride pool (2g/1.5g/1g/50s); Blue = Normal rides.
 local _, OS = ...
 local QBM = {
-  built = false, hovering = false, dirty = false, selectedCluster = nil,
+  built = false, hovering = false, dirty = false,
   mapTiles = {}, usingOfficialMap = false, officialMapLoaded = false,
   officialMapAttempted = false, lastPrefillFilter = "", _cache = nil, _lastTopY = nil,
 }
@@ -13,7 +13,6 @@ local CROP_U0, CROP_U1, CROP_V0, CROP_V1 = 0.06, 0.94, 0.10, 0.88
 local CROP_UW, CROP_VH = CROP_U1 - CROP_U0, CROP_V1 - CROP_V0
 local R_MERGE, R_NUDGE, MAX_NUDGE, MAX_PINS, MAX_ROWS = 22, 34, 6, 32, 7
 local CLAMP_X0, CLAMP_X1, CLAMP_Y0, CLAMP_Y1 = 28, 434, 18, 204
-local LOGO_TEX = "Interface\\AddOns\\OpenSummon\\Media\\logo64.tga"
 
 local TIER_GOLD = { 0.984, 0.749, 0.141, 1.0 }
 local TIER_BLUE = { 0.220, 0.741, 0.973, 1.0 }
@@ -33,17 +32,17 @@ local SHORT_HUB_MAP = {
   ["Crossroads"] = "XR", ["Wailing Caverns"] = "WC", ["Gadgetzan"] = "Gad",
 }
 
-local PROJ_CACHE_MAX, projCache, projCacheSize = 512, {}, 0
+local PROJ_CACHE_MAX, projCache, projCacheSize, scratchVec = 512, {}, 0, nil
 local function InvalidateDataCache() QBM._cache = nil end
-function QBM.InvalidateCache() QBM._cache = nil; projCache = {}; projCacheSize = 0 end
+function QBM.InvalidateCache()
+  QBM._cache = nil; projCache = {}; projCacheSize = 0
+  if OS.Places and type(OS.Places.InvalidateProjCache) == "function" then OS.Places.InvalidateProjCache() end
+end
 if type(OS.On) == "function" then
-  for _, ev in ipairs({ "RIDER_CHANGED", "BLOCKLIST_CHANGED", "TESTMODE_CHANGED", "NETWORKS_CHANGED", "DB_READY" }) do
+  for _, ev in ipairs({ "BLOCKLIST_CHANGED", "TESTMODE_CHANGED", "DB_READY" }) do
     OS.On(ev, InvalidateDataCache)
   end
 end
-
-QBM.AZEROTH_MAP_ID = AZEROTH_MAP_ID
-QBM.CROP_WINDOW = { u0 = CROP_U0, u1 = CROP_U1, v0 = CROP_V0, v1 = CROP_V1 }
 
 local function SetShown(f, on)
   if not f then return end
@@ -86,6 +85,23 @@ local function CompactMoney(copper)
   return g > 0 and (g .. "g") or (s .. "s")
 end
 
+local function CacheProj(k, v)
+  if projCacheSize >= PROJ_CACHE_MAX then projCache = {}; projCacheSize = 0 end
+  projCache[k] = v; projCacheSize = projCacheSize + 1
+end
+
+local function GetPosVec(x, y)
+  if type(CreateVector2D) == "function" then
+    if not scratchVec then scratchVec = CreateVector2D(x, y)
+    elseif type(scratchVec.SetXY) == "function" then scratchVec:SetXY(x, y)
+    else scratchVec = CreateVector2D(x, y) end
+    return scratchVec
+  end
+  if not scratchVec then scratchVec = { x = x, y = y, GetXY = function(s) return s.x, s.y end }
+  else scratchVec.x, scratchVec.y = x, y end
+  return scratchVec
+end
+
 -- Secret-safe projection of a driver's (mapID, x, y) onto cropped Azeroth (mapID 947).
 function QBM.ProjectToCroppedAzeroth(mapID, x, y)
   if OS.IsSecret(mapID) or OS.IsSecret(x) or OS.IsSecret(y) then return nil, nil end
@@ -96,41 +112,45 @@ function QBM.ProjectToCroppedAzeroth(mapID, x, y)
   if mid == AZEROTH_MAP_ID then
     u, v = x, y
   else
-    pkey = mid * 1000000 + math.floor(x * 1000) * 1000 + math.floor(y * 1000)
+    pkey = (mid * 1001 + math.floor(x * 1000)) * 1001 + math.floor(y * 1000)
     local cached = projCache[pkey]
-    if cached then return cached[1], cached[2] end
+    if cached ~= nil then
+      if cached == false then return nil, nil end
+      return cached[1], cached[2]
+    end
     if type(C_Map) ~= "table" or type(C_Map.GetWorldPosFromMapPos) ~= "function" or type(C_Map.GetMapPosFromWorldPos) ~= "function" then return nil, nil end
-    local posObj = (type(CreateVector2D) == "function") and CreateVector2D(x, y) or { x = x, y = y, GetXY = function(s) return s.x, s.y end }
-    local ok1, contID, worldPos = pcall(C_Map.GetWorldPosFromMapPos, mid, posObj)
-    if not ok1 or OS.IsSecret(contID) or OS.IsSecret(worldPos) or not contID or not worldPos then return nil, nil end
+    local ok1, contID, worldPos = pcall(C_Map.GetWorldPosFromMapPos, mid, GetPosVec(x, y))
+    if not ok1 or OS.IsSecret(contID) or OS.IsSecret(worldPos) or not contID or not worldPos then CacheProj(pkey, false); return nil, nil end
     local ok2, _, outPos = pcall(C_Map.GetMapPosFromWorldPos, contID, worldPos, AZEROTH_MAP_ID)
-    if not ok2 or OS.IsSecret(outPos) or type(outPos) ~= "table" or type(outPos.GetXY) ~= "function" then return nil, nil end
+    if not ok2 or OS.IsSecret(outPos) or type(outPos) ~= "table" or type(outPos.GetXY) ~= "function" then CacheProj(pkey, false); return nil, nil end
     local okXY, ox, oy = pcall(outPos.GetXY, outPos)
-    if not okXY or OS.IsSecret(ox) or OS.IsSecret(oy) or type(ox) ~= "number" or type(oy) ~= "number" then return nil, nil end
-    if ox ~= ox or oy ~= oy or ox < 0 or ox > 1 or oy < 0 or oy > 1 or (ox == 0 and oy == 0) then return nil, nil end
+    if not okXY or OS.IsSecret(ox) or OS.IsSecret(oy) or type(ox) ~= "number" or type(oy) ~= "number" then CacheProj(pkey, false); return nil, nil end
+    if ox ~= ox or oy ~= oy or ox < 0 or ox > 1 or oy < 0 or oy > 1 or (ox == 0 and oy == 0) then CacheProj(pkey, false); return nil, nil end
     u, v = ox, oy
   end
   local cx, cy = (u - CROP_U0) / CROP_UW, (v - CROP_V0) / CROP_VH
-  if cx < -0.05 or cx > 1.05 or cy < -0.05 or cy > 1.05 then return nil, nil end
+  if cx < -0.05 or cx > 1.05 or cy < -0.05 or cy > 1.05 then
+    if pkey then CacheProj(pkey, false) end
+    return nil, nil
+  end
   if cx < 0.02 then cx = 0.02 elseif cx > 0.98 then cx = 0.98 end
   if cy < 0.02 then cy = 0.02 elseif cy > 0.98 then cy = 0.98 end
-  if pkey then
-    if projCacheSize >= PROJ_CACHE_MAX then projCache = {}; projCacheSize = 0 end
-    projCache[pkey] = { cx, cy }; projCacheSize = projCacheSize + 1
-  end
+  if pkey then CacheProj(pkey, { cx, cy }) end
   return cx, cy
 end
 
 -- Pure headless-testable pixel-space clustering on 462x231 canvas.
-function QBM.ComputeClusters(locations, mapW, mapH)
+function QBM.ComputeClusters(locations, mapW, mapH, projX, projY)
   local w, h, clusters, unmapped = mapW or MAP_W, mapH or MAP_H, {}, {}
   local rMergeSq = R_MERGE * R_MERGE
   for i = 1, #(locations or {}) do
     local loc = locations[i]
-    if loc.ax == nil or loc.ay == nil then
+    local ax = (projX and projX[loc] ~= nil) and projX[loc] or loc.ax
+    local ay = (projY and projY[loc] ~= nil) and projY[loc] or loc.ay
+    if ax == nil or ay == nil then
       unmapped[#unmapped + 1] = loc
     else
-      local lx, ly, hit = loc.ax * w, loc.ay * h, nil
+      local lx, ly, hit = ax * w, ay * h, nil
       for j = 1, #clusters do
         local c = clusters[j]
         local dx, dy = lx - c.seedX, ly - c.seedY
@@ -303,18 +323,62 @@ local function RefreshRequestCard(filterText)
   end
   if not HasFocusSafe(QBM.reqPriceBox) and (QBM.reqPriceBox:GetText() or "") == "" then QBM.reqPriceBox:SetText("1g") end
   local bounty = (OS.Rider and OS.Rider.GetRideBounty) and OS.Rider.GetRideBounty() or nil
+  local h = bounty and 152 or 112
   if bounty then
     SetTxt(card.bountyTxt, "|cfffbbf24" .. ActiveBountyText(bounty) .. "|r")
-    SetShown(card.bountyBar, true); card:SetHeight(152)
-  else SetShown(card.bountyBar, false); card:SetHeight(112) end
+    SetShown(card.bountyBar, true)
+  else SetShown(card.bountyBar, false) end
+  if card._lastH ~= h then card._lastH = h; card:SetHeight(h) end
   SetShown(card, true)
+end
+
+local function ApplyPinHover(pin, t)
+  local T = OS.UITheme
+  local baseSz = pin._baseSz or 22
+  local icSz, glSz = (baseSz - 4) * (1 + t * 0.18), (baseSz + 14) + t * 14
+  pin.icon:SetSize(icSz, icSz); pin.glow:SetSize(glSz, glSz)
+  if pin.glow.SetVertexColor then pin.glow:SetVertexColor(0.72, 0.42, 1.0, 0.14 + t * 0.62) end
+  local hi = (t > 0.05)
+  if pin._hoverBdHi ~= hi then
+    pin._hoverBdHi = hi
+    local bd = hi and PIN_HOVER_BD or (pin._pbgBorder or (T and T.PALETTE.voidPurpleLight))
+    pin._lastPbgBd = bd; if T and T.PaintBackdrop then T.PaintBackdrop(pin.pbg, PIN_PRICE_BG, bd) end
+  end
+end
+local function StepPinHover(self, elapsed)
+  local dt = (type(elapsed) == "number" and elapsed > 0 and elapsed < 0.25) and elapsed or 0.016
+  local step = dt / 0.12
+  if self._hoverGoal > self._hoverT then self._hoverT = math.min(1, self._hoverT + step)
+  elseif self._hoverGoal < self._hoverT then self._hoverT = math.max(0, self._hoverT - step) end
+  ApplyPinHover(self, self._hoverT)
+  if self._hoverT == self._hoverGoal then self:SetScript("OnUpdate", nil) end
+end
+local function PinOnClick(self, mb)
+  if not self.cluster then return end
+  if mb == "RightButton" then OS.MainWindow.OpenDriversFiltered(self.cluster.primary.name); return end
+  OS.MainWindow.selectedLocationKey = self.cluster.primary.key; OS.MainWindow.RefreshRide(true)
+end
+local function PinOnEnter(self)
+  self._hoverGoal = 1; if self.SetScript then self:SetScript("OnUpdate", StepPinHover) end
+  if self.cluster then ShowLocTooltip(self, self.cluster.primary, self.cluster) end
+end
+local function PinOnLeave(self)
+  self._hoverGoal = 0; if self.SetScript then self:SetScript("OnUpdate", StepPinHover) end
+  if _G.GameTooltip then _G.GameTooltip:Hide() end
+end
+local function PinOnHide(self)
+  if self._hoverGoal ~= 0 or self._hoverT ~= 0 or self._hoverBdHi then
+    self._hoverGoal, self._hoverT = 0, 0
+    if self.SetScript then self:SetScript("OnUpdate", nil) end
+    ApplyPinHover(self, 0)
+  end
 end
 
 function QBM.Build(ridePanel)
   if QBM.built or type(CreateFrame) ~= "function" then return end
   local H, T = OS.MainWindow and OS.MainWindow.Helpers, OS.UITheme
   if not H or not T then return end
-  QBM.built, QBM.topBar = true, nil
+  QBM.built = true
 
   -- View 1: Overview List (464x262)
   local lw = CreateFrame("Frame", nil, ridePanel)
@@ -394,7 +458,7 @@ function QBM.Build(ridePanel)
     if glow.SetVertexColor then glow:SetVertexColor(0.68, 0.36, 1.0, 0.14) end
     glow:SetSize(38, 38); glow:SetPoint("CENTER", ring, "CENTER", 0, 0)
     local icon = ring:CreateTexture(nil, "ARTWORK")
-    icon:SetTexture(LOGO_TEX); icon:SetSize(18, 18); icon:SetPoint("CENTER", ring, "CENTER", 0, 0)
+    icon:SetTexture(T.ASSETS.logo64); icon:SetSize(18, 18); icon:SetPoint("CENTER", ring, "CENTER", 0, 0)
     local pShadow = pin:CreateTexture(nil, "BACKGROUND", nil, -2)
     if T.SetSolid then T.SetSolid(pShadow, { 0.02, 0.02, 0.05, 0.78 }) end
     local pbg = CreateFrame("Frame", nil, pin, "BackdropTemplate")
@@ -411,40 +475,10 @@ function QBM.Build(ridePanel)
     local btxt = bbg:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); btxt:SetPoint("CENTER", 0, 0)
     pin.ring, pin.icon, pin.glow, pin.pbg, pin.ptxt, pin.bbg, pin.btxt = ring, icon, glow, pbg, ptxt, bbg, btxt
     pin._hoverGoal, pin._hoverT, pin._hoverBdHi = 0, 0, false
-    local function ApplyPinHover(t)
-      local baseSz = pin._baseSz or 22
-      local icSz, glSz = (baseSz - 4) * (1 + t * 0.18), (baseSz + 14) + t * 14
-      icon:SetSize(icSz, icSz); glow:SetSize(glSz, glSz)
-      if glow.SetVertexColor then glow:SetVertexColor(0.72, 0.42, 1.0, 0.14 + t * 0.62) end
-      local hi = (t > 0.05)
-      if pin._hoverBdHi ~= hi then
-        pin._hoverBdHi = hi
-        local bd = hi and PIN_HOVER_BD or (pin._pbgBorder or T.PALETTE.voidPurpleLight)
-        pin._lastPbgBd = bd; T.PaintBackdrop(pbg, PIN_PRICE_BG, bd)
-      end
-    end
-    local function StepPinHover(self, elapsed)
-      local dt = (type(elapsed) == "number" and elapsed > 0 and elapsed < 0.25) and elapsed or 0.016
-      local step = dt / 0.12
-      if self._hoverGoal > self._hoverT then self._hoverT = math.min(1, self._hoverT + step)
-      elseif self._hoverGoal < self._hoverT then self._hoverT = math.max(0, self._hoverT - step) end
-      ApplyPinHover(self._hoverT)
-      if self._hoverT == self._hoverGoal then self:SetScript("OnUpdate", nil) end
-    end
-    pin._stepHover = StepPinHover
-    pin:SetScript("OnClick", function(self, mb)
-      if not self.cluster then return end
-      if mb == "RightButton" then OS.MainWindow.OpenDriversFiltered(self.cluster.primary.name); return end
-      QBM.selectedCluster = self.cluster; OS.MainWindow.selectedLocationKey = self.cluster.primary.key; OS.MainWindow.RefreshRide(true)
-    end)
-    pin:SetScript("OnEnter", function(self)
-      self._hoverGoal = 1; if self.SetScript then self:SetScript("OnUpdate", StepPinHover) end
-      if self.cluster then ShowLocTooltip(self, self.cluster.primary, self.cluster) end
-    end)
-    pin:SetScript("OnLeave", function(self)
-      self._hoverGoal = 0; if self.SetScript then self:SetScript("OnUpdate", StepPinHover) end
-      if _G.GameTooltip then _G.GameTooltip:Hide() end
-    end)
+    pin:SetScript("OnClick", PinOnClick)
+    pin:SetScript("OnEnter", PinOnEnter)
+    pin:SetScript("OnLeave", PinOnLeave)
+    pin:SetScript("OnHide", PinOnHide)
     pin:Hide(); QBM.pins[i] = pin
   end
   QBM.unmappedBtn = H.MakeBtn(canvas, "+0 other", 66, 18, function() OS.MainWindow.SetRideMode("qb_list") end, "subtle", "Other Locations", "Open list view for hubs outside the map.")
@@ -496,11 +530,11 @@ function QBM.Build(ridePanel)
 
   QBM.reqSubmitBtn = H.MakeBtn(rc, "Request a Ride", 156, 24, SubmitBounty, "primary", "Request a Ride", "Broadcast a ride bounty so nearby Warlocks can offer a summon.")
   QBM.reqSubmitBtn:SetPoint("TOPLEFT", rc, "TOPLEFT", 12, -78)
-  QBM.reqPingBtn = H.MakeBtn(rc, "Refresh", 82, 24, function()
+  local reqPingBtn = H.MakeBtn(rc, "Refresh", 82, 24, function()
     if OS.AdapterHost and OS.AdapterHost.PingAll then OS.AdapterHost.PingAll() end
     if OS.MainWindow and OS.MainWindow.RefreshRide then OS.MainWindow.RefreshRide(true) end
   end, "default", "Refresh Networks", "Ping active networks for drivers (20s cooldown).")
-  QBM.reqPingBtn:SetPoint("LEFT", QBM.reqSubmitBtn, "RIGHT", 8, 0)
+  reqPingBtn:SetPoint("LEFT", QBM.reqSubmitBtn, "RIGHT", 8, 0)
 
   local bbar = H.MakeCard(rc, 356, 32, 12, -110, T.PALETTE.bannerBg, T.PALETTE.voidPurpleLight)
   rc.cancelBtn = H.MakeBtn(bbar, "Cancel", 60, 20, function()
@@ -525,11 +559,11 @@ end
 
 function QBM.HideAll()
   QBM.hovering, QBM.dirty = false, false
-  if QBM.topBar then QBM.topBar:Hide() end
   if QBM.listWrap then QBM.listWrap:Hide() end
   if QBM.listScroll then QBM.listScroll:Hide() end
   if QBM.mapWrap then QBM.mapWrap:Hide() end
   if QBM.reqCard then QBM.reqCard:Hide() end
+  if QBM.pins then for i = 1, #QBM.pins do PinOnHide(QBM.pins[i]) end end
 end
 
 function QBM.Refresh(mode, filterText, maxPrice, force)
@@ -545,12 +579,15 @@ function QBM.Refresh(mode, filterText, maxPrice, force)
   local ver = (type(getVer) == "function") and getVer() or nil
   local fltKey, capKey = filterText or "", maxPrice or 0
   local hour = (type(OS.CurrentHour) == "function") and OS.CurrentHour() or 0
+  local faction = (type(OS.PlayerFaction) == "function") and OS.PlayerFaction() or ""
+  local selfKey = (type(OS.Key) == "function" and type(OS.PlayerName) == "function") and OS.Key(OS.PlayerName()) or ""
   local cached, locs, meta, clusters, unmapped = QBM._cache, nil, nil, nil, nil
-  if ver ~= nil and cached and cached.ver == ver and cached.mode == mode and cached.filter == fltKey and cached.maxPrice == capKey and cached.hour == hour then
+  if ver ~= nil and cached and cached.ver == ver and cached.mode == mode and cached.filter == fltKey and cached.maxPrice == capKey and cached.hour == hour and cached.faction == faction and cached.selfKey == selfKey then
     locs, meta, clusters, unmapped = cached.locs, cached.meta, cached.clusters, cached.unmapped
   else
     locs, meta = OS.Rider.GetQuickBookLocations({ filter = filterText, maxPrice = maxPrice })
     if mode == "qb_map" then
+      local projX, projY = {}, {}
       for i = 1, #locs do
         local loc = locs[i]
         if type(loc.drivers) == "table" then
@@ -558,20 +595,20 @@ function QBM.Refresh(mode, filterText, maxPrice, force)
             local d = loc.drivers[j]
             if d and d.mapID and d.x and d.y then
               local px, py = QBM.ProjectToCroppedAzeroth(d.mapID, d.x, d.y)
-              if px and py then loc.ax, loc.ay = px, py; break end
+              if px and py then projX[loc], projY[loc] = px, py; break end
             end
           end
         end
       end
-      clusters, unmapped = QBM.ComputeClusters(locs, MAP_W, MAP_H)
+      clusters, unmapped = QBM.ComputeClusters(locs, MAP_W, MAP_H, projX, projY)
     end
-    QBM._cache = (ver ~= nil) and { ver = ver, mode = mode, filter = fltKey, maxPrice = capKey, hour = hour, locs = locs, meta = meta, clusters = clusters, unmapped = unmapped } or nil
+    QBM._cache = (ver ~= nil) and { ver = ver, mode = mode, filter = fltKey, maxPrice = capKey, hour = hour, faction = faction, selfKey = selfKey, locs = locs, meta = meta, clusters = clusters, unmapped = unmapped } or nil
   end
 
   QBM.lastMeta = meta
   local selKey, selLoc = OS.MainWindow.selectedLocationKey, nil
   for i = 1, #locs do if locs[i].key == selKey then selLoc = locs[i]; break end end
-  if not selLoc and selKey then OS.MainWindow.selectedLocationKey = nil; QBM.selectedCluster = nil end
+  if not selLoc and selKey then OS.MainWindow.selectedLocationKey = nil end
   QBM.lastLoc = selLoc
 
   local inCombat = OS.InCombat()
@@ -660,7 +697,7 @@ function QBM.Refresh(mode, filterText, maxPrice, force)
           end
           SetShown(pin, true)
         end
-      else pin.cluster, pin._lastCluster, pin._lastIsSel = nil, nil, nil; SetShown(pin, false) end
+      else pin.cluster, pin._lastCluster, pin._lastIsSel = nil, nil, nil; PinOnHide(pin); SetShown(pin, false) end
     end
     local unmCount = #unmapped
     if QBM._lastUnmappedCount ~= unmCount then
@@ -701,7 +738,7 @@ function QBM.Refresh(mode, filterText, maxPrice, force)
       SetBtn(st.actBtn, bLbl, (inCombat and (selLoc.qrAvailable or selLoc.canBookNormal)) and "subtle" or bVar, bEn, T)
       SetShown(st.drvBtn, true)
     else
-      SetBtn(st.actBtn, "Select pin", "subtle", nil, T); SetShown(st.drvBtn, false)
+      SetBtn(st.actBtn, "Select pin", "subtle", false, T); SetShown(st.drvBtn, false)
     end
   end
   return selLoc, meta

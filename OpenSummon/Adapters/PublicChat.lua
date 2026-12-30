@@ -24,10 +24,6 @@ function Chat:Init(host)
   hostRef = host
 end
 
-function Chat:SetEnabled()
-  -- Passive listener; nothing to join automatically.
-end
-
 function Chat:Stats()
   return {
     rx = Chat.stats.rx,
@@ -105,31 +101,32 @@ local function ExtractPrice(lowerMsg)
 end
 
 -- Preserve UTF-8 non-ASCII bytes (0x80..0xFF) while normalizing ASCII punctuation.
-local function HasWord(lowerMsg, words)
-  local norm = lowerMsg:gsub("[%c%p]", " ")
-  local padded = " " .. norm:gsub("%s+", " ") .. " "
+local function HasPaddedWord(padded, words)
   for i = 1, #words do
-    if padded:find(" " .. words[i] .. " ", 1, true) then
+    if padded:find(words[i], 1, true) then
       return true
     end
   end
   return false
 end
 
-local SUMMON_WORDS = { "summon", "summons", "summoning", "sum", "sums", "summ", "wuber" }
-local STRONG_SELL_WORDS = { "wts", "selling", "offering", "open", "ready", "clickers" }
-local WEAK_SELL_WORDS = { "123", "inv" }
-local STRONG_BUY_WORDS = { "need", "wtb", "lf" }
-local BUY_WORDS = { "wtb", "lf", "lfm", "looking", "need", "buying" }
+local SUMMON_WORDS = { " summon ", " summons ", " summoning ", " sum ", " sums ", " summ ", " wuber " }
+local STRONG_SELL_WORDS = { " wts ", " selling ", " offering ", " open ", " ready ", " clickers " }
+local WEAK_SELL_WORDS = { " 123 ", " inv " }
+local BUY_WORDS = { " need ", " wtb ", " lf ", " lfm ", " looking ", " buying " }
 
 function Chat.ParseLine(msg, sender)
   local text = OS.Sanitize(msg, 220)
-  local who = OS.CleanName(sender)
-  if text == "" or who == "" then
+  if text == "" then
     return nil
   end
   local lower = text:lower()
-  if not HasWord(lower, SUMMON_WORDS) then
+  local padded = " " .. lower:gsub("[%c%p]", " "):gsub("%s+", " ") .. " "
+  if not HasPaddedWord(padded, SUMMON_WORDS) then
+    return nil
+  end
+  local who = OS.CleanName(sender)
+  if who == "" then
     return nil
   end
   local place = OS.Places.Match(text)
@@ -137,16 +134,14 @@ function Chat.ParseLine(msg, sender)
     return nil
   end
 
-  local isStrongBuy = HasWord(lower, STRONG_BUY_WORDS)
-  local isBuy = isStrongBuy or HasWord(lower, BUY_WORDS)
-  local isStrongSell = HasWord(lower, STRONG_SELL_WORDS)
-  local isWeakSell = HasWord(lower, WEAK_SELL_WORDS)
-  local isSell = isStrongSell or isWeakSell
+  local isBuy = HasPaddedWord(padded, BUY_WORDS)
+  local isStrongSell = HasPaddedWord(padded, STRONG_SELL_WORDS)
+  local isSell = isStrongSell or HasPaddedWord(padded, WEAK_SELL_WORDS)
   local price = ExtractPrice(lower)
 
   -- Prioritize BUY over weak cues ("inv"/"123") when combined with demand verbs.
   if isBuy and not isStrongSell then
-    return { kind = "demand", sender = who, dest = place.name, destKey = place.key, sample = text }
+    return { kind = "demand", sender = who, dest = place.name, destKey = place.key }
   end
   if isSell or price > 0 or lower:find("summon to", 1, true) or lower:find("sum to", 1, true) then
     return { kind = "driver", sender = who, dest = place.name, destKey = place.key, price = price, note = text }
@@ -218,14 +213,18 @@ function Chat.TryWhisperBack(who, dest, destKey)
   if clean == "" or key == "" or key == OS.Key(OS.PlayerName()) then return false, "self" end
   if OS.Block and OS.Block.IsBlocked(clean, "rider") then return false, "blocked" end
   if OS.Driver.rosterKeys and OS.Driver.rosterKeys[key] then return false, "in_group" end
-  if hostRef and hostRef.GetDrivers then
-    local known = hostRef.GetDrivers("", true)
-    for i = 1, #known do if known[i].key == key and not known[i].readOnly then return false, "driver" end end
-  end
 
-  local shift = OS.Driver.GetShift and OS.Driver.GetShift() or {}
-  local myDest, myKey = OS.Places.Normalize(shift.dest or dCfg.dest or "")
+  local myDest, myKey = OS.Places.Normalize(dCfg.dest or "")
   if myKey == "" or destKey ~= myKey then return false, "dest_mismatch" end
+
+  if hostRef then
+    if type(hostRef.HasStructuredDriver) == "function" then
+      if hostRef.HasStructuredDriver(key) then return false, "driver" end
+    elseif hostRef.GetDrivers then
+      local known = hostRef.GetDrivers("", true)
+      for i = 1, #known do if known[i].key == key and not known[i].readOnly then return false, "driver" end end
+    end
+  end
 
   local nowE = OS.Epoch()
   for pk, ts in pairs(repliedAt) do
@@ -242,7 +241,7 @@ function Chat.TryWhisperBack(who, dest, destKey)
 
   local kw = OS.Sanitize(dCfg.whisperKeyword or "summon", 20)
   if kw == "" then kw = "summon" end
-  local priceStr = OS.FormatMoney(shift.price ~= nil and shift.price or dCfg.price or 0)
+  local priceStr = OS.FormatMoney(dCfg.price or 0)
   local msg = myDest .. " summon (" .. priceStr .. ") - whisper \"" .. kw .. "\" for an invite!"
   local ok, err = DispatchWhisper(clean, msg)
   if not ok then return false, err end
@@ -277,7 +276,10 @@ function Chat.HandleChatEvent(event, text, sender, _, channelName, _, _, _, _, c
   OS.db.stats.chatAdsSeen = (OS.db.stats.chatAdsSeen or 0) + 1
 
   if parsed.kind == "demand" then
-    hostRef.ReportDemand(parsed.dest, parsed.sample, OS.Key(parsed.sender))
+    local senderKey = OS.Key(parsed.sender)
+    if senderKey ~= "" and senderKey ~= OS.Key(OS.PlayerName()) and not (OS.Block and OS.Block.IsBlocked(parsed.sender, "rider")) then
+      hostRef.ReportDemand(parsed.dest, nil, senderKey)
+    end
     if OS.Str(event, "") == "CHAT_MSG_CHANNEL" then
       local chanRaw = (not OS.IsSecret(channelBaseName) and OS.Str(channelBaseName, "") ~= "") and channelBaseName or channelName
       if not OS.IsSecret(chanRaw) and IsServicesBaseName(chanRaw) then

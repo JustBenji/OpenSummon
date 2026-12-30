@@ -1,8 +1,12 @@
 -- OpenSummon: UI/Theme.lua
 -- MerchantMaster-style 1px flat dark chrome + approved Concept A obsidian rune borders.
 local _, OS = ...
-local Theme = { hooks = {} }
+local Theme = {}
 OS.UITheme = Theme
+
+local GLOW_PURPLE = { 0.680, 0.360, 1.000 }
+local GLOW_GOLD = { 0.984, 0.749, 0.141 }
+local GLOW_GREEN = { 0.204, 0.827, 0.600 }
 
 local MEDIA = "Interface\\AddOns\\OpenSummon\\Media\\"
 
@@ -194,24 +198,15 @@ function Theme.ApplyWindowChrome(panel, opts)
     EnsureSpec(panel, FILL_SPEC)
     SetBgColor(panel, bg[1], bg[2], bg[3], bg[4] or 0.98)
   end
-  if panel._osChrome then
-    if opts and opts.accent ~= nil then
-      local na = (opts.accent == "gold") and "gold" or "purple"
-      if panel._osChrome._accent ~= na then panel._osChrome._accent, panel._osChrome._lastSig = na, nil end
-    end
-    if panel._osChrome.Layout then panel._osChrome:Layout() end
-    return panel._osChrome
-  end
-
   local compact = opts and opts.compact and true or false
-  local accent = (opts and opts.accent == "gold") and "gold" or "purple"
   local chrome = {
-    assets = { surface = Theme.ASSETS.surface, corner = Theme.ASSETS.corner, rail_h = Theme.ASSETS.rail_h, rail_v = Theme.ASSETS.rail_v },
     corners = {},
     pools = { top = {}, bottom = {}, left = {}, right = {} },
-    _lastSig = nil,
+    _lastW = nil,
+    _lastH = nil,
+    _lastGold = nil,
     _compact = compact,
-    _accent = accent,
+    _accent = "purple",
   }
 
   if not (opts and opts.noSurface) then
@@ -222,7 +217,6 @@ function Theme.ApplyWindowChrome(panel, opts)
       if surf.SetVertTile then surf:SetVertTile(true) end
       FillRect(surf, panel, 16, -16, -16, 16)
       if surf.SetAlpha then surf:SetAlpha(0.85) end
-      chrome.surface = surf
     end
   end
 
@@ -231,22 +225,30 @@ function Theme.ApplyWindowChrome(panel, opts)
     host:SetAllPoints(panel)
     if host.EnableMouse then host:EnableMouse(false) end
     if panel.GetFrameLevel and host.SetFrameLevel then host:SetFrameLevel((panel:GetFrameLevel() or 1) + 6) end
-    chrome.host = host
 
     function chrome:Layout()
       local w = (panel.GetWidth and panel:GetWidth()) or panel._w or 520
       local h = (panel.GetHeight and panel:GetHeight()) or panel._h or 580
       if w <= 0 or h <= 0 then return end
+      local rw, rh = math.floor(w + 0.5), math.floor(h + 0.5)
       local isGold = (self._accent == "gold")
-      local sig = math.floor(w + 0.5) .. "x" .. math.floor(h + 0.5) .. (isGold and ":gold" or ":purple")
-      if self._lastSig == sig then return end
-      self._lastSig = sig
-
-      local art = self._compact and COMPACT_SKIN_ART or Theme.SKIN_ART
-      local cs, off = art.corner[1], art.corner[3]
+      if self._lastW == rw and self._lastH == rh and self._lastGold == isGold then return end
       local ca = isGold and Theme.ASSETS.corner_gold or Theme.ASSETS.corner
       local rha = isGold and Theme.ASSETS.rail_h_gold or Theme.ASSETS.rail_h
       local rva = isGold and Theme.ASSETS.rail_v_gold or Theme.ASSETS.rail_v
+      if self._lastW == rw and self._lastH == rh then
+        self._lastGold = isGold
+        for _, t in pairs(self.corners) do t:SetTexture(ca) end
+        for i = 1, #self.pools.top do self.pools.top[i]:SetTexture(rha) end
+        for i = 1, #self.pools.bottom do self.pools.bottom[i]:SetTexture(rha) end
+        for i = 1, #self.pools.left do self.pools.left[i]:SetTexture(rva) end
+        for i = 1, #self.pools.right do self.pools.right[i]:SetTexture(rva) end
+        return
+      end
+      self._lastW, self._lastH, self._lastGold = rw, rh, isGold
+
+      local art = self._compact and COMPACT_SKIN_ART or Theme.SKIN_ART
+      local cs, off = art.corner[1], art.corner[3]
       -- Swapped horizontal UVs so all 4 Concept A spiral runes point INWARD toward the window center.
       PlaceCorner(self.corners, "tl", host, panel, ca, cs, "TOPLEFT", off, -off, 1, 0, 0, 1)
       PlaceCorner(self.corners, "tr", host, panel, ca, cs, "TOPRIGHT", -off, -off, 0, 1, 0, 1)
@@ -268,7 +270,6 @@ function Theme.ApplyWindowChrome(panel, opts)
   end
 
   panel._osChrome = chrome
-  if type(Theme.hooks.ApplyWindowChrome) == "function" then pcall(Theme.hooks.ApplyWindowChrome, panel, Theme, opts) end
   return chrome
 end
 
@@ -276,22 +277,20 @@ function Theme.SetWindowChromeAccent(panel, accent)
   local chrome = panel and panel._osChrome
   if not chrome then return end
   local nextAccent = (accent == "gold") and "gold" or "purple"
-  if chrome._accent == nextAccent and chrome._lastSig ~= nil then return end
+  if chrome._accent == nextAccent and chrome._lastW ~= nil then return end
   chrome._accent = nextAccent
-  chrome._lastSig = nil
   if chrome.Layout then chrome:Layout() end
 end
 
 function Theme.ApplyHeader(frame)
   if not frame then return nil end
-  local hdr = { assets = { header_bg = Theme.ASSETS.header_bg, logo64 = Theme.ASSETS.logo64 } }
+  local hdr = {}
   local bg = MakeTex(frame, "BACKGROUND", -4)
   if bg then
     bg:SetTexture(Theme.ASSETS.header_bg)
     bg:SetPoint("TOPLEFT", frame, "TOPLEFT", 18, -18)
     bg:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -18, -18)
     bg:SetHeight(42)
-    hdr.bg = bg
   end
   local line = MakeTex(frame, "BORDER", 1)
   if line then
@@ -299,14 +298,12 @@ function Theme.ApplyHeader(frame)
     line:SetPoint("TOPLEFT", frame, "TOPLEFT", 18, -60)
     line:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -18, -60)
     line:SetHeight(1)
-    hdr.divider = line
   end
   local logo = MakeTex(frame, "ARTWORK", 1)
   if logo then
     logo:SetTexture(Theme.ASSETS.logo64)
     logo:SetSize(28, 28)
     logo:SetPoint("TOPLEFT", frame, "TOPLEFT", 44, -25)
-    hdr.logo = logo
   end
   local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
   if logo then title:SetPoint("LEFT", logo, "RIGHT", 10, 0)
@@ -322,7 +319,7 @@ function Theme.AttachGlowHover(btn, opts)
   opts = type(opts) == "table" and opts or {}
   local isGold = (opts.accent == "gold")
   local glowAccent = isGold and "gold" or "purple"
-  local glowCol = isGold and { 0.984, 0.749, 0.141 } or { 0.680, 0.360, 1.000 }
+  local glowCol = isGold and GLOW_GOLD or GLOW_PURPLE
 
   local glow = MakeTex(btn, "BACKGROUND", -1)
   if glow then
@@ -333,7 +330,8 @@ function Theme.AttachGlowHover(btn, opts)
     btn._osHoverGlow = glow
   end
 
-  local s, v, target, hovered, pressed, attn, attnT = 0, 0, 0, false, false, false, 0
+  local s, v, target, hovered, pressed, attn, attnT, attnAcc = 0, 0, 0, false, false, false, 0, 0
+  local lastVal, lastBreath, lastGpad, sheenShown = nil, nil, nil, nil
   local sheen = MakeTex(btn, "OVERLAY", 2)
   if sheen then
     sheen:SetTexture("Interface\\Cooldown\\star4")
@@ -341,51 +339,87 @@ function Theme.AttachGlowHover(btn, opts)
     if sheen.SetVertexColor then sheen:SetVertexColor(1, 1, 1, 0.28) end
     sheen:SetSize(72, 72)
     sheen:Hide()
-    btn._osAttnSheen = sheen
+  end
+
+  local function ApplyGlowColor(val, breath)
+    if glow and glow.SetVertexColor then
+      local hi = math.max(0, math.min(1.15, val))
+      local baseA = attn and (0.22 + (breath or 0) * 0.46) or 0.08
+      glow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], btn._osDimmed and 0.04 or math.min(0.85, baseA + hi * 0.56))
+    end
   end
 
   local function ApplyFrame(val, breath, sheenU)
-    local pad = val * 3.6
+    local bVal = breath or 0
+    local valChanged = (val ~= lastVal)
     local tex = btn._osSummonTex
     if tex then
-      FillRect(tex, btn, -pad, pad, pad, -pad)
-      if tex.SetVertexColor and not btn._osDimmed then
+      if valChanged then
+        local pad = val * 3.6
+        FillRect(tex, btn, -pad, pad, pad, -pad)
+      end
+      if (valChanged or bVal ~= lastBreath) and tex.SetVertexColor and not btn._osDimmed then
         local hi = math.max(0, math.min(1.15, val))
-        local b = (val < 0) and (1 + val * 0.175) or (1 + hi * 0.20 + (breath or 0) * 0.14)
-        tex:SetVertexColor(math.min(1, b), math.min(1, (val < 0) and b or (1 + hi * 0.08 + (breath or 0) * 0.07)), math.min(1, (val < 0) and b or (b + hi * 0.08)), 1)
+        local b = (val < 0) and (1 + val * 0.175) or (1 + hi * 0.20 + bVal * 0.14)
+        tex:SetVertexColor(math.min(1, b), math.min(1, (val < 0) and b or (1 + hi * 0.08 + bVal * 0.07)), math.min(1, (val < 0) and b or (b + hi * 0.08)), 1)
       end
     end
     if glow then
       local hi = math.max(0, math.min(1.15, val))
-      local gpad = 6 + hi * 10 + (breath or 0) * 10
-      FillRect(glow, btn, -gpad, gpad, gpad, -gpad)
-      if glow.SetVertexColor then
-        local baseA = attn and (0.22 + (breath or 0) * 0.46) or 0.08
-        glow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], btn._osDimmed and 0.04 or math.min(0.85, baseA + hi * 0.56))
+      local gpad = 6 + hi * 10 + bVal * 10
+      if gpad ~= lastGpad then
+        lastGpad = gpad
+        FillRect(glow, btn, -gpad, gpad, gpad, -gpad)
       end
+      ApplyGlowColor(val, bVal)
     end
     if sheen then
       if attn and not btn._osDimmed and sheenU then
         local bw = (btn.GetWidth and btn:GetWidth()) or 300
         sheen:ClearAllPoints()
         sheen:SetPoint("CENTER", btn, "LEFT", sheenU * bw, 0)
-        sheen:Show()
-      else
+        if not sheenShown then sheen:Show(); sheenShown = true end
+      elseif sheenShown ~= false then
         sheen:Hide()
+        sheenShown = false
       end
     end
-    if btn.text then
-      btn.text:ClearAllPoints()
-      btn.text:SetPoint("CENTER", btn, "CENTER", 0, 6 + val * 1.4)
+    if valChanged then
+      if btn.text then
+        btn.text:ClearAllPoints()
+        btn.text:SetPoint("CENTER", btn, "CENTER", 0, 6 + val * 1.4)
+      end
+      if btn.sub then
+        btn.sub:ClearAllPoints()
+        btn.sub:SetPoint("CENTER", btn, "CENTER", 0, -10 + val * 0.7)
+      end
     end
-    if btn.sub then
-      btn.sub:ClearAllPoints()
-      btn.sub:SetPoint("CENTER", btn, "CENTER", 0, -10 + val * 0.7)
-    end
+    lastVal, lastBreath = val, bVal
   end
 
   local function StepSpring(_, elapsed)
     local dt = (type(elapsed) == "number" and elapsed > 0 and elapsed < 0.25) and elapsed or 0.016
+    local runAttn = attn and not btn._osDimmed and not hovered and not pressed
+    local settled = math.abs(target - s) < 0.002 and math.abs(v) < 0.01
+    if settled then
+      s, v = target, 0
+      if not runAttn then
+        if btn.SetScript then btn:SetScript("OnUpdate", nil) end
+        btn._osHoverLevel = s
+        ApplyFrame(s, 0, nil)
+        return
+      end
+      attnAcc = attnAcc + dt
+      if attnAcc < 0.033 then return end
+      attnT = attnT + attnAcc
+      attnAcc = 0
+      local breath = 0.5 + 0.5 * math.sin(attnT * 3.49) -- ~1.8s Apple .breathe
+      local cyc = attnT % 2.4
+      local sheenU = (cyc <= 1.2) and (cyc / 1.2) or nil
+      btn._osHoverLevel = s
+      ApplyFrame(s, breath, sheenU)
+      return
+    end
     local rem = dt
     local k, c = 1444, 54.7 -- omega=38, zeta=0.72 (snappy pop in)
     if target <= 0 then k, c = 1936, 82.7 end -- omega=44, zeta=0.94 (crisp return)
@@ -396,15 +430,13 @@ function Theme.AttachGlowHover(btn, opts)
       s = s + v * h
     end
     local breath, sheenU = 0, nil
-    local runAttn = attn and not btn._osDimmed and not hovered and not pressed
     if runAttn then
       attnT = attnT + dt
-      breath = 0.5 + 0.5 * math.sin(attnT * 3.49) -- ~1.8s Apple .breathe
+      breath = 0.5 + 0.5 * math.sin(attnT * 3.49)
       local cyc = attnT % 2.4
       if cyc <= 1.2 then sheenU = cyc / 1.2 end
     end
-    local settled = math.abs(target - s) < 0.002 and math.abs(v) < 0.01
-    if settled then
+    if math.abs(target - s) < 0.002 and math.abs(v) < 0.01 then
       s, v = target, 0
       if not runAttn and btn.SetScript then btn:SetScript("OnUpdate", nil) end
     end
@@ -421,13 +453,8 @@ function Theme.AttachGlowHover(btn, opts)
     local nextAcc = (accent == "gold") and "gold" or "purple"
     if glowAccent == nextAcc then return end
     glowAccent = nextAcc
-    if nextAcc == "gold" then glowCol = { 0.984, 0.749, 0.141 }
-    else glowCol = { 0.680, 0.360, 1.000 } end
-    if glow and glow.SetVertexColor then
-      local hi = math.max(0, math.min(1.15, s))
-      local baseA = attn and 0.22 or 0.08
-      glow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], btn._osDimmed and 0.04 or math.min(0.85, baseA + hi * 0.56))
-    end
+    glowCol = (nextAcc == "gold") and GLOW_GOLD or GLOW_PURPLE
+    ApplyGlowColor(s, 0)
   end
 
   btn._osSetAttention = function(active, accent)
@@ -436,22 +463,42 @@ function Theme.AttachGlowHover(btn, opts)
     if attn == on and glowAccent == nextAcc then return end
     if accent ~= nil then
       glowAccent = nextAcc
-      if nextAcc == "gold" then glowCol = { 0.984, 0.749, 0.141 }
-      elseif nextAcc == "green" then glowCol = { 0.204, 0.827, 0.600 }
-      else glowCol = { 0.680, 0.360, 1.000 } end
+      if nextAcc == "gold" then glowCol = GLOW_GOLD
+      elseif nextAcc == "green" then glowCol = GLOW_GREEN
+      else glowCol = GLOW_PURPLE end
     end
     local wasOn = attn
     attn = on
     btn._osAttention = on
-    if on and not wasOn and not hovered and not pressed then
-      attnT = 0
-      v = v + 14 -- one-shot arrival pop impulse
-      if btn.SetScript then btn:SetScript("OnUpdate", StepSpring) end
+    ApplyGlowColor(s, 0)
+    if on and not hovered and not pressed and not btn._osDimmed then
+      if not wasOn then
+        attnT = 0
+        v = v + 14 -- one-shot arrival pop impulse
+      end
+      if btn.SetScript then
+        attnAcc = 0.033
+        btn:SetScript("OnUpdate", StepSpring)
+      end
     elseif not on then
-      if sheen then sheen:Hide() end
+      if sheen and sheenShown ~= false then sheen:Hide(); sheenShown = false end
       if math.abs(target - s) < 0.002 and math.abs(v) < 0.01 then
         if btn.SetScript then btn:SetScript("OnUpdate", nil) end
         ApplyFrame(s, 0, nil)
+      end
+    end
+  end
+
+  btn._osSyncDim = function()
+    lastVal, lastBreath, lastGpad = nil, nil, nil
+    if btn._osDimmed then
+      if sheen and sheenShown ~= false then sheen:Hide(); sheenShown = false end
+      ApplyGlowColor(s, 0)
+    else
+      ApplyGlowColor(s, 0)
+      if attn and not hovered and not pressed and btn.SetScript then
+        attnAcc = 0.033
+        btn:SetScript("OnUpdate", StepSpring)
       end
     end
   end
@@ -468,10 +515,17 @@ function Theme.AttachGlowHover(btn, opts)
     btn:HookScript("OnLeave", function() hovered = false; pressed = false; SetTarget(0) end)
     btn:HookScript("OnMouseDown", function() pressed = true; SetTarget(-0.80) end)
     btn:HookScript("OnMouseUp", function() pressed = false; SetTarget(hovered and 1 or 0) end)
+    btn:HookScript("OnShow", function()
+      if attn and not btn._osDimmed and not hovered and not pressed and btn.SetScript then
+        attnAcc = 0.033
+        btn:SetScript("OnUpdate", StepSpring)
+      end
+    end)
     btn:HookScript("OnHide", function()
-      hovered, pressed, s, v, target, attnT = false, false, 0, 0, 0, 0
+      hovered, pressed, s, v, target, attnT, attnAcc = false, false, 0, 0, 0, 0, 0
+      lastVal, lastBreath, lastGpad, sheenShown = nil, nil, nil, nil
       btn._osHoverLevel = 0
-      if sheen then sheen:Hide() end
+      if sheen then sheen:Hide(); sheenShown = false end
       if btn.SetScript then btn:SetScript("OnUpdate", nil) end
       ApplyFrame(0, 0, nil)
     end)
@@ -531,7 +585,6 @@ function Theme.CreateScrollbar(parent, width, height, onChange)
   thumb:SetSize(math.max(4, w - 2), 24)
   thumb:SetPoint("TOP", sb, "TOP", 0, 0)
   PaintBackdrop(thumb, Theme.PALETTE.voidPurpleLight, Theme.PALETTE.runeLavender)
-  sb.thumb = thumb
 
   local function CursorY(f)
     if type(GetCursorPosition) ~= "function" then return nil end
@@ -544,9 +597,12 @@ function Theme.CreateScrollbar(parent, width, height, onChange)
     local th = math.max(24, math.floor(sb._trackH * (sb.visible / math.max(1, sb.total))))
     local travel = math.max(1, sb._trackH - th)
     local ty = (sb.maxOffset > 0) and math.floor(travel * (sb.offset / sb.maxOffset)) or 0
-    thumb:SetHeight(th)
-    thumb:ClearAllPoints()
-    thumb:SetPoint("TOP", sb, "TOP", 0, -ty)
+    if sb._lastTh ~= th then sb._lastTh = th; thumb:SetHeight(th) end
+    if sb._lastTy ~= ty then
+      sb._lastTy = ty
+      thumb:ClearAllPoints()
+      thumb:SetPoint("TOP", sb, "TOP", 0, -ty)
+    end
   end
 
   local function SetOffset(nextOff)
@@ -559,8 +615,10 @@ function Theme.CreateScrollbar(parent, width, height, onChange)
 
   local origSetH = sb.SetHeight
   function sb:SetHeight(nh)
-    self._trackH = math.max(24, nh or 200)
-    if origSetH then origSetH(self, self._trackH) end
+    local clampedH = math.max(24, nh or 200)
+    if self._trackH == clampedH then return end
+    self._trackH = clampedH
+    if origSetH then origSetH(self, clampedH) end
     if self.maxOffset > 0 then ApplyThumb() end
   end
 
@@ -575,11 +633,19 @@ function Theme.CreateScrollbar(parent, width, height, onChange)
     return true
   end
 
-  local dragGrab = nil
+  local dragGrab, lastDragY = nil, nil
+  local function StopDrag()
+    if not dragGrab and lastDragY == nil then return end
+    dragGrab, lastDragY = nil, nil
+    thumb:SetScript("OnUpdate", nil)
+    PaintBackdrop(thumb, Theme.PALETTE.voidPurpleLight, Theme.PALETTE.runeLavender)
+  end
   local function StepDrag()
     local y = CursorY(sb)
+    if not y or y == lastDragY or sb.maxOffset <= 0 then return end
+    lastDragY = y
     local stop = (type(sb.GetTop) == "function") and sb:GetTop() or nil
-    if not y or not stop or sb.maxOffset <= 0 then return end
+    if not stop then return end
     local travel = math.max(1, sb._trackH - (thumb:GetHeight() or 24))
     local frac = math.max(0, math.min(1, ((stop - y) - dragGrab) / travel))
     SetOffset(frac * sb.maxOffset)
@@ -590,13 +656,12 @@ function Theme.CreateScrollbar(parent, width, height, onChange)
     local cy = CursorY(sb)
     local ttop = (type(thumb.GetTop) == "function") and thumb:GetTop() or nil
     dragGrab = (cy and ttop) and (ttop - cy) or 0
+    lastDragY = nil
     thumb:SetScript("OnUpdate", StepDrag)
   end)
-  thumb:SetScript("OnMouseUp", function()
-    dragGrab = nil
-    thumb:SetScript("OnUpdate", nil)
-    PaintBackdrop(thumb, Theme.PALETTE.voidPurpleLight, Theme.PALETTE.runeLavender)
-  end)
+  thumb:SetScript("OnMouseUp", StopDrag)
+  thumb:SetScript("OnHide", StopDrag)
+  sb:SetScript("OnHide", StopDrag)
   sb:SetScript("OnMouseDown", function()
     local y = CursorY(sb)
     local stop = (type(sb.GetTop) == "function") and sb:GetTop() or nil
@@ -682,30 +747,27 @@ function Theme.SetSummonButtonDim(btn, dimmed)
     elseif btn._osAccent == "gold" then btn.sub:SetTextColor(0.996, 0.941, 0.541, 0.96)
     else btn.sub:SetTextColor(0.886, 0.831, 0.980, 0.95) end
   end
+  if btn._osSyncDim then btn._osSyncDim() end
 end
 
 function Theme.ApplyMinimapLogo(btn)
   if not btn then return nil end
   if btn.SetBackdrop then btn:SetBackdrop(nil); ClearBackdropCache(btn) end
-  btn._osLogoAsset = Theme.ASSETS.logo64
   local tex = MakeTex(btn, "ARTWORK", 1)
   if tex then
     tex:SetTexture(Theme.ASSETS.logo64)
     FillRect(tex, btn, 0, 0, 0, 0)
     btn._osLogoTex = tex
-    if btn.label then btn.label:Hide() end
   end
-  if type(Theme.hooks.ApplyMinimapStyle) == "function" then pcall(Theme.hooks.ApplyMinimapStyle, btn, Theme) end
   return tex
 end
-Theme.ApplyMinimapStyle = Theme.ApplyMinimapLogo
 
 function Theme.ApplyCard(frame, selected)
   local p = Theme.PALETTE
   PaintBackdrop(frame, selected and p.cardSelected or p.cardBg, selected and p.voidPurpleLight or p.stoneBorder)
 end
 
-function Theme.ApplyActionButton(btn, variant)
+function Theme.ApplyButtonStyle(btn, variant)
   if not btn then return end
   local v = variant or "default"
   if btn._osIsTab == false and btn._osVariant == v and btn._osBackdropSpec == FLAT_SPEC then
@@ -713,7 +775,7 @@ function Theme.ApplyActionButton(btn, variant)
   end
   local p = Theme.PALETTE
   local bg, bd = p.btnBg, p.btnBorder
-  if v == "primary" or v == "cta" then bg, bd = p.primaryBg, p.primaryBorder
+  if v == "primary" then bg, bd = p.primaryBg, p.primaryBorder
   elseif v == "success" then bg, bd = p.successBg, p.successBorder
   elseif v == "gold" then bg, bd = p.goldBg, p.goldBorder
   elseif v == "blue" then bg, bd = p.blueBg, p.blueBorder
@@ -734,9 +796,7 @@ function Theme.ApplyActionButton(btn, variant)
     end
   end
   Theme.AttachButtonPress(btn)
-  if type(Theme.hooks.ApplyButtonStyle) == "function" then pcall(Theme.hooks.ApplyButtonStyle, btn, v, Theme) end
 end
-Theme.ApplyButtonStyle = Theme.ApplyActionButton
 
 function Theme.ApplyTab(btn, active)
   if not btn then return end

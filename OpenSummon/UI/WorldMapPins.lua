@@ -5,21 +5,15 @@ local _, OS = ...
 local WMP = { pins = {} }
 OS.WorldMapPins = WMP
 
-local LOGO_TEX = "Interface\\AddOns\\OpenSummon\\Media\\logo64.tga"
 local GLOW_TEX = "Interface\\Cooldown\\star4"
 local CLUSTER_DIST = 0.025
 local PIN_BASE_SZ, ICON_BASE_SZ = 26, 26
-local REFRESH_COALESCE = 0.05
+local REFRESH_COALESCE = 0.2
 
-local projCache = {}
-local projCacheSize = 0
+local projCache, projCacheSize, scratchVec = {}, 0, nil
+local worldCache, worldCacheSize, worldCacheOm, worldCacheFn = {}, 0, nil, nil
 local lastBgRefreshAt = -1
 local bgRefreshPending = false
-
-function WMP.InvalidateProjCache()
-  projCache = {}
-  projCacheSize = 0
-end
 
 local function OpenMapStitchedAPI()
   local api = _G.OpenMapAPI
@@ -29,19 +23,80 @@ local function OpenMapStitchedAPI()
   return api
 end
 
-local function CacheProj(k, v)
+local function GetPosVec(x, y)
+  if type(CreateVector2D) == "function" then
+    if not scratchVec then scratchVec = CreateVector2D(x, y)
+    elseif type(scratchVec.SetXY) == "function" then scratchVec:SetXY(x, y)
+    else scratchVec = CreateVector2D(x, y) end
+    return scratchVec
+  end
+  if not scratchVec then scratchVec = { x = x, y = y, GetXY = function(s) return s.x, s.y end }
+  else scratchVec.x, scratchVec.y = x, y end
+  return scratchVec
+end
+
+local function CacheProj(shownMapID, mapID, pk, v)
   if projCacheSize >= 512 then projCache = {}; projCacheSize = 0 end
-  projCache[k] = v
+  local byShown = projCache[shownMapID]
+  if not byShown then byShown = {}; projCache[shownMapID] = byShown end
+  local bySrc = byShown[mapID]
+  if not bySrc then bySrc = {}; byShown[mapID] = bySrc end
+  bySrc[pk] = v
   projCacheSize = projCacheSize + 1
 end
 
-local function ProjectToMap(mapID, x, y, shownMapID)
+local function CachedWorldFromMap(om, mapID, x, y)
+  if type(om.WorldFromMap) ~= "function" then return nil, nil end
+  if worldCacheOm ~= om or worldCacheFn ~= om.WorldFromMap then
+    worldCache, worldCacheSize, worldCacheOm, worldCacheFn = {}, 0, om, om.WorldFromMap
+  end
+  local qx, qy = math.floor(x * 1000 + 0.5), math.floor(y * 1000 + 0.5)
+  local wKey = (mapID * 1001 + qx) * 1001 + qy
+  local cached = worldCache[wKey]
+  if cached ~= nil then
+    if cached == false then return nil, nil end
+    return cached[1], cached[2]
+  end
+  local okW, u, v = pcall(om.WorldFromMap, mapID, x, y)
+  if okW and not OS.IsSecret(u) and not OS.IsSecret(v) and type(u) == "number" and type(v) == "number"
+    and u == u and v == v and u ~= math.huge and u ~= -math.huge and v ~= math.huge and v ~= -math.huge then
+    if worldCacheSize >= 512 then worldCache, worldCacheSize = {}, 0 end
+    worldCache[wKey] = { u, v }
+    worldCacheSize = worldCacheSize + 1
+    return u, v
+  end
+  if worldCacheSize >= 512 then worldCache, worldCacheSize = {}, 0 end
+  worldCache[wKey] = false
+  worldCacheSize = worldCacheSize + 1
+  return nil, nil
+end
+
+local function ProbeStitchedPoint(om, mapID, x, y)
+  local u, v = CachedWorldFromMap(om, mapID, x, y)
+  if u == nil then u, v = x, y end
+  local okM, cx, cy = pcall(om.MapFromWorld, mapID, u, v)
+  if okM and not OS.IsSecret(cx) and not OS.IsSecret(cy) and type(cx) == "number" and type(cy) == "number"
+    and cx == cx and cy == cy and cx ~= math.huge and cx ~= -math.huge and cy ~= math.huge and cy ~= -math.huge then
+    return math.floor(cx * 10000 + 0.5), math.floor(cy * 10000 + 0.5)
+  end
+  return nil, nil
+end
+
+local function ProbeStitchedViewport(om, mapID)
+  if type(om.MapFromWorld) ~= "function" then return nil end
+  local rx1, ry1 = ProbeStitchedPoint(om, mapID, 0.25, 0.25)
+  if rx1 == nil then return nil end
+  local rx2, ry2 = ProbeStitchedPoint(om, mapID, 0.75, 0.75)
+  if rx2 == nil then return nil end
+  return rx1, ry1, rx2, ry2
+end
+
+local function ProjectToMap(mapID, x, y, shownMapID, om)
   if mapID <= 0 or OS.IsSecret(x) or OS.IsSecret(y) or type(x) ~= "number" or type(y) ~= "number" then return nil, nil end
   if x ~= x or y ~= y or x < 0 or x > 1 or y < 0 or y > 1 or (x == 0 and y == 0) then return nil, nil end
-  local om = OpenMapStitchedAPI()
   if om and type(om.WorldFromMap) == "function" and type(om.MapFromWorld) == "function" then
-    local okW, u, v = pcall(om.WorldFromMap, mapID, x, y)
-    if okW and not OS.IsSecret(u) and not OS.IsSecret(v) and type(u) == "number" and type(v) == "number" then
+    local u, v = CachedWorldFromMap(om, mapID, x, y)
+    if u ~= nil then
       local okM, cx, cy = pcall(om.MapFromWorld, shownMapID, u, v)
       if okM and not OS.IsSecret(cx) and not OS.IsSecret(cy) and type(cx) == "number" and type(cy) == "number" and cx == cx and cy == cy then
         return cx, cy
@@ -49,8 +104,10 @@ local function ProjectToMap(mapID, x, y, shownMapID)
     end
   end
   if mapID == shownMapID then return x, y end
-  local cKey = shownMapID .. ":" .. mapID .. ":" .. math.floor(x * 1000 + 0.5) .. ":" .. math.floor(y * 1000 + 0.5)
-  local cached = projCache[cKey]
+  local pk = math.floor(x * 1000 + 0.5) * 1001 + math.floor(y * 1000 + 0.5)
+  local byShown = projCache[shownMapID]
+  local bySrc = byShown and byShown[mapID]
+  local cached = bySrc and bySrc[pk]
   if cached ~= nil then
     if cached == false then return nil, nil end
     return cached[1], cached[2]
@@ -58,45 +115,46 @@ local function ProjectToMap(mapID, x, y, shownMapID)
   if type(C_Map) ~= "table" or type(C_Map.GetWorldPosFromMapPos) ~= "function" or type(C_Map.GetMapPosFromWorldPos) ~= "function" then
     return nil, nil
   end
-  local posObj = (type(CreateVector2D) == "function") and CreateVector2D(x, y) or { x = x, y = y, GetXY = function(s) return s.x, s.y end }
-  local ok1, contID, worldPos = pcall(C_Map.GetWorldPosFromMapPos, mapID, posObj)
-  if not ok1 or OS.IsSecret(contID) or OS.IsSecret(worldPos) or not contID or not worldPos then CacheProj(cKey, false); return nil, nil end
+  local ok1, contID, worldPos = pcall(C_Map.GetWorldPosFromMapPos, mapID, GetPosVec(x, y))
+  if not ok1 or OS.IsSecret(contID) or OS.IsSecret(worldPos) or not contID or not worldPos then CacheProj(shownMapID, mapID, pk, false); return nil, nil end
   local ok2, _, outPos = pcall(C_Map.GetMapPosFromWorldPos, contID, worldPos, shownMapID)
-  if not ok2 or OS.IsSecret(outPos) or type(outPos) ~= "table" or type(outPos.GetXY) ~= "function" then CacheProj(cKey, false); return nil, nil end
+  if not ok2 or OS.IsSecret(outPos) or type(outPos) ~= "table" or type(outPos.GetXY) ~= "function" then CacheProj(shownMapID, mapID, pk, false); return nil, nil end
   local okXY, ox, oy = pcall(outPos.GetXY, outPos)
   if not okXY or OS.IsSecret(ox) or OS.IsSecret(oy) or type(ox) ~= "number" or type(oy) ~= "number" or ox ~= ox or oy ~= oy or ox < 0 or ox > 1 or oy < 0 or oy > 1 then
-    CacheProj(cKey, false); return nil, nil
+    CacheProj(shownMapID, mapID, pk, false); return nil, nil
   end
-  CacheProj(cKey, { ox, oy })
+  CacheProj(shownMapID, mapID, pk, { ox, oy })
   return ox, oy
 end
 
 -- Pure clustering function (headless-testable in fengari).
-function WMP.ComputePins(shownMapID)
+function WMP.ComputePins(shownMapID, omArg)
   local mid = math.floor(OS.Num(shownMapID, 0))
   if mid <= 0 or not OS.AdapterHost or not OS.AdapterHost.GetDrivers then return {} end
   OS.EnsureDB()
   if OS.db and OS.db.ui and OS.db.ui.showMapPins == false then return {} end
 
+  local om = (omArg == nil) and OpenMapStitchedAPI() or (omArg or nil)
   local drivers = OS.AdapterHost.GetDrivers("", false, 0)
   local clusters = {}
+  local cDistSq = CLUSTER_DIST * CLUSTER_DIST
   for i = 1, #drivers do
     local d = drivers[i]
-    local px, py = ProjectToMap(math.floor(OS.Num(d.mapID, 0)), OS.Num(d.x, 0), OS.Num(d.y, 0), mid)
+    local px, py = ProjectToMap(math.floor(OS.Num(d.mapID, 0)), OS.Num(d.x, 0), OS.Num(d.y, 0), mid, om)
     if px and py then
       local matched = nil
       for j = 1, #clusters do
         local c = clusters[j]
         local dx, dy = c.x - px, c.y - py
-        if (dx * dx + dy * dy) <= (CLUSTER_DIST * CLUSTER_DIST) then
+        if (dx * dx + dy * dy) <= cDistSq then
           matched = c
           break
         end
       end
       if not matched then
         matched = {
-          x = px, y = py, dest = OS.Str(d.dest, ""), minPrice = 0,
-          count = 0, qrCount = 0, hasQuickRide = false, totalSeats = 0, hasSeats = false, hasOpen = false, drivers = {},
+          x = px, y = py, dest = OS.Str(d.dest, ""), minPrice = 0, _openMin = 0, _anyMin = 0,
+          count = 0, qrCount = 0, hasQuickRide = false, hasOpen = false, drivers = {},
         }
         clusters[#clusters + 1] = matched
       end
@@ -110,15 +168,17 @@ function WMP.ComputePins(shownMapID)
         matched.hasQuickRide = true
       end
       local dp = math.floor(OS.Num(d.price, 0))
-      if dp > 0 and (dOpen or not matched.hasOpen) and (matched.minPrice == 0 or dp < matched.minPrice) then
-        matched.minPrice = dp
-      end
-      if d.seats ~= nil and not OS.IsSecret(d.seats) and OS.Num(d.seats, -1) >= 0 then
-        matched.hasSeats = true
-        matched.totalSeats = matched.totalSeats + math.floor(OS.Num(d.seats, 0))
+      if dp > 0 then
+        if matched._anyMin == 0 or dp < matched._anyMin then matched._anyMin = dp end
+        if dOpen and (matched._openMin == 0 or dp < matched._openMin) then matched._openMin = dp end
       end
       if matched.dest == "" and d.dest then matched.dest = OS.Str(d.dest, "") end
     end
+  end
+  for i = 1, #clusters do
+    local c = clusters[i]
+    c.minPrice = (c._openMin > 0) and c._openMin or c._anyMin
+    c._openMin, c._anyMin = nil, nil
   end
   return clusters
 end
@@ -141,6 +201,72 @@ local function SetPriceBorder(pin, r, g, b, a)
   bg._osBdR, bg._osBdG, bg._osBdB, bg._osBdA = r, g, b, a
 end
 
+local function ApplyPinHover(pin, t)
+  local icSz = ICON_BASE_SZ * (1 + t * 0.18)
+  local glSz = 42 + t * 20
+  local pH = 15 + t * 2
+  local baseW = pin._priceBaseW or 46
+  pin.icon:SetSize(icSz, icSz)
+  pin.glow:SetSize(glSz, glSz)
+  pin.priceBg:SetSize(baseW + t * 4, pH)
+  if pin.glow.SetVertexColor then
+    local c = pin.cluster
+    if c and c.hasQuickRide then pin.glow:SetVertexColor(0.984, 0.749, 0.141, 0.22 + t * 0.62)
+    elseif c and c.hasOpen then pin.glow:SetVertexColor(0.76, 0.44, 1.0, 0.14 + t * 0.66)
+    else pin.glow:SetVertexColor(0.58, 0.56, 0.72, 0.08 + t * 0.42) end
+  end
+  if pin.cluster and pin.cluster.hasQuickRide then SetPriceBorder(pin, 0.984, 0.749, 0.141, 1.0)
+  elseif t > 0.05 then SetPriceBorder(pin, 0.88, 0.66, 1.0, 1.0)
+  else SetPriceBorder(pin, 0.659, 0.333, 0.969, 0.95) end
+  pin._hoverLevel = t
+end
+
+local function StepPinHover(self, elapsed)
+  local dt = (type(elapsed) == "number" and elapsed > 0 and elapsed < 0.25) and elapsed or 0.016
+  local step = dt / 0.12
+  if self._hoverGoal > self._hoverT then self._hoverT = math.min(1, self._hoverT + step)
+  elseif self._hoverGoal < self._hoverT then self._hoverT = math.max(0, self._hoverT - step) end
+  ApplyPinHover(self, self._hoverT)
+  if self._hoverT == self._hoverGoal then self:SetScript("OnUpdate", nil) end
+end
+
+local function PinOnClick(self)
+  if self.cluster then WMP.ShowPopover(self) end
+end
+
+local function PinOnEnter(self)
+  self._hoverGoal = 1
+  if self.SetScript then self:SetScript("OnUpdate", StepPinHover) end
+  local c = self.cluster
+  if not c or not _G.GameTooltip then return end
+  _G.GameTooltip:SetOwner(self, "ANCHOR_TOP")
+  _G.GameTooltip:AddLine((c.dest ~= "" and c.dest or "Summon Spot") .. " (" .. c.count .. ")", 0.753, 0.518, 0.988)
+  for i = 1, math.min(6, #c.drivers) do
+    local d = c.drivers[i]
+    local st = (d.seats ~= nil and not OS.IsSecret(d.seats)) and (" · " .. tostring(d.seats) .. " seats") or ""
+    local src = d.readOnly and " [Chat]" or ""
+    local dst = OS.Str(d.dest, "") ~= "" and (" · " .. OS.Str(d.dest, "")) or ""
+    _G.GameTooltip:AddLine(OS.Str(d.name, "?") .. dst .. " · " .. OS.FormatMoney(d.price) .. " · " .. OS.Str(d.state, "?") .. st .. src, 0.90, 0.92, 0.98)
+  end
+  if #c.drivers > 6 then _G.GameTooltip:AddLine("+" .. (#c.drivers - 6) .. " more", 0.65, 0.70, 0.80) end
+  _G.GameTooltip:AddLine("Click to request summon or browse", 0.659, 0.333, 0.969)
+  _G.GameTooltip:Show()
+end
+
+local function PinOnLeave(self)
+  self._hoverGoal = 0
+  if self.SetScript then self:SetScript("OnUpdate", StepPinHover) end
+  if _G.GameTooltip then _G.GameTooltip:Hide() end
+end
+
+local function PinOnHide(self)
+  if self._hoverGoal ~= 0 or self._hoverT ~= 0 or self._hoverLevel ~= 0 then
+    self._hoverGoal, self._hoverT = 0, 0
+    if self.SetScript then self:SetScript("OnUpdate", nil) end
+    ApplyPinHover(self, 0)
+  end
+end
+
 local function EnsurePin(idx, canvas)
   local pin = WMP.pins[idx]
   if pin then return pin end
@@ -161,7 +287,7 @@ local function EnsurePin(idx, canvas)
   pin.glow = glow
 
   local icon = pin:CreateTexture(nil, "ARTWORK")
-  icon:SetTexture(LOGO_TEX)
+  icon:SetTexture((OS.UITheme and OS.UITheme.ASSETS and OS.UITheme.ASSETS.logo64) or "Interface\\AddOns\\OpenSummon\\Media\\logo64.tga")
   icon:SetSize(ICON_BASE_SZ, ICON_BASE_SZ)
   icon:SetPoint("CENTER", pin, "CENTER", 0, 0)
   pin.icon = icon
@@ -192,88 +318,62 @@ local function EnsurePin(idx, canvas)
 
   -- Smooth hover micro-animation: glow + slight grow centered around pin anchor (never shifts pin coords!)
   pin._hoverGoal, pin._hoverT, pin._hoverLevel = 0, 0, 0
-  local function ApplyHover(t)
-    local icSz = ICON_BASE_SZ * (1 + t * 0.18)
-    local glSz = 42 + t * 20
-    local pH = 15 + t * 2
-    local baseW = pin._priceBaseW or 46
-    pin.icon:SetSize(icSz, icSz)
-    pin.glow:SetSize(glSz, glSz)
-    pin.priceBg:SetSize(baseW + t * 4, pH)
-    if pin.glow.SetVertexColor then
-      local c = pin.cluster
-      if c and c.hasQuickRide then pin.glow:SetVertexColor(0.984, 0.749, 0.141, 0.22 + t * 0.62)
-      elseif c and c.hasOpen then pin.glow:SetVertexColor(0.76, 0.44, 1.0, 0.14 + t * 0.66)
-      else pin.glow:SetVertexColor(0.58, 0.56, 0.72, 0.08 + t * 0.42) end
-    end
-    if pin.cluster and pin.cluster.hasQuickRide then SetPriceBorder(pin, 0.984, 0.749, 0.141, 1.0)
-    elseif t > 0.05 then SetPriceBorder(pin, 0.88, 0.66, 1.0, 1.0)
-    else SetPriceBorder(pin, 0.659, 0.333, 0.969, 0.95) end
-    pin._hoverLevel = t
-  end
-  local function StepHover(self, elapsed)
-    local dt = (type(elapsed) == "number" and elapsed > 0 and elapsed < 0.25) and elapsed or 0.016
-    local step = dt / 0.12
-    if self._hoverGoal > self._hoverT then self._hoverT = math.min(1, self._hoverT + step)
-    elseif self._hoverGoal < self._hoverT then self._hoverT = math.max(0, self._hoverT - step) end
-    ApplyHover(self._hoverT)
-    if self._hoverT == self._hoverGoal then self:SetScript("OnUpdate", nil) end
-  end
-
-  pin:SetScript("OnClick", function(self)
-    if self.cluster then WMP.ShowPopover(self) end
-  end)
-
-  pin:SetScript("OnEnter", function(self)
-    self._hoverGoal = 1
-    if self.SetScript then self:SetScript("OnUpdate", StepHover) end
-    local c = self.cluster
-    if not c or not _G.GameTooltip then return end
-    _G.GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    _G.GameTooltip:AddLine((c.dest ~= "" and c.dest or "Summon Spot") .. " (" .. c.count .. ")", 0.753, 0.518, 0.988)
-    for i = 1, math.min(6, #c.drivers) do
-      local d = c.drivers[i]
-      local st = (d.seats ~= nil and not OS.IsSecret(d.seats)) and (" · " .. tostring(d.seats) .. " seats") or ""
-      local src = d.readOnly and " [Chat]" or ""
-      local dst = OS.Str(d.dest, "") ~= "" and (" · " .. OS.Str(d.dest, "")) or ""
-      _G.GameTooltip:AddLine(OS.Str(d.name, "?") .. dst .. " · " .. OS.FormatMoney(d.price) .. " · " .. OS.Str(d.state, "?") .. st .. src, 0.90, 0.92, 0.98)
-    end
-    if #c.drivers > 6 then _G.GameTooltip:AddLine("+" .. (#c.drivers - 6) .. " more", 0.65, 0.70, 0.80) end
-    _G.GameTooltip:AddLine("Click to request summon or browse", 0.659, 0.333, 0.969)
-    _G.GameTooltip:Show()
-  end)
-  pin:SetScript("OnLeave", function(self)
-    self._hoverGoal = 0
-    if self.SetScript then self:SetScript("OnUpdate", StepHover) end
-    if _G.GameTooltip then _G.GameTooltip:Hide() end
-  end)
+  pin:SetScript("OnClick", PinOnClick)
+  pin:SetScript("OnEnter", PinOnEnter)
+  pin:SetScript("OnLeave", PinOnLeave)
+  pin:SetScript("OnHide", PinOnHide)
 
   WMP.pins[idx] = pin
   return pin
 end
 
-local function ResolvePinOffer(cluster)
-  local rawDest = OS.Str(cluster.dest, "")
-  local normName, destKey = OS.Places.Normalize(rawDest)
-  if cluster.hasQuickRide and destKey ~= "" and OS.Rider and type(OS.Rider.GetQuickBookLocations) == "function" then
-    local locs = OS.Rider.GetQuickBookLocations({ maxPrice = 0 })
+local function FindClusterQrLoc(cluster, locs)
+  if not cluster or not cluster.hasQuickRide or type(locs) ~= "table" then return nil end
+  local _, primaryKey = OS.Places.Normalize(OS.Str(cluster.dest, ""))
+  if primaryKey ~= "" then
     for i = 1, #locs do
       local loc = locs[i]
-      if loc.key == destKey and loc.qrAvailable then
-        return {
-          isQuick = true, dest = loc.name, destKey = loc.key, price = loc.qrPrice,
-          qrCount = loc.qrCount, count = cluster.count,
-          driver = (loc.qrDrivers and loc.qrDrivers[1]) or cluster.drivers[1],
-          canBook = true, isChat = false,
-        }
+      if loc.key == primaryKey and loc.qrAvailable then return loc end
+    end
+  end
+  local drvs = cluster.drivers or {}
+  for j = 1, #drvs do
+    local d = drvs[j]
+    local seatsOk = (d.seats == nil or OS.Num(d.seats, 1) > 0)
+    if d.quickRide == true and not d.readOnly and d.state == "open" and seatsOk and OS.Num(d.queue, 0) == 0 then
+      local dk = (d.destKey and d.destKey ~= "") and d.destKey or select(2, OS.Places.Normalize(OS.Str(d.dest, "")))
+      if dk ~= "" and dk ~= primaryKey then
+        for i = 1, #locs do
+          local loc = locs[i]
+          if loc.key == dk and loc.qrAvailable then return loc end
+        end
       end
+    end
+  end
+  return nil
+end
+
+local function ResolvePinOffer(cluster, qrLocs)
+  local rawDest = OS.Str(cluster.dest, "")
+  local normName, destKey = OS.Places.Normalize(rawDest)
+  if cluster.hasQuickRide and OS.Rider and type(OS.Rider.GetQuickBookLocations) == "function" then
+    local locs = qrLocs or OS.Rider.GetQuickBookLocations({ maxPrice = 0 })
+    local loc = FindClusterQrLoc(cluster, locs)
+    if loc then
+      return {
+        isQuick = true, dest = loc.name, destKey = loc.key, price = loc.qrPrice,
+        qrCount = loc.qrCount, count = cluster.count,
+        driver = (loc.qrDrivers and loc.qrDrivers[1]) or cluster.drivers[1],
+        canBook = true, isChat = false,
+      }
     end
   end
   local top, busy = nil, nil
   for i = 1, #(cluster.drivers or {}) do
     local d = cluster.drivers[i]
-    if d.state == "open" and not d.readOnly then top = d; break end
-    if not busy and d.state == "busy" and not d.readOnly then busy = d end
+    local seatsOk = (d.seats == nil or OS.Num(d.seats, 1) > 0)
+    if d.state == "open" and not d.readOnly and seatsOk then top = d; break end
+    if not busy and (d.state == "busy" or (d.state == "open" and not seatsOk)) and not d.readOnly then busy = d end
   end
   top = top or busy or (cluster.drivers and cluster.drivers[1]) or nil
   local canBook = (top ~= nil and not top.readOnly and (top.state == "open" or top.state == "busy"))
@@ -293,7 +393,7 @@ local function EnsurePopover()
   if type(CreateFrame) ~= "function" then return nil end
   local T = OS.UITheme
   local host = _G.WorldMapFrame or UIParent
-  pop = CreateFrame("Frame", "OpenSummonMapPopover", host, "BackdropTemplate")
+  pop = CreateFrame("Frame", "OpenSummonMapPopover", host)
   pop:SetSize(308, 192)
   pop:SetFrameStrata("DIALOG")
   pop:SetFrameLevel(9100)
@@ -390,19 +490,9 @@ function WMP.HidePopover()
   WMP._activePin = nil
 end
 
-function WMP.ShowPopover(pin)
-  if not pin or not pin.cluster then return end
-  if WMP._activePin == pin and WMP.popover and WMP.popover:IsShown() then
-    WMP.HidePopover(); return
-  end
-  local pop = EnsurePopover()
-  if not pop then return end
-  if _G.GameTooltip then _G.GameTooltip:Hide() end
-  if _G.WorldMapFrame and type(pop.GetParent) == "function" and type(pop.SetParent) == "function" and pop:GetParent() ~= _G.WorldMapFrame then
-    pcall(pop.SetParent, pop, _G.WorldMapFrame)
-  end
+local function PopulatePopover(pop, pin, offer)
   local T = OS.UITheme
-  local o = ResolvePinOffer(pin.cluster)
+  local o = offer or ResolvePinOffer(pin.cluster)
   pop.offer = o
   WMP._activePin = pin
 
@@ -421,8 +511,6 @@ function WMP.ShowPopover(pin)
     local dName = OS.TruncUtf8(OS.Str(o.driver.name, "Driver"), 18)
     local st = (o.driver.seats ~= nil and not OS.IsSecret(o.driver.seats)) and (" · " .. tostring(o.driver.seats) .. " seats") or ""
     pop.badgeTxt:SetText("|cff94a3b8" .. dName .. st .. "|r")
-  else
-    pop.badgeTxt:SetText("|cff94a3b8No open drivers|r")
   end
 
   pop.reqBtn.text:SetText("Request Summon")
@@ -439,14 +527,32 @@ function WMP.ShowPopover(pin)
   pop:ClearAllPoints()
   if (pin.cluster.x or 0) > 0.65 then pop:SetPoint("TOPRIGHT", pin, "TOPLEFT", -10, 16)
   else pop:SetPoint("TOPLEFT", pin, "TOPRIGHT", 10, 16) end
-  if pop._osPopLevel ~= 9100 then pop:SetFrameLevel(9100); pop._osPopLevel = 9100 end
-  pop:Show()
+  if not pop:IsShown() then pop:Show() end
+end
+
+function WMP.ShowPopover(pin)
+  if not pin or not pin.cluster then return end
+  if WMP._activePin == pin and WMP.popover and WMP.popover:IsShown() then
+    WMP.HidePopover(); return
+  end
+  local pop = EnsurePopover()
+  if not pop then return end
+  if _G.GameTooltip then _G.GameTooltip:Hide() end
+  if _G.WorldMapFrame and type(pop.GetParent) == "function" and type(pop.SetParent) == "function" and pop:GetParent() ~= _G.WorldMapFrame then
+    pcall(pop.SetParent, pop, _G.WorldMapFrame)
+  end
+  PopulatePopover(pop, pin)
 end
 
 function WMP.HideAll()
   WMP._lastRefreshSig = nil
   WMP.HidePopover()
-  for i = 1, #WMP.pins do WMP.pins[i].cluster = nil; WMP.pins[i]:Hide() end
+  for i = 1, #WMP.pins do
+    local p = WMP.pins[i]
+    p.cluster = nil
+    PinOnHide(p)
+    p:Hide()
+  end
 end
 
 local function IsWorldMapShown()
@@ -481,39 +587,86 @@ function WMP.Refresh()
   end
   local showPins = not (OS.db and OS.db.ui and OS.db.ui.showMapPins == false)
   local dVer = (OS.AdapterHost and type(OS.AdapterHost.GetDriversVersion) == "function") and OS.AdapterHost.GetDriversVersion() or nil
-  local sig = (not om and dVer ~= nil) and (dVer .. ":" .. mapID .. ":" .. math.floor(w + 0.5) .. "x" .. math.floor(h + 0.5) .. ":" .. string.format("%.3f", pinScale) .. ":" .. level .. ":" .. (showPins and "1" or "0")) or nil
+  local canSig, omSig = (dVer ~= nil), "0"
+  if om and canSig then
+    local rx1, ry1, rx2, ry2 = ProbeStitchedViewport(om, mapID)
+    if rx1 ~= nil then omSig = "1:" .. rx1 .. "," .. ry1 .. "," .. rx2 .. "," .. ry2
+    else canSig = false end
+  end
+  local sig = canSig and (dVer .. ":" .. mapID .. ":" .. math.floor(w + 0.5) .. "x" .. math.floor(h + 0.5) .. ":" .. math.floor(pinScale * 1000 + 0.5) .. ":" .. level .. ":" .. (showPins and "1" or "0") .. ":" .. omSig) or nil
   if sig ~= nil and WMP._lastRefreshSig == sig then return end
   WMP._lastRefreshSig = sig
 
-  local clusters = WMP.ComputePins(mapID)
+  local clusters = WMP.ComputePins(mapID, om or false)
+  local qrLocs = nil
+  if OS.Rider and type(OS.Rider.GetQuickBookLocations) == "function" then
+    for i = 1, #clusters do
+      if clusters[i].hasQuickRide then qrLocs = OS.Rider.GetQuickBookLocations({ maxPrice = 0 }); break end
+    end
+  end
   for i = 1, #clusters do
     local c = clusters[i]
     local pin = EnsurePin(i, canvas)
     if pin then
       pin.cluster = c
-      if pin.SetFrameLevel then pin:SetFrameLevel(level) end
-      if pin.SetScale then pin:SetScale(pinScale) end
-      pin:ClearAllPoints()
-      pin:SetPoint("CENTER", canvas, "TOPLEFT", (c.x * w) / pinScale, -(c.y * h) / pinScale)
-      if pin.icon and pin.icon.SetVertexColor then
+      if pin.SetFrameLevel and pin._lastLevel ~= level then pin._lastLevel = level; pin:SetFrameLevel(level) end
+      if pin.SetScale and pin._lastScale ~= pinScale then pin._lastScale = pinScale; pin:SetScale(pinScale) end
+      local px, py = (c.x * w) / pinScale, -(c.y * h) / pinScale
+      if pin._lastCanvas ~= canvas or pin._lastPx ~= px or pin._lastPy ~= py then
+        pin._lastCanvas, pin._lastPx, pin._lastPy = canvas, px, py
+        pin:ClearAllPoints()
+        pin:SetPoint("CENTER", canvas, "TOPLEFT", px, py)
+      end
+      if pin.icon and pin.icon.SetVertexColor and pin._lastOpen ~= c.hasOpen then
+        pin._lastOpen = c.hasOpen
         if c.hasOpen then pin.icon:SetVertexColor(1, 1, 1, 1) else pin.icon:SetVertexColor(0.55, 0.55, 0.65, 1) end
       end
-      local pLabel = c.count > 1 and ("~" .. OS.FormatMoney(c.minPrice)) or OS.FormatMoney(c.minPrice)
-      pin.priceText:SetText((c.hasQuickRide and "|cfffbbf24" or (c.hasOpen and "|cfffef08a" or "|cff94a3b8")) .. pLabel .. "|r")
-      if c.hasQuickRide then SetPriceBorder(pin, 0.984, 0.749, 0.141, 1.0)
-      else SetPriceBorder(pin, 0.659, 0.333, 0.969, 0.95) end
-      if pin.glow and pin.glow.SetVertexColor then
-        if c.hasQuickRide then pin.glow:SetVertexColor(0.984, 0.749, 0.141, 0.22)
-        elseif c.hasOpen then pin.glow:SetVertexColor(0.680, 0.360, 1.000, 0.14)
-        else pin.glow:SetVertexColor(0.58, 0.56, 0.72, 0.08) end
-      end
+      local qrLoc = c.hasQuickRide and FindClusterQrLoc(c, qrLocs) or nil
+      local dispPrice = (qrLoc and qrLoc.qrPrice) or c.minPrice
+      local pLabel = (not qrLoc and c.count > 1) and ("~" .. OS.FormatMoney(dispPrice)) or OS.FormatMoney(dispPrice)
+      local pTxt = (c.hasQuickRide and "|cfffbbf24" or (c.hasOpen and "|cfffef08a" or "|cff94a3b8")) .. pLabel .. "|r"
+      if pin._lastPriceTxt ~= pTxt then pin._lastPriceTxt = pTxt; pin.priceText:SetText(pTxt) end
       local pw = math.max(36, math.min(68, #pLabel * 6 + 14))
       pin._priceBaseW = pw
-      pin.priceBg:SetWidth(pw)
-      pin:Show()
+      local ht = pin._hoverT or 0
+      if ht > 0 then
+        pin._lastPw, pin._lastGlowMode = nil, nil
+        ApplyPinHover(pin, ht)
+      else
+        if pin._lastPw ~= pw then pin._lastPw = pw; pin.priceBg:SetWidth(pw) end
+        if c.hasQuickRide then SetPriceBorder(pin, 0.984, 0.749, 0.141, 1.0)
+        else SetPriceBorder(pin, 0.659, 0.333, 0.969, 0.95) end
+        local gMode = c.hasQuickRide and 2 or (c.hasOpen and 1 or 0)
+        if pin.glow and pin.glow.SetVertexColor and pin._lastGlowMode ~= gMode then
+          pin._lastGlowMode = gMode
+          if gMode == 2 then pin.glow:SetVertexColor(0.984, 0.749, 0.141, 0.22)
+          elseif gMode == 1 then pin.glow:SetVertexColor(0.680, 0.360, 1.000, 0.14)
+          else pin.glow:SetVertexColor(0.58, 0.56, 0.72, 0.08) end
+        end
+      end
+      if not pin:IsShown() then pin:Show() end
     end
   end
-  for i = #clusters + 1, #WMP.pins do WMP.pins[i].cluster = nil; WMP.pins[i]:Hide() end
+  for i = #clusters + 1, #WMP.pins do
+    local p = WMP.pins[i]
+    p.cluster = nil
+    PinOnHide(p)
+    if p:IsShown() then p:Hide() end
+  end
+
+  if WMP.popover and WMP.popover:IsShown() then
+    local ap, prevO = WMP._activePin, WMP.popover.offer
+    if not ap or not ap.cluster or not ap:IsShown() or not prevO then
+      WMP.HidePopover()
+    else
+      local nextO = ResolvePinOffer(ap.cluster, qrLocs)
+      local sameDest = (prevO.destKey ~= "" and nextO.destKey ~= "")
+        and (prevO.destKey == nextO.destKey)
+        or (OS.Str(prevO.dest, ""):lower() == OS.Str(nextO.dest, ""):lower())
+      if not sameDest then WMP.HidePopover()
+      else PopulatePopover(WMP.popover, ap, nextO) end
+    end
+  end
 end
 
 local function ScheduleBackgroundRefresh()
@@ -545,6 +698,7 @@ local function HookMap()
 end
 
 OS.On("DRIVERS_CHANGED", ScheduleBackgroundRefresh)
+OS.On("BLOCKLIST_CHANGED", function() WMP._lastRefreshSig = nil; ScheduleBackgroundRefresh() end)
 OS.On("RIDER_CHANGED", function() if OS.Rider and OS.Rider.active then WMP.HidePopover() end end)
 OS.On("DB_READY", function() HookMap(); WMP.Refresh() end)
 OS.RegisterEvent("PLAYER_LOGIN", function() HookMap() end)

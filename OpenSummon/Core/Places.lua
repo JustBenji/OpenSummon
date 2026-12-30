@@ -68,7 +68,7 @@ local CATALOG = {
   P("farholde keep", "Farholde Keep", "town", "A", "Riverglades", { "farholde" }),
   P("tidegear coast", "Tidegear Coast", "town", "A", "Tidegear Coast", { "tidegear" }),
   P("krol'dok stronghold", "Krol'dok Stronghold", "dungeon", "H", "Riverglades", { "kroldok", "krol dok" }),
-  P("riverglades", "Riverglades", "zone", "N", "Riverglades", { "river" }),
+  P("riverglades", "Riverglades", "zone", "N", "Riverglades"),
   P("mount hyjal", "Mount Hyjal", "zone", "N", "Mount Hyjal", { "hyjal" }),
   P("shen'dralas", "Shen'dralas", "zone", "N", "Feralas", { "shendralas" }),
   P("zephras isle", "Zephras Isle", "zone", "N", "Zephras Isle", { "zephras" }),
@@ -110,7 +110,7 @@ local CATALOG = {
   P("naxxramas", "Naxxramas", "raid", "N", "Eastern Plaguelands", { "naxx" }),
   P("felwood", "Felwood", "zone", "N", "Felwood", { "songflower", "bloodvenom" }),
   P("un'goro crater", "Un'Goro Crater", "zone", "N", "Un'Goro Crater", { "ungoro", "un'goro", "marshal's refuge" }),
-  P("feralas", "Feralas", "zone", "N", "Feralas", { "feral" }),
+  P("feralas", "Feralas", "zone", "N", "Feralas"),
   P("stranglethorn vale", "Stranglethorn Vale", "zone", "N", "Stranglethorn Vale", { "stv" }),
   P("burning steppes", "Burning Steppes", "zone", "N", "Burning Steppes"),
   P("eastern plaguelands", "Eastern Plaguelands", "zone", "N", "Eastern Plaguelands", { "epl" }),
@@ -127,6 +127,7 @@ local CATALOG = {
 
 local byKey = {}
 local byToken = {}
+local MATCH_TOKENS = {}
 
 -- Preserve UTF-8 non-ASCII bytes (0x80..0xFF) while stripping ASCII punctuation/control chars.
 local function NormToken(s)
@@ -137,21 +138,59 @@ local function NormToken(s)
   return t:match("^%s*(.-)%s*$") or ""
 end
 
+local function StripThe(t)
+  return (t:gsub("^the%s+", ""))
+end
+
+local seenMatchTok = {}
+local function AddMatchToken(tok, place, catIdx, tokOrder, minLen)
+  if #tok >= minLen and not seenMatchTok[tok] then
+    seenMatchTok[tok] = true
+    MATCH_TOKENS[#MATCH_TOKENS + 1] = {
+      padded = " " .. tok .. " ",
+      len = #tok,
+      place = place,
+      catIdx = catIdx,
+      tokOrder = tokOrder,
+    }
+  end
+end
+
 for i = 1, #CATALOG do
   local p = CATALOG[i]
+  local keyTok = NormToken(p.key)
+  local nameTok = NormToken(p.name)
+  local zoneTok = p.zone and NormToken(p.zone) or ""
+  p._nameTok = nameTok
+  p._nameStrip = StripThe(nameTok)
+  p._zoneTok = zoneTok
+  p._zoneStrip = StripThe(zoneTok)
   byKey[p.key] = p
-  byToken[NormToken(p.key)] = p
-  byToken[NormToken(p.name)] = p
-  local strippedKey = NormToken(p.key):gsub("^the%s+", "")
+  byToken[keyTok] = p
+  byToken[nameTok] = p
+  local strippedKey = StripThe(keyTok)
   if strippedKey ~= "" and not byToken[strippedKey] then
     byToken[strippedKey] = p
   end
+  local order = 1
+  AddMatchToken(keyTok, p, i, order, 2)
+  order = order + 1
+  AddMatchToken(nameTok, p, i, order, 1)
   if p.aliases then
     for j = 1, #p.aliases do
-      byToken[NormToken(p.aliases[j])] = p
+      local aTok = NormToken(p.aliases[j])
+      byToken[aTok] = p
+      order = order + 1
+      AddMatchToken(aTok, p, i, order, 2)
     end
   end
 end
+
+table.sort(MATCH_TOKENS, function(a, b)
+  if a.len ~= b.len then return a.len > b.len end
+  if a.catIdx ~= b.catIdx then return a.catIdx < b.catIdx end
+  return a.tokOrder < b.tokOrder
+end)
 
 function Places.All()
   local out = {}
@@ -201,37 +240,15 @@ function Places.Match(query)
   if stripped ~= q and byToken[stripped] then
     return byToken[stripped]
   end
-  -- Word-boundary alias match for free-form chat messages.
+  -- Word-boundary alias match for free-form chat messages (precompiled longest-first).
   local padded = " " .. q .. " "
-  local best = nil
-  local bestLen = 0
-  for i = 1, #CATALOG do
-    local p = CATALOG[i]
-    local keyTok = NormToken(p.key)
-    if #keyTok >= 2 and #keyTok > bestLen and padded:find(" " .. keyTok .. " ", 1, true) then
-      best = p
-      bestLen = #keyTok
-    end
-    local nameTok = NormToken(p.name)
-    if #nameTok > bestLen and padded:find(" " .. nameTok .. " ", 1, true) then
-      best = p
-      bestLen = #nameTok
-    end
-    if p.aliases then
-      for j = 1, #p.aliases do
-        local a = NormToken(p.aliases[j])
-        if #a >= 2 and #a > bestLen and padded:find(" " .. a .. " ", 1, true) then
-          best = p
-          bestLen = #a
-        end
-      end
+  for i = 1, #MATCH_TOKENS do
+    local t = MATCH_TOKENS[i]
+    if padded:find(t.padded, 1, true) then
+      return t.place
     end
   end
-  return best
-end
-
-local function StripThe(t)
-  return (t:gsub("^the%s+", ""))
+  return nil
 end
 
 function Places.InZone(placeName, zoneName)
@@ -241,9 +258,9 @@ function Places.InZone(placeName, zoneName)
     return false
   end
   local zp = Places.Match(zoneName)
-  local targetZone = (zp and zp.kind == "zone") and NormToken(zp.name) or zNorm
-  local pz = p.zone and NormToken(p.zone) or ""
-  if pz ~= "" and (pz == targetZone or StripThe(pz) == StripThe(targetZone)) then
+  local targetZone = (zp and zp.kind == "zone") and zp._nameTok or zNorm
+  local pz = p._zoneTok or ""
+  if pz ~= "" and (pz == targetZone or p._zoneStrip == StripThe(targetZone)) then
     return true
   end
   if zp and zp.kind == "zone" and p.key == zp.key then
@@ -259,23 +276,23 @@ function Places.GoesTo(driverDest, wantedDest)
   end
   local dp = Places.Match(driverDest)
   local wp = Places.Match(wantedDest)
-  local dz = (dp and dp.zone) and NormToken(dp.zone) or ""
+  local dz = dp and dp._zoneTok or ""
   if dp and wp then
     if dp.key == wp.key then
       return true
     end
     if dz ~= "" then
       local wStrip = StripThe(w)
-      if dz == w or StripThe(dz) == wStrip then
+      if dz == w or dp._zoneStrip == wStrip then
         return true
       end
-      if wp.kind == "zone" and StripThe(dz) == StripThe(NormToken(wp.name)) then
+      if (wp.kind == "zone" or wp.kind == "capital") and dp._zoneStrip == wp._nameStrip then
         return true
       end
     end
     return false
   end
-  if dz ~= "" and (dz == w or StripThe(dz) == StripThe(w)) then
+  if dz ~= "" and (dz == w or dp._zoneStrip == StripThe(w)) then
     return true
   end
   local d = NormToken(driverDest)
@@ -284,6 +301,8 @@ function Places.GoesTo(driverDest, wantedDest)
   end
   return d:find(w, 1, true) ~= nil
 end
+
+local mapTypeCacheFn, mapTypeById = nil, {}
 
 -- Secret-safe player map coordinates (returns mapID, x, y; 0, 0, 0 when unknown/continent/instance).
 function Places.Coords()
@@ -296,12 +315,22 @@ function Places.Coords()
   if not okMap or OS.IsSecret(mapID) or type(mapID) ~= "number" or mapID <= 0 then
     return 0, 0, 0
   end
+  local mapKey = math.floor(mapID)
   if type(C_Map.GetMapInfo) == "function" then
-    local okInfo, info = pcall(C_Map.GetMapInfo, mapID)
-    if okInfo and type(info) == "table" and not OS.IsSecret(info.mapType) then
-      if type(info.mapType) == "number" and info.mapType <= 2 then
-        return 0, 0, 0
+    if C_Map.GetMapInfo ~= mapTypeCacheFn then
+      mapTypeCacheFn = C_Map.GetMapInfo
+      mapTypeById = {}
+    end
+    local mtype = mapTypeById[mapKey]
+    if mtype == nil then
+      local okInfo, info = pcall(C_Map.GetMapInfo, mapID)
+      if okInfo and type(info) == "table" and not OS.IsSecret(info.mapType) and type(info.mapType) == "number" then
+        mtype = info.mapType
+        mapTypeById[mapKey] = mtype
       end
+    end
+    if type(mtype) == "number" and mtype <= 2 then
+      return 0, 0, 0
     end
   end
   local okPos, pos = pcall(C_Map.GetPlayerMapPosition, mapID, "player")

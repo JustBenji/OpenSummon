@@ -9,14 +9,13 @@ local Bridge = {
   enabledDefault = true,
   readOnly = false,
   stats = { rx = 0, tx = 0, dropped = 0, ignoredFlags = 0, ignoredProofs = 0 },
-  lastWuberHour = nil,
 }
 
 local hostRef = nil
 local CHAN_WORDS = { "Ride", "Lift", "Road", "Trip", "Fare", "Route", "Wheel", "Lane", "Mile", "Path", "Hop", "Way" }
 local MAX_ROUNDS, JOIN_GAP, ECHO_TIMEOUT, Q_QUIET, WUBER_MIN_PRICE, HINT_MAX_AGE = 4, 4, 10, 15, 5000, 86400
 local WALK_SLOTS = MAX_ROUNDS * #CHAN_WORDS
-local SLOT_VOICE_TTL = 600
+local SLOT_VOICE_TTL, BOUNTY_MAX_COPPER = 600, 500000
 local KNOWN_DRIVERS_CAP, KNOWN_DRIVERS_TTL = 40, 14 * 86400
 local GOSSIP_QUEUE_CAP, GOSSIP_MAX_FIELDS, GOSSIP_MAX_AGE_MINS = 40, 8, 10
 local WHISPER_DISC_INTERVAL, WHISPER_DISC_MAX_PER_MIN = 1, 12
@@ -28,7 +27,6 @@ local RULESET_CODES = {
   ["EU-PVE"] = "A", ["EU-PVP"] = "B", ["EU-RP"] = "C", ["EU-RP-PVP"] = "D", ["EU-RPPVP"] = "D", ["EU-HC"] = "E",
   ["US-PVE"] = "F", ["US-PVP"] = "G", ["US-RP"] = "H", ["US-RP-PVP"] = "I", ["US-RPPVP"] = "I", ["US-HC"] = "J",
 }
-Bridge.RULESET_CODES = RULESET_CODES
 
 local VALID_STATES = { open = true, busy = true, paused = true, offline = true }
 local ORDER_DAY0, SKIP_TTL = 1793491200, 1800
@@ -42,7 +40,10 @@ local whisperDiscPerDriver, whisperDiscSentTimes, whisperDiscQueue = {}, {}, {}
 local whisperDiscTimer, lastWhisperDiscAt, lastWhisperRoundAt, whdSeeded = nil, -WHISPER_DISC_INTERVAL, -WHISPER_DISC_ROUND_GAP, false
 local nextJoinAt, walkTimer, echoTimer, pendingQReply = 0, nil, nil, nil
 local sessionOrder, lastBroadcastAt = 0, -Q_QUIET
-local lastOwnEchoAt, lastOtherHeardAt, lastChannelSentAt, lastGlobalWhisperQAt = 0, 0, 0, -999
+local lastOwnEchoAt, lastOtherHeardAt, lastGlobalWhisperQAt = 0, 0, -999
+local lastLiveWriteAt, lastVoicePruneAt, lastMapPruneAt = 0, 0, 0
+local primaryCache = {}
+local notFoundFmt, notFoundPat = nil, nil
 local whisperQAt = {} -- [lowerKey] = lastReplyAt (10s quiet)
 
 local function IsTestMode()
@@ -94,18 +95,40 @@ local function RulesetCode(ruleset)
 end
 Bridge.RulesetCode = RulesetCode
 
-local function PrimaryChannels(roundOnly)
+local function StripChanPrefix(name)
+  if name == nil or OS.IsSecret(name) then return "" end
+  return OS.Str(name, ""):gsub("^%d+%.%s*", ""):match("^%s*(.-)%s*$") or ""
+end
+
+local function PrimaryChannelSet()
   local f = OS.PlayerFaction() == "A" and "A" or "H"
-  local list, rStart, rEnd = {}, 1, MAX_ROUNDS
-  if type(roundOnly) == "number" then
-    local r = math.max(1, math.min(MAX_ROUNDS, math.floor(roundOnly)))
-    rStart, rEnd = r, r
-  end
-  for round = rStart, rEnd do
+  local cached = primaryCache[f]
+  if cached then return cached.list, cached.byLower end
+  local list, byLower = {}, {}
+  for round = 1, MAX_ROUNDS do
     local suffix = (round == 1) and "" or tostring(round)
-    for i = 1, #CHAN_WORDS do list[#list + 1] = "Wuber" .. CHAN_WORDS[i] .. f .. suffix end
+    for i = 1, #CHAN_WORDS do
+      local nm = "Wuber" .. CHAN_WORDS[i] .. f .. suffix
+      local idx = #list + 1
+      list[idx] = nm
+      byLower[nm:lower()] = idx
+    end
   end
-  if roundOnly == nil then list[#list + 1] = "WuberNet" end
+  cached = { list = list, byLower = byLower }
+  primaryCache[f] = cached
+  return list, byLower
+end
+
+local function PrimaryChannels(roundOnly)
+  if type(roundOnly) == "number" then
+    local f = OS.PlayerFaction() == "A" and "A" or "H"
+    local r = math.max(1, math.min(MAX_ROUNDS, math.floor(roundOnly)))
+    local suffix = (r == 1) and "" or tostring(r)
+    local list = {}
+    for i = 1, #CHAN_WORDS do list[#list + 1] = "Wuber" .. CHAN_WORDS[i] .. f .. suffix end
+    return list
+  end
+  local list = PrimaryChannelSet()
   return list
 end
 
@@ -120,7 +143,8 @@ local function ResetWalkIfFactionChanged()
     walkFaction, walkIdx, walkInitialized, walkWrapped = f, 1, false, false
     activeChannelName, activeSlot, lastAttemptedChannel, pingedSlot, pendingVoiceSlot = nil, nil, nil, nil, nil
     channelLocked, needsManualJoin, skippedChannels, slotVoices = false, false, {}, {}
-    gossipQueue, whisperDiscQueue, whdSeeded = {}, {}, false
+    driverLastHeardAt, gossipQueue, offlineBackoff, whisperDiscPerDriver, whisperDiscQueue, whdSeeded = {}, {}, {}, {}, {}, false
+    lastLiveWriteAt, lastVoicePruneAt, lastMapPruneAt = 0, 0, 0
     CancelWalkTimer()
     CancelEchoTimer()
     CancelWhisperDiscTimer()
@@ -134,6 +158,8 @@ end
 local function FindSlotByName(list, name)
   local target = OS.Str(name, ""):lower()
   if target == "" then return nil end
+  local cachedList, byLower = PrimaryChannelSet()
+  if list == cachedList then return byLower[target] end
   for i = 1, #list do
     if list[i]:lower() == target then return i end
   end
@@ -224,9 +250,6 @@ local function ResolveStartSlot(list)
     local nm = list[i]
     if not IsSkipped(nm:lower()) and OS.GetChannelIdByName(nm) > 0 then return i end
   end
-  if list[#list] and not IsSkipped(list[#list]:lower()) and OS.GetChannelIdByName(list[#list]) > 0 then
-    return #list
-  end
   -- (d) Stale saved channel or undated WuberHelperData hint.
   if savedIdx then return savedIdx end
   if whdIdx then return whdIdx end
@@ -307,7 +330,9 @@ end
 local function LockLiveChannel(hintChanName)
   ResetWalkIfFactionChanged()
   local list = PrimaryChannels()
-  local idx = FindSlotByName(list, hintChanName)
+  local cleanHint = StripChanPrefix(hintChanName)
+  local idx = (cleanHint ~= "") and FindSlotByName(list, cleanHint) or nil
+  if cleanHint ~= "" and not idx then return end
   if idx and idx > WALK_SLOTS then return end -- never lock/persist retired WuberNet
   local name = idx and list[idx] or nil
   if not name and activeChannelName and OS.GetChannelIdByName(activeChannelName) > 0 then
@@ -320,14 +345,20 @@ local function LockLiveChannel(hintChanName)
     end
   end
   if not name then return end
+  local nowE = OS.Epoch()
+  local stateChanged = (not channelLocked) or (not activeChannelName)
+    or (activeChannelName:lower() ~= name:lower()) or (activeSlot ~= idx) or needsManualJoin
+  if not stateChanged and (nowE - lastLiveWriteAt) < 60 and nowE >= lastLiveWriteAt then return end
+  OS.EnsureDB()
+  if type(OS.db.stats.wuberLiveChannel) ~= "table" then OS.db.stats.wuberLiveChannel = {} end
+  OS.db.stats.wuberLiveChannel[WorldKey()] = { name = name, slot = idx or 1, ts = nowE }
+  lastLiveWriteAt = nowE
+  if not stateChanged then return end
   activeChannelName, activeSlot, channelLocked, needsManualJoin, pendingVoiceSlot = name, idx, true, false, nil
   if idx then walkIdx = idx end
   skippedChannels[name:lower()] = nil
   CancelEchoTimer()
   CancelWalkTimer()
-  OS.EnsureDB()
-  if type(OS.db.stats.wuberLiveChannel) ~= "table" then OS.db.stats.wuberLiveChannel = {} end
-  OS.db.stats.wuberLiveChannel[WorldKey()] = { name = name, slot = idx or 1, ts = OS.Epoch() }
   OS.Emit("NETWORKS_CHANGED")
 end
 
@@ -375,16 +406,32 @@ end
 
 local function RecordSlotVoice(driverKey, rawSlot)
   if not driverKey or driverKey == "" then return false end
-  local slotNum = tonumber(OS.Str(rawSlot, ""))
-  if slotNum == nil or slotNum ~= slotNum then return false end
+  local slotNum = OS.OptNum(rawSlot)
+  if slotNum == nil then return false end
   slotNum = math.floor(slotNum)
   if slotNum < 1 or slotNum > WALK_SLOTS then return false end
 
   local now = OS.Now()
-  slotVoices[driverKey] = { slot = slotNum, ts = now }
+  local cur = slotVoices[driverKey]
+  if cur then
+    cur.slot, cur.ts = slotNum, now
+  else
+    slotVoices[driverKey] = { slot = slotNum, ts = now }
+  end
+
+  if channelLocked and activeChannelName and OS.GetChannelIdByName(activeChannelName) > 0 then
+    if (now - lastVoicePruneAt) >= 60 or now < lastVoicePruneAt then
+      lastVoicePruneAt = now
+      for k, v in pairs(slotVoices) do
+        if (now - v.ts) > SLOT_VOICE_TTL then slotVoices[k] = nil end
+      end
+    end
+    return false
+  end
 
   local list = PrimaryChannels()
   local counts, latest = {}, {}
+  lastVoicePruneAt = now
   for k, v in pairs(slotVoices) do
     if (now - v.ts) > SLOT_VOICE_TTL then
       slotVoices[k] = nil
@@ -458,8 +505,8 @@ TryJoinCurrent = function()
       end
     else
       ArmEchoWatch(name, walkIdx)
+      OS.Emit("NETWORKS_CHANGED")
     end
-    OS.Emit("NETWORKS_CHANGED")
     return cid, name
   end
   needsManualJoin = true
@@ -484,13 +531,6 @@ local function ActiveChannelId()
         activeChannelName, activeSlot, walkIdx, needsManualJoin = name, i, i, false
         return cid, name
       end
-    end
-  end
-  if list[#list] and not IsSkipped(list[#list]:lower()) then
-    local cid = OS.GetChannelIdByName(list[#list])
-    if cid > 0 then
-      activeChannelName, activeSlot, walkIdx, needsManualJoin = list[#list], #list, #list, false
-      return cid, list[#list]
     end
   end
   return TryJoinCurrent()
@@ -521,7 +561,6 @@ function Bridge.ReachFacts()
     needsManualJoin = needsManualJoin and true or false,
     lastOwnEchoAt = lastOwnEchoAt,
     lastOtherHeardAt = lastOtherHeardAt,
-    lastChannelSentAt = lastChannelSentAt,
   }
 end
 
@@ -539,6 +578,13 @@ end
 local function PruneKnownDrivers()
   local known = EnsureKnownDriversDB()
   local nowE = OS.Epoch()
+  local now = OS.Now()
+  if (now - lastMapPruneAt) >= 60 or now < lastMapPruneAt then
+    lastMapPruneAt = now
+    for k, exp in pairs(offlineBackoff) do if now >= exp then offlineBackoff[k] = nil end end
+    for k, ts in pairs(whisperDiscPerDriver) do if (now - ts) >= WHISPER_DISC_DRIVER_GAP then whisperDiscPerDriver[k] = nil end end
+    for k, ts in pairs(driverLastHeardAt) do if (now - ts) > 3600 then driverLastHeardAt[k] = nil end end
+  end
   local entries = {}
   for k, v in pairs(known) do
     if type(v) ~= "table" or OS.Str(v.name, "") == "" or (nowE - OS.Num(v.ts, 0)) > KNOWN_DRIVERS_TTL then
@@ -564,11 +610,17 @@ local function RecordKnownDriver(who, rawSender)
   gossipQueue[key] = nil
   offlineBackoff[key] = nil
   local known = EnsureKnownDriversDB()
-  known[key] = { name = clean, key = key, ts = OS.Epoch(), ruleset = CurrentRuleset() }
-  PruneKnownDrivers()
+  local existing = known[key]
+  local nowE, rs = OS.Epoch(), CurrentRuleset()
+  if type(existing) == "table" then
+    existing.name, existing.key, existing.ts, existing.ruleset = clean, key, nowE, rs
+  else
+    known[key] = { name = clean, key = key, ts = nowE, ruleset = rs }
+    PruneKnownDrivers()
+  end
 end
 
-local function EnqueueGossipTarget(rawName, source)
+local function EnqueueGossipTarget(rawName)
   local clean = OS.CleanName(rawName)
   local key = OS.Key(rawName)
   if clean == "" or key == "" or key == OS.Key(OS.PlayerName()) then return false end
@@ -591,7 +643,7 @@ local function EnqueueGossipTarget(rawName, source)
   if count >= GOSSIP_QUEUE_CAP and oldestKey then
     gossipQueue[oldestKey] = nil
   end
-  gossipQueue[key] = { name = clean, key = key, ts = now, source = source or "gossip" }
+  gossipQueue[key] = { name = clean, key = key, ts = now }
   return true
 end
 
@@ -610,12 +662,12 @@ local function CollectHelperDriverNames(tbl)
   for k, v in pairs(tbl) do
     if not OS.IsSecret(v) then
       if type(v) == "string" then
-        EnqueueGossipTarget(v, "seed")
+        EnqueueGossipTarget(v)
       elseif type(v) == "table" then
         local nm = v.name or v.driver or (type(k) == "string" and k or nil)
-        if nm and not OS.IsSecret(nm) then EnqueueGossipTarget(nm, "seed") end
+        if nm and not OS.IsSecret(nm) then EnqueueGossipTarget(nm) end
       elseif (type(v) == "number" or type(v) == "boolean") and type(k) == "string" then
-        EnqueueGossipTarget(k, "seed")
+        EnqueueGossipTarget(k)
       end
     end
   end
@@ -655,7 +707,6 @@ local function SendChannel(kind, fields)
   local ok, err = OS.ChannelOutbox.Enqueue(Bridge.prefix, kind, Encode(kind, fields), "CHANNEL", cid)
   if ok then
     Bridge.stats.tx = Bridge.stats.tx + 1
-    lastChannelSentAt = OS.Now()
   end
   return ok, err
 end
@@ -818,7 +869,6 @@ function Bridge.BuildBeaconFields(shift)
   local mapID = math.floor(OS.Num(shift.mapID, 0))
   local rawState = OS.Str(shift.state, "open"):lower()
   local state = VALID_STATES[rawState] and rawState or "paused"
-  local avg = math.floor(OS.Num(shift.avgSummon, 0))
   local rulesetCode = RulesetCode(shift.ruleset)
   local serverId = (type(OS.ServerId) == "function") and OS.ServerId() or nil
   local realmClaim = (rulesetCode ~= "" and type(serverId) == "number") and (rulesetCode .. tostring(serverId)) or ""
@@ -834,10 +884,8 @@ function Bridge.BuildBeaconFields(shift)
   f[6] = "summon"
   f[7] = state
   f[8] = tostring(math.max(1, math.floor(OS.Num(shift.team, 1))))
-  if shift.seats ~= nil and not OS.IsSecret(shift.seats) then
-    local sn = tonumber(shift.seats)
-    if sn ~= nil and sn == sn then f[9] = tostring(math.max(0, math.floor(sn))) end
-  end
+  local sn = OS.OptNum(shift.seats)
+  if sn ~= nil then f[9] = tostring(math.max(0, math.floor(sn))) end
   f[10] = OS.Str(shift.faction, OS.PlayerFaction())
   f[11] = OS.VERSION
   f[13] = tostring(math.max(0, math.floor(OS.Num(shift.queue, 0))))
@@ -845,7 +893,7 @@ function Bridge.BuildBeaconFields(shift)
   f[15] = OS.Sanitize(shift.realm or OS.PlayerRealm(), 32)
   f[16] = "1"
   f[17] = ""
-  f[21] = (avg >= 20 and avg <= 900) and tostring(avg) or ""
+  f[21] = ""
   f[23] = OS.Sanitize(shift.note or "", 48)
   f[25] = ""
   f[26] = tostring(order)
@@ -873,7 +921,7 @@ end
 function Bridge:Ping()
   if IsTestMode() then return true, "test_mode" end
   local ok, err = SendChannel("Q", { heardPeers and "1" or "", "", "", "", "", "", OS.VERSION })
-  local queued = self:WhisperDiscoveryRound(false)
+  local queued = (not channelLocked or not ok) and self:WhisperDiscoveryRound(false) or 0
   if ok or (type(queued) == "number" and queued > 0) then
     return true, err
   end
@@ -1011,8 +1059,12 @@ function Bridge.HandleMessage(message, dist, sender, chanName)
     return
   end
   local isSelf = (OS.Key(who) == OS.Key(OS.PlayerName()))
-  local cleanChan = (chanName ~= nil and not OS.IsSecret(chanName)) and OS.Str(chanName, ""):gsub("^%d+%.%s*", ""):match("^%s*(.-)%s*$") or ""
+  local cleanChan = StripChanPrefix(chanName)
   local isWuberNet = (cleanChan:lower() == "wubernet")
+  if ch == "CHANNEL" and cleanChan ~= "" and not isWuberNet and not FindSlotByName(PrimaryChannels(), cleanChan) then
+    Bridge.stats.dropped = Bridge.stats.dropped + 1
+    return
+  end
   local isActiveChan = (cleanChan == "") or (activeChannelName and cleanChan:lower() == activeChannelName:lower())
   if ch == "CHANNEL" and (kind == "D" or kind == "Q") then
     if isSelf then
@@ -1026,7 +1078,6 @@ function Bridge.HandleMessage(message, dist, sender, chanName)
   end
 
   if kind == "D" then
-    Bridge.stats.rx = Bridge.stats.rx + 1
     if f[25] and f[25] ~= "" and f[25] ~= "0" then
       Bridge.stats.ignoredFlags = Bridge.stats.ignoredFlags + 1
       IncStat("ignoredVigFlags")
@@ -1047,17 +1098,18 @@ function Bridge.HandleMessage(message, dist, sender, chanName)
         return
       end
     end
+    Bridge.stats.rx = Bridge.stats.rx + 1
 
     local rxFac = OS.Str(f[10], ""):upper():sub(1, 1)
     local sameFaction = (rxFac == OS.PlayerFaction())
-    local switchedSlot = false
-    if not isSelf and sameFaction then
+    local switchedSlot, shouldLock = false, false
+    if not isSelf and sameFaction and not (OS.Block and OS.Block.IsBlocked(rawSender, "driver")) then
       RecordKnownDriver(who, rawSender)
       if f[27] and f[27] ~= "" then
         switchedSlot = RecordSlotVoice(OS.Key(rawSender), f[27])
       end
       if ch == "CHANNEL" and not isWuberNet and not switchedSlot then
-        LockLiveChannel(chanName)
+        shouldLock = true
       end
     end
 
@@ -1065,47 +1117,35 @@ function Bridge.HandleMessage(message, dist, sender, chanName)
     local state = VALID_STATES[rawState] and rawState or "paused"
     local seats = nil
     if f[9] ~= nil and f[9] ~= "" then
-      local sn = tonumber(f[9])
-      if sn ~= nil and sn == sn then seats = math.max(0, math.floor(sn)) end
+      local sn = OS.OptNum(f[9])
+      if sn ~= nil then seats = math.max(0, math.floor(sn)) end
     end
     local mapID = (f[2] and f[2] ~= "") and math.floor(OS.Num(f[2], 0)) or 0
     local x = (mapID > 0 and f[3] and f[3] ~= "") and (OS.Num(f[3], 0) / 1000) or 0
     local y = (mapID > 0 and f[4] and f[4] ~= "") and (OS.Num(f[4], 0) / 1000) or 0
-    local avgRaw = math.floor(OS.Num(f[21], 0))
-    local avgSummon = (avgRaw >= 20 and avgRaw <= 900) and avgRaw or 0
     local team = nil
-    if f[8] and f[8] ~= "" then
-      local tn = tonumber(f[8])
-      if tn ~= nil and tn == tn and tn > 0 then team = math.floor(tn) end
-    end
-    local danger = OS.Sanitize(f[18] or "", 16)
-    if danger == "" then danger = nil end
-    local guildHouse = nil
-    if f[31] and f[31] ~= "" then
-      local gh = OS.Str(f[31], ""):lower()
-      if gh == "1" or gh == "true" or gh == "yes" then guildHouse = true
-      elseif gh == "0" or gh == "false" or gh == "no" then guildHouse = false
-      else guildHouse = OS.Sanitize(f[31], 32) end
-    end
-    if f[33] and f[33] ~= "" then
-      local wh = tonumber(f[33])
-      if wh ~= nil and wh == wh then Bridge.lastWuberHour = math.floor(wh) end
+    if f[8] ~= nil and f[8] ~= "" then
+      local tn = OS.OptNum(f[8])
+      if tn ~= nil and tn > 0 then team = math.floor(tn) end
     end
 
     hostRef.ReportDriver(Bridge.id, {
       name = who, rawName = rawSender, dest = f[1] or "",
       mapID = mapID, x = x, y = y, price = OS.Num(f[5], 0), state = state,
       seats = seats, team = team, faction = f[10] or "", version = f[11] or "",
-      queue = OS.Num(f[13], 0), realm = f[15] or "", danger = danger,
-      avgSummon = avgSummon, note = f[23] or "", guildHouse = guildHouse, readOnly = false,
+      queue = OS.Num(f[13], 0), realm = f[15] or "",
+      note = f[23] or "", readOnly = false,
     })
+    if shouldLock then
+      LockLiveChannel(cleanChan)
+    end
   elseif kind == "X" then
     Bridge.stats.rx = Bridge.stats.rx + 1
     hostRef.RemoveDriver(Bridge.id, who)
   elseif kind == "Q" then
     Bridge.stats.rx = Bridge.stats.rx + 1
     if ch == "CHANNEL" and not isSelf and not isWuberNet then
-      LockLiveChannel(chanName)
+      LockLiveChannel(cleanChan)
     end
     if f[3] and f[3] ~= "" and f[3] ~= "0" then
       Bridge.stats.ignoredFlags = Bridge.stats.ignoredFlags + 1
@@ -1113,8 +1153,8 @@ function Bridge.HandleMessage(message, dist, sender, chanName)
     end
     if not IsTestMode() and OS.Driver and OS.Driver.IsBroadcasting and OS.Driver.IsBroadcasting() then
       if not isSelf and OS.Driver.NoteRiderAsk then OS.Driver.NoteRiderAsk() end
-      local sh = OS.Driver.GetShift()
       if ch == "WHISPER" then
+        local sh = OS.Driver.GetShift()
         if not isSelf and math.floor(OS.Num(sh.price, 0)) >= WUBER_MIN_PRICE and not (OS.Block and OS.Block.IsBlocked(rawSender, "rider")) then
           local wk = OS.Key(who)
           local nowT = OS.Now()
@@ -1156,38 +1196,34 @@ function Bridge.HandleMessage(message, dist, sender, chanName)
         elseif raw:find(":", 1, true) then
           valid = false
         end
-        if valid then EnqueueGossipTarget(raw, "gossip") end
+        if valid then EnqueueGossipTarget(raw) end
       end
     end
   elseif kind == "W" then
     local place = OS.Sanitize(f[1] or "", 32)
-    local copper = math.max(0, math.floor(OS.Num(f[2], 0)))
+    local rawCopper = OS.OptNum(f[2])
     local fac = OS.Str(f[3], ""):upper():sub(1, 1)
-    local mins = math.max(0, math.floor(OS.Num(f[4], 0)))
-    if place == "" or (fac ~= "H" and fac ~= "A") or fac ~= OS.PlayerFaction() then
+    if place == "" or rawCopper == nil or rawCopper < 0 or rawCopper > BOUNTY_MAX_COPPER
+      or (fac ~= "H" and fac ~= "A") or fac ~= OS.PlayerFaction() then
       Bridge.stats.dropped = Bridge.stats.dropped + 1
       return
     end
+    local copper = math.floor(rawCopper)
+    local mins = math.max(0, math.floor(OS.Num(f[4], 0)))
     Bridge.stats.rx = Bridge.stats.rx + 1
     if isSelf or (OS.Block and OS.Block.IsBlocked(rawSender, "rider")) then return end
     local sk = OS.Key(rawSender)
-    local sample = ""
-    if copper > 0 then
-      sample = "Bounty " .. OS.FormatMoney(copper) .. " to " .. place
-      if mins > 0 then sample = sample .. " (" .. tostring(mins) .. "m)" end
-    end
     hostRef.ReportDemand(Bridge.id, {
       place = place,
       copper = copper,
       senderKey = sk,
       minsLeft = mins > 0 and mins or 30,
-      sample = sample,
       cancel = (copper <= 0),
     })
   elseif ch == "WHISPER" then
     local reqId = f[1]
     if not IsValidReqId(reqId) then Bridge.stats.dropped = Bridge.stats.dropped + 1; return end
-    Bridge.stats.rx = Bridge.stats.rx + 1
+    local okKind = true
     if kind == "R" then
       hostRef.OnIncomingRequest(Bridge.id, {
         id = reqId, rider = who, rawRider = rawSender, dest = f[2] or "",
@@ -1224,8 +1260,10 @@ function Bridge.HandleMessage(message, dist, sender, chanName)
     elseif kind == "T" then
       hostRef.OnRideEvent(Bridge.id, { kind = "T", id = reqId, from = who, stars = math.floor(OS.Num(f[2], 0)) })
     else
+      okKind = false
       Bridge.stats.dropped = Bridge.stats.dropped + 1
     end
+    if okKind then Bridge.stats.rx = Bridge.stats.rx + 1 end
   end
 end
 
@@ -1260,14 +1298,16 @@ local function HandleChannelNotice(_, noticeType, _, _, channelString, _, _, _, 
         pingedSlot = matchIdx
         Bridge:Ping()
       end
-    elseif not channelLocked then
-      ArmEchoWatch(activeChannelName, matchIdx)
-      if pingedSlot ~= matchIdx then
-        pingedSlot = matchIdx
-        Bridge:Ping()
+    else
+      if not channelLocked then
+        ArmEchoWatch(activeChannelName, matchIdx)
+        if pingedSlot ~= matchIdx then
+          pingedSlot = matchIdx
+          Bridge:Ping()
+        end
       end
+      OS.Emit("NETWORKS_CHANGED")
     end
-    OS.Emit("NETWORKS_CHANGED")
     return
   end
   AdvanceFromSlot(list[matchIdx], matchIdx, notice ~= "YOU_LEFT")
@@ -1279,8 +1319,11 @@ local function ParsePlayerNotFound(msg)
   local fmt = (not OS.IsSecret(_G.ERR_CHAT_PLAYER_NOT_FOUND_S) and type(_G.ERR_CHAT_PLAYER_NOT_FOUND_S) == "string")
     and _G.ERR_CHAT_PLAYER_NOT_FOUND_S or nil
   if fmt and fmt:find("%s", 1, true) then
-    local pat = "^" .. fmt:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%%%s", "(.-)") .. "$"
-    local name = s:match(pat)
+    if fmt ~= notFoundFmt then
+      notFoundFmt = fmt
+      notFoundPat = "^" .. fmt:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%%%s", "(.-)") .. "$"
+    end
+    local name = s:match(notFoundPat)
     if name and name ~= "" then return name end
   end
   local q = s:match("No player named '([^']+)'")
@@ -1307,7 +1350,6 @@ local function HandleSystemMessage(_, msg)
 end
 
 Bridge.PrimaryChannels = PrimaryChannels
-Bridge.Encode = Encode
 
 OS.RegisterEvent("CHAT_MSG_ADDON", function(_, prefix, message, dist, sender, _, _, _, chanName)
   if OS.Str(prefix, "") == Bridge.prefix then Bridge.HandleMessage(message, dist, sender, chanName) end

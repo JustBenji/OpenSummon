@@ -4,7 +4,7 @@ local _, OS = ...
 local MM = { alertActive = false, pulseElapsed = 0 }
 OS.MinimapButton = MM
 
-local REFRESH_COALESCE = 0.05
+local REFRESH_COALESCE = 0.2
 local lastBgRefreshAt = -1
 local bgRefreshPending = false
 local cachedOpenVer = nil
@@ -12,11 +12,15 @@ local cachedOpenCount = 0
 
 local function Pal() return OS.UITheme and OS.UITheme.PALETTE or nil end
 
-local function UpdatePosition(btn)
+local function MinimapRadius()
+  local mw = (Minimap and type(Minimap.GetWidth) == "function" and OS.Num(Minimap:GetWidth(), 140)) or 140
+  return (mw > 0) and (mw / 2 + 10) or 80
+end
+
+local function UpdatePosition(btn, radOverride)
   if not btn or not Minimap then return end
   OS.EnsureDB()
-  local mw = (type(Minimap.GetWidth) == "function" and OS.Num(Minimap:GetWidth(), 140)) or 140
-  local rad = (mw > 0) and (mw / 2 + 10) or 80
+  local rad = radOverride or MinimapRadius()
   local a = math.rad(OS.Num(OS.db.ui.minimapAngle, 220))
   btn:ClearAllPoints()
   btn:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * rad, math.sin(a) * rad)
@@ -32,10 +36,10 @@ local function GetOpenDriverCount()
   return open
 end
 
-local function Counts()
+local function Counts(needOpen)
   local driving = OS.Driver and OS.Driver.state ~= "closed"
   local qn = (OS.Driver and type(OS.Driver.queue) == "table") and #OS.Driver.queue or 0
-  local open = GetOpenDriverCount()
+  local open = (needOpen or not (driving and qn > 0)) and GetOpenDriverCount() or 0
   local rAlert = OS.Rider and (OS.Rider.pendingInviteFrom ~= nil or OS.Rider.pendingSummon == true)
   local badge = (driving and qn > 0) and qn or open
   return badge, open, qn, driving and true or false, (driving and qn > 0) or (rAlert and true or false)
@@ -61,7 +65,9 @@ local function PaintAlert(btn, alert, phase)
   local t = phase and (0.5 + 0.5 * math.sin(phase * 4)) or 1
   local b = 0.85 + 0.15 * t
   if btn._osLogoTex and btn._osLogoTex.SetVertexColor then btn._osLogoTex:SetVertexColor(b, b * 0.96, 1, 1) end
-  SetBadgeBd(btn.badge, idleBd[1] + (glowBd[1] - idleBd[1]) * t, idleBd[2] + (glowBd[2] - idleBd[2]) * t, idleBd[3] + (glowBd[3] - idleBd[3]) * t)
+  if phase == nil or btn._badgeShown then
+    SetBadgeBd(btn.badge, idleBd[1] + (glowBd[1] - idleBd[1]) * t, idleBd[2] + (glowBd[2] - idleBd[2]) * t, idleBd[3] + (glowBd[3] - idleBd[3]) * t)
+  end
 end
 
 local function SyncPulse(btn, alert)
@@ -101,8 +107,13 @@ function MM.ApplyVisibility()
   OS.EnsureDB()
   local show = OS.db.ui.showMinimap ~= false
   if not MM.button then return show end
-  if show then MM.button:Show() else MM.button:Hide() end
-  SyncPulse(MM.button, MM.alertActive)
+  if show then
+    MM.button:Show()
+    MM.Refresh()
+  else
+    MM.button:Hide()
+    SyncPulse(MM.button, MM.alertActive)
+  end
   return show
 end
 
@@ -130,7 +141,6 @@ function MM.Refresh()
         btn._lastBadgeDriveQ = dq
         local r, g, b = dq and 0.310 or 0.082, dq and 0.145 or 0.094, dq and 0.620 or 0.141
         btn.badge:SetBackdropColor(r, g, b, 0.98)
-        btn.badge._osBgR, btn.badge._osBgG, btn.badge._osBgB, btn.badge._osBgA = r, g, b, 0.98
       end
       if not btn._badgeShown then btn.badge:Show(); btn._badgeShown = true end
     else
@@ -145,18 +155,12 @@ function MM.Create()
   if MM.button or type(CreateFrame) ~= "function" then return MM.button end
   local parent = Minimap or UIParent
   if not parent then return nil end
-  local btn = CreateFrame("Button", "OpenSummonMinimapButton", parent, "BackdropTemplate")
+  local btn = CreateFrame("Button", "OpenSummonMinimapButton", parent)
   btn:SetSize(32, 32)
   btn:SetFrameStrata("DIALOG")
   btn:SetMovable(true)
   btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   btn:RegisterForDrag("LeftButton")
-  if btn.SetBackdrop then btn:SetBackdrop(nil) end
-
-  local label = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  label:SetPoint("CENTER", 0, 0)
-  label:SetText("|cffc084fcOS|r")
-  btn.label = label
 
   local badge = CreateFrame("Frame", nil, btn, "BackdropTemplate")
   badge:SetSize(18, 14)
@@ -181,24 +185,49 @@ function MM.Create()
     end
   end)
 
+  local dragLastX, dragLastY, dragRad, dragLastAng = nil, nil, nil, nil
   local function StepDrag(self)
     if not Minimap or type(GetCursorPosition) ~= "function" then return end
-    local mx, my = Minimap:GetCenter()
     local cx, cy = GetCursorPosition()
+    if cx == dragLastX and cy == dragLastY then return end
+    dragLastX, dragLastY = cx, cy
+    local mx, my = Minimap:GetCenter()
     local sc = (type(Minimap.GetEffectiveScale) == "function" and OS.Num(Minimap:GetEffectiveScale(), 1)) or 1
     if sc <= 0 then sc = 1 end
     if mx and my then
+      local ang = math.floor(math.deg(math.atan2((cy / sc) - my, (cx / sc) - mx)) * 2 + 0.5) * 0.5
+      if ang == dragLastAng then return end
+      dragLastAng = ang
       OS.EnsureDB()
-      OS.db.ui.minimapAngle = math.deg(math.atan2((cy / sc) - my, (cx / sc) - mx))
-      UpdatePosition(self)
+      OS.db.ui.minimapAngle = ang
+      UpdatePosition(self, dragRad)
     end
   end
-  btn:SetScript("OnDragStart", function(self) self:SetScript("OnUpdate", StepDrag) end)
-  btn:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+  local function StopDrag(self)
+    self:SetScript("OnUpdate", nil)
+    dragLastX, dragLastY, dragRad, dragLastAng = nil, nil, nil, nil
+  end
+  btn:SetScript("OnDragStart", function(self)
+    dragRad = MinimapRadius()
+    dragLastX, dragLastY, dragLastAng = nil, nil, nil
+    self:SetScript("OnUpdate", StepDrag)
+  end)
+  btn:SetScript("OnDragStop", StopDrag)
+  btn:SetScript("OnHide", function(self)
+    StopDrag(self)
+    if self._pulseRunning then
+      self._pulseRunning, MM.pulseElapsed = false, 0
+      if self.pulseDriver then self.pulseDriver:SetScript("OnUpdate", nil) end
+      PaintAlert(self, false, nil)
+    end
+  end)
+  btn:SetScript("OnShow", function(self)
+    if MM.alertActive then SyncPulse(self, true) end
+  end)
 
   btn:SetScript("OnEnter", function(self)
     if not GameTooltip then return end
-    local _, open, qn, driving = Counts()
+    local _, open, qn, driving = Counts(true)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:AddLine("OpenSummons v" .. OS.VERSION, 0.753, 0.518, 0.988)
     if driving then GameTooltip:AddLine("Driving: " .. OS.Str(OS.Driver.state, "open") .. " (Queue: " .. qn .. ")", 0.659, 0.333, 0.969) end
@@ -212,13 +241,12 @@ function MM.Create()
 
   UpdatePosition(btn)
   MM.button = btn
-  MM.ApplyVisibility()
-  MM.Refresh()
+  if not MM.ApplyVisibility() then MM.Refresh() end
   return btn
 end
 
 local function ScheduleDriversRefresh()
-  if not MM.button then return end
+  if not MM.button or (MM.button.IsShown and not MM.button:IsShown()) then return end
   local now = OS.Now()
   if (now - lastBgRefreshAt) >= REFRESH_COALESCE or now < lastBgRefreshAt then
     lastBgRefreshAt, bgRefreshPending = now, false

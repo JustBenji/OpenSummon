@@ -13,7 +13,7 @@ local Native = {
 
 local hostRef = nil
 local channelName = "OpenSummonH"
-local Q_QUIET = 15
+local Q_QUIET, BOUNTY_MAX_COPPER = 15, 500000
 local lastBroadcastAt = -Q_QUIET
 local pendingQReply = nil
 local lastQueuePos = {}
@@ -112,19 +112,15 @@ local function BuildShiftFields(shift)
   local rawState = OS.Str(shift.state, "open"):lower()
   local state = VALID_STATES[rawState] and rawState or "paused"
   local seatsField = ""
-  if shift.seats ~= nil and not OS.IsSecret(shift.seats) then
-    local sn = tonumber(shift.seats)
-    if sn ~= nil and sn == sn then seatsField = tostring(math.max(0, math.floor(sn))) end
-  end
-  local avg = math.floor(OS.Num(shift.avgSummon, 0))
-  local avgField = (avg >= 20 and avg <= 900) and tostring(avg) or ""
+  local sn = OS.OptNum(shift.seats)
+  if sn ~= nil then seatsField = tostring(math.max(0, math.floor(sn))) end
   local cls, lvl = OS.PlayerClassAndLevel()
   local qrOk = (shift.quickRide == true and cls == "WARLOCK" and lvl >= 20)
   return {
     shift.dest or "", fMap, fX, fY,
     math.max(0, math.floor(OS.Num(shift.price, 0))),
     state, seatsField, math.max(0, math.floor(OS.Num(shift.queue, 0))),
-    shift.faction or OS.PlayerFaction(), OS.VERSION, shift.note or "", avgField,
+    shift.faction or OS.PlayerFaction(), OS.VERSION, shift.note or "", "",
     OS.Sanitize(shift.realm or OS.PlayerRealm(), 32),
     qrOk and "1" or "",
     (cls == "WARLOCK" and lvl >= 20) and ("WL:" .. tostring(lvl)) or "",
@@ -230,11 +226,13 @@ function Native.HandleMessage(message, dist, sender, chanName)
     return
   end
 
-  local expectedChan = ChannelForFaction():lower()
-  local chanStr = (chanName ~= nil and not OS.IsSecret(chanName)) and OS.Str(chanName, ""):gsub("^%d+%.%s*", ""):match("^%s*(.-)%s*$"):lower() or ""
-  if ch == "CHANNEL" and chanStr ~= "" and chanStr ~= expectedChan then
-    Native.stats.dropped = Native.stats.dropped + 1
-    return
+  if ch == "CHANNEL" then
+    local expectedChan = ChannelForFaction():lower()
+    local chanStr = (chanName ~= nil and not OS.IsSecret(chanName)) and OS.Str(chanName, ""):gsub("^%d+%.%s*", ""):match("^%s*(.-)%s*$"):lower() or ""
+    if chanStr ~= "" and chanStr ~= expectedChan then
+      Native.stats.dropped = Native.stats.dropped + 1
+      return
+    end
   end
 
   local isSelf = (OS.Key(who) == OS.Key(OS.PlayerName()))
@@ -251,11 +249,9 @@ function Native.HandleMessage(message, dist, sender, chanName)
     local state = VALID_STATES[rawState] and rawState or "paused"
     local seats = nil
     if parts[9] ~= nil and parts[9] ~= "" then
-      local sn = tonumber(parts[9])
-      if sn ~= nil and sn == sn then seats = math.max(0, math.floor(sn)) end
+      local sn = OS.OptNum(parts[9])
+      if sn ~= nil then seats = math.max(0, math.floor(sn)) end
     end
-    local avgRaw = math.floor(OS.Num(parts[14], 0))
-    local avgSummon = (avgRaw >= 20 and avgRaw <= 900) and avgRaw or 0
     local wlLvl = nil
     if type(parts[17]) == "string" then
       local lstr = parts[17]:match("^WL:(%d+)$")
@@ -266,7 +262,7 @@ function Native.HandleMessage(message, dist, sender, chanName)
       name = who, rawName = rawSender, dest = parts[3] or "",
       mapID = mapID, x = x, y = y, price = OS.Num(parts[7], 0), state = state,
       seats = seats, queue = OS.Num(parts[10], 0), faction = parts[11] or "",
-      version = parts[12] or "", note = parts[13] or "", avgSummon = avgSummon,
+      version = parts[12] or "", note = parts[13] or "",
       realm = parts[15] or "", quickRide = isQr, driverClass = wlLvl and "WARLOCK" or "", driverLevel = wlLvl or 0,
       readOnly = false,
     })
@@ -279,13 +275,14 @@ function Native.HandleMessage(message, dist, sender, chanName)
       Native.stats.dropped = Native.stats.dropped + 1
       return
     end
-    if OS.Block and OS.Block.IsBlocked(rawSender, "rider") then
+    local place = OS.Sanitize(parts[3] or "", 32)
+    local rawCopper = OS.OptNum(parts[4])
+    if place == "" or rawCopper == nil or rawCopper < 0 or rawCopper > BOUNTY_MAX_COPPER then
       Native.stats.dropped = Native.stats.dropped + 1
       return
     end
-    local place = OS.Sanitize(parts[3] or "", 32)
-    local rawCopper = tonumber(parts[4])
-    if place == "" or rawCopper == nil or rawCopper ~= rawCopper or rawCopper < 0 then
+    if isSelf then return end
+    if OS.Block and OS.Block.IsBlocked(rawSender, "rider") then
       Native.stats.dropped = Native.stats.dropped + 1
       return
     end
@@ -380,10 +377,19 @@ function Native.HandleMessage(message, dist, sender, chanName)
   end
 end
 
-Native.Encode = Encode
-
 OS.RegisterEvent("CHAT_MSG_ADDON", function(_, prefix, message, dist, sender, _, _, _, chanName)
   if OS.Str(prefix, "") == Native.prefix then Native.HandleMessage(message, dist, sender, chanName) end
+end)
+
+OS.RegisterEvent("CHAT_MSG_CHANNEL_NOTICE", function(_, noticeType, _, _, channelString, _, _, _, _, channelBaseName)
+  if IsTestMode() or not hostRef or not hostRef.IsEnabled(Native.id) then return end
+  if OS.Str(noticeType, ""):upper() ~= "YOU_JOINED" then return end
+  local cname = OS.Str(channelBaseName, "")
+  if cname == "" then cname = OS.Str(channelString, ""):gsub("^%d+%.%s*", "") end
+  cname = (cname:match("^%s*(.-)%s*$") or ""):lower()
+  if cname ~= "" and cname == ChannelForFaction():lower() then
+    Native:Ping()
+  end
 end)
 
 OS.RegisterEvent("PLAYER_LOGIN", function()

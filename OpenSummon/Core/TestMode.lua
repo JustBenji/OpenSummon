@@ -127,6 +127,14 @@ local function CancelFlowTimers()
 end
 
 local function ScheduleStep(delay, fn)
+  if #flowTimers >= 32 then
+    local keep = {}
+    for i = 1, #flowTimers do
+      local ft = flowTimers[i]
+      if ft and not ft.fired and not ft.cancelled then keep[#keep + 1] = ft end
+    end
+    flowTimers = keep
+  end
   local t = OS.After(delay, fn)
   if t then
     flowTimers[#flowTimers + 1] = t
@@ -137,13 +145,6 @@ end
 local function StageRank(stage)
   if OS.Rider and type(OS.Rider.STAGE_RANK) == "table" then
     return OS.Rider.STAGE_RANK[OS.Str(stage, ""):lower()] or 0
-  end
-  return 0
-end
-
-local function RankOf(stage)
-  if OS.Rider and type(OS.Rider.STAGE_RANK) == "table" then
-    return OS.Rider.STAGE_RANK[stage] or 0
   end
   return 0
 end
@@ -265,8 +266,12 @@ function TestMode.SetEnabled(on)
   return enable
 end
 
-function TestMode.OnRiderBook(driver, dest, price, isQr)
+function TestMode.OnRiderBook(driver, dest, price)
   if not OS.IsTestMode() or not OS.Rider then
+    return false
+  end
+  local a = OS.Rider.active
+  if not a then
     return false
   end
   local rawDriver = type(driver) == "table" and OS.FullName(driver.rawName or driver.name) or OS.FullName(driver)
@@ -274,42 +279,11 @@ function TestMode.OnRiderBook(driver, dest, price, isQr)
     rawDriver = "Testlock Alpha"
   end
   local cleanDriver = OS.CleanName(rawDriver)
-  local driverKey = OS.Key(rawDriver)
-  local adapterId = (type(driver) == "table" and driver.adapterId) or "native"
-  local resolvedDest = OS.Sanitize(dest or (type(driver) == "table" and driver.dest) or "Orgrimmar", 40)
+  local adapterId = (type(driver) == "table" and driver.adapterId) or a.adapterId or "native"
+  local resolvedDest = OS.Sanitize(dest or (type(driver) == "table" and driver.dest) or a.dest or "Orgrimmar", 40)
   local resolvedPrice = math.max(0, math.floor(OS.Num(price ~= nil and price or (type(driver) == "table" and driver.price or 15000), 15000)))
-  local qrFlag = (isQr or (type(driver) == "table" and driver.quickRide)) and true or false
 
-  local a = OS.Rider.active
-  if not a or a.driverKey ~= driverKey then
-    a = {
-      id = OS.NewId(),
-      driver = cleanDriver,
-      rawDriver = rawDriver,
-      driverKey = driverKey,
-      adapterId = adapterId,
-      dest = resolvedDest,
-      price = resolvedPrice,
-      requestedPrice = resolvedPrice,
-      isQuickRide = qrFlag,
-      status = "requested",
-      stage = "queued",
-      queuePos = 1,
-      eta = 30,
-      ts = OS.Now(),
-      epochTs = OS.Epoch(),
-      expiresAt = OS.Epoch() + 600,
-      resent = false,
-      arrivalSent = false,
-      fromZone = "",
-      fromSubZone = "",
-      crewKeys = {},
-      _testMode = true,
-    }
-    OS.Rider.active = a
-  else
-    a._testMode = true
-  end
+  a._testMode = true
 
   local reqId = a.id
   if activeRiderSimId == reqId then
@@ -317,7 +291,6 @@ function TestMode.OnRiderBook(driver, dest, price, isQr)
   end
   CancelFlowTimers()
   activeRiderSimId = reqId
-  OS.Emit("RIDER_CHANGED")
 
   local function IsCurrent()
     return OS.IsTestMode() and OS.Rider and OS.Rider.active and OS.Rider.active.id == reqId
@@ -335,7 +308,7 @@ function TestMode.OnRiderBook(driver, dest, price, isQr)
     OS.AdapterHost.OnRideEvent(adapterId, {
       kind = "S", id = reqId, from = rawDriver, stage = "invited", payee = cleanDriver,
     })
-    if IsCurrent() and StageRank(OS.Rider.active.stage) < RankOf("ingroup") then
+    if IsCurrent() and StageRank(OS.Rider.active.stage) < StageRank("ingroup") then
       OS.Rider.pendingInviteFrom = cleanDriver
       OS.Print("[Test Mode] Party invite received from " .. cleanDriver .. " (simulated).")
       OS.Emit("RIDER_CHANGED")
@@ -344,7 +317,7 @@ function TestMode.OnRiderBook(driver, dest, price, isQr)
 
   ScheduleStep(4.0, function()
     if not IsCurrent() then return end
-    if StageRank(OS.Rider.active.stage) < RankOf("ingroup") then
+    if StageRank(OS.Rider.active.stage) < StageRank("ingroup") then
       OS.Rider.pendingInviteFrom = nil
       OS.AdapterHost.OnRideEvent(adapterId, {
         kind = "S", id = reqId, from = rawDriver, stage = "ingroup",
@@ -354,7 +327,7 @@ function TestMode.OnRiderBook(driver, dest, price, isQr)
 
   ScheduleStep(5.5, function()
     if not IsCurrent() then return end
-    if StageRank(OS.Rider.active.stage) < RankOf("summoning") then
+    if StageRank(OS.Rider.active.stage) < StageRank("summoning") then
       OS.AdapterHost.OnRideEvent(adapterId, {
         kind = "S", id = reqId, from = rawDriver, stage = "summoning",
       })
@@ -363,7 +336,7 @@ function TestMode.OnRiderBook(driver, dest, price, isQr)
 
   ScheduleStep(7.0, function()
     if not IsCurrent() then return end
-    if StageRank(OS.Rider.active.stage) < RankOf("portal") then
+    if StageRank(OS.Rider.active.stage) < StageRank("portal") then
       OS.AdapterHost.OnRideEvent(adapterId, {
         kind = "S", id = reqId, from = rawDriver, stage = "portal",
       })
@@ -380,7 +353,7 @@ function TestMode.OnRiderBook(driver, dest, price, isQr)
   ScheduleStep(10.0, function()
     if not IsCurrent() then return end
     local act = OS.Rider.active
-    if StageRank(act.stage) < RankOf("arrived") then
+    if StageRank(act.stage) < StageRank("arrived") then
       OS.Rider.pendingSummon = false
       OS.Rider.pendingSummonFrom = nil
       OS.Rider.pendingSummonExpiresAt = 0
@@ -415,7 +388,6 @@ function TestMode.OnDriverOpen()
     dest = dest,
     price = 15000,
     isQuickRide = true,
-    note = "[Test Mode] Quick Ride",
     status = "pending",
     stage = "queued",
     ts = OS.Now(),
@@ -431,7 +403,7 @@ function TestMode.SimulateAccept()
   OS.Print("[Test Mode] Accepted group invite (simulated).")
   if OS.Rider and OS.Rider.active then
     OS.Rider.pendingInviteFrom = nil
-    if StageRank(OS.Rider.active.stage) < RankOf("ingroup") then
+    if StageRank(OS.Rider.active.stage) < StageRank("ingroup") then
       OS.Rider.active.stage = "ingroup"
     end
     OS.Emit("RIDER_CHANGED")
@@ -447,7 +419,7 @@ function TestMode.SimulateSummon()
     OS.Rider.pendingSummonExpiresAt = 0
     if OS.Rider.active then
       local a = OS.Rider.active
-      if StageRank(a.stage) < RankOf("summon_accepted") then
+      if StageRank(a.stage) < StageRank("summon_accepted") then
         a.stage = "summon_accepted"
       end
       local reqId = a.id
@@ -455,7 +427,7 @@ function TestMode.SimulateSummon()
       ScheduleStep(1.0, function()
         if OS.IsTestMode() and OS.Rider and OS.Rider.active and OS.Rider.active.id == reqId then
           local act = OS.Rider.active
-          if StageRank(act.stage) < RankOf("arrived") then
+          if StageRank(act.stage) < StageRank("arrived") then
             act.stage = "arrived"
             act.arrivalSent = true
             OS.Print("[Test Mode] Arrived at " .. OS.Str(act.dest, "destination") .. " (simulated).")
@@ -475,7 +447,7 @@ function TestMode.SimulateTrade(targetOrReqId)
   if OS.Rider and OS.Rider.active then
     local a = OS.Rider.active
     local matchRider = (targetOrReqId == nil) or (OS.Key(targetOrReqId) == a.driverKey)
-    if matchRider and StageRank(a.stage) < RankOf("paid") then
+    if matchRider and StageRank(a.stage) < StageRank("paid") then
       a.stage = "paid"
       if not a._recorded and OS.RecordRide then
         a._recorded = true
@@ -489,8 +461,6 @@ function TestMode.SimulateTrade(targetOrReqId)
       local e = OS.Driver.queue[i]
       if e.id == targetOrReqId or e.key == OS.Key(targetOrReqId) then
         e.stage = "paid"
-        e.paidAt = OS.Now()
-        e.paidCopper = e.price
         OS.Emit("DRIVER_CHANGED")
         break
       end
@@ -511,14 +481,6 @@ function TestMode.SimulateLeave()
   return true
 end
 
-OS.On("RIDER_CHANGED", function()
-  if not OS.IsTestMode() or not OS.Rider or not OS.Rider.active then return end
-  local a = OS.Rider.active
-  if a.status == "requested" and a.stage == "queued" and activeRiderSimId ~= a.id then
-    TestMode.OnRiderBook(a.rawDriver or a.driver, a.dest, a.price, a.isQuickRide)
-  end
-end)
-
 OS.On("DRIVER_CHANGED", function()
   if not OS.IsTestMode() or not OS.Driver or type(OS.Driver.queue) ~= "table" then return end
   for i = 1, #OS.Driver.queue do
@@ -527,7 +489,8 @@ OS.On("DRIVER_CHANGED", function()
       if e.stage == "invited" and not trackedDriverInvited[e.id] then
         trackedDriverInvited[e.id] = true
         local eid = e.id
-        OS.After(1.2, function()
+        ScheduleStep(1.2, function()
+          trackedDriverInvited[eid] = nil
           if not OS.IsTestMode() or not OS.Driver then return end
           for j = 1, #OS.Driver.queue do
             local q = OS.Driver.queue[j]
@@ -543,7 +506,7 @@ OS.On("DRIVER_CHANGED", function()
       if OS.Driver.pendingSummonReqId == e.id and not trackedDriverSummon[e.id] then
         trackedDriverSummon[e.id] = true
         local eid = e.id
-        OS.After(0.3, function()
+        ScheduleStep(0.3, function()
           if not OS.IsTestMode() or not OS.Driver then return end
           for j = 1, #OS.Driver.queue do
             local q = OS.Driver.queue[j]
@@ -554,7 +517,7 @@ OS.On("DRIVER_CHANGED", function()
             end
           end
         end)
-        OS.After(0.7, function()
+        ScheduleStep(0.7, function()
           if not OS.IsTestMode() or not OS.Driver then return end
           for j = 1, #OS.Driver.queue do
             local q = OS.Driver.queue[j]
@@ -565,7 +528,8 @@ OS.On("DRIVER_CHANGED", function()
             end
           end
         end)
-        OS.After(1.2, function()
+        ScheduleStep(1.2, function()
+          trackedDriverSummon[eid] = nil
           if not OS.IsTestMode() or not OS.Driver then return end
           for j = 1, #OS.Driver.queue do
             local q = OS.Driver.queue[j]

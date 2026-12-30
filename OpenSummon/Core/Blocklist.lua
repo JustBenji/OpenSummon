@@ -65,7 +65,6 @@ function Block.Add(name, role, note, source)
     role = finalRole,
     note = OS.TruncUtf8(OS.Sanitize(note or ""), 80),
     ts = OS.Epoch(),
-    source = src,
   }
   store[key] = entry
   EmitChanged()
@@ -87,11 +86,15 @@ function Block.Remove(name)
 end
 
 function Block.Get(name)
-  local key = OS.Key(name)
-  if key == "" or not (OS.db and type(OS.db.blocklist) == "table") then
+  local store = OS.db and OS.db.blocklist
+  if type(store) ~= "table" or next(store) == nil then
     return nil
   end
-  local entry = OS.db.blocklist[key]
+  local key = OS.Key(name)
+  if key == "" then
+    return nil
+  end
+  local entry = store[key]
   if type(entry) ~= "table" then
     return nil
   end
@@ -114,45 +117,11 @@ function Block.IsBlocked(name, role)
   return erole == want
 end
 
-function Block.Toggle(name, role, note, source)
-  local key = OS.Key(name)
-  if key == "" then
-    return false, "empty"
-  end
-  local selfKey = OS.Key(OS.PlayerName())
-  if selfKey ~= "" and key == selfKey then
-    return false, "self"
-  end
-
-  local store = GetStore()
-  local existing = store[key]
-  local want = role and NormalizeRole(role, "both") or nil
-
-  if type(existing) == "table" then
-    local erole = NormalizeRole(existing.role, "both")
-    if want == nil or want == "both" or erole == want then
-      store[key] = nil
-      EmitChanged()
-      return false
-    end
-    if erole == "both" then
-      -- Downgrade to the remaining role.
-      existing.role = (want == "driver") and "rider" or "driver"
-      existing.ts = OS.Epoch()
-      EmitChanged()
-      return false
-    end
-    -- Blocked for the opposite role: upgrade to "both".
-    existing.role = "both"
-    existing.ts = OS.Epoch()
-    if note and note ~= "" then
-      existing.note = OS.TruncUtf8(OS.Sanitize(note), 80)
-    end
-    EmitChanged()
-    return true, existing
-  end
-
-  return Block.Add(name, want or "both", note, source)
+local function RoleMatches(erole, rf)
+  if rf == "" or rf == "all" then return true end
+  if rf == "both" then return erole == "both" end
+  if VALID_ROLES[rf] then return erole == "both" or erole == rf end
+  return false
 end
 
 function Block.List(roleFilter)
@@ -162,22 +131,13 @@ function Block.List(roleFilter)
   for key, entry in pairs(store) do
     if type(entry) == "table" then
       local erole = NormalizeRole(entry.role, "both")
-      local match = false
-      if rf == "" or rf == "all" then
-        match = true
-      elseif rf == "both" then
-        match = (erole == "both")
-      elseif VALID_ROLES[rf] then
-        match = (erole == "both" or erole == rf)
-      end
-      if match then
+      if RoleMatches(erole, rf) then
         out[#out + 1] = {
           key = key,
           name = OS.Str(entry.name, key),
           role = erole,
           note = OS.Str(entry.note, ""),
           ts = OS.Num(entry.ts, 0),
-          source = OS.Str(entry.source, ""),
         }
       end
     end
@@ -192,5 +152,14 @@ function Block.List(roleFilter)
 end
 
 function Block.Count(roleFilter)
-  return #Block.List(roleFilter)
+  local store = GetStore()
+  if next(store) == nil then return 0 end
+  local rf = OS.Str(roleFilter, ""):lower()
+  local n = 0
+  for _, entry in pairs(store) do
+    if type(entry) == "table" and RoleMatches(NormalizeRole(entry.role, "both"), rf) then
+      n = n + 1
+    end
+  end
+  return n
 end
