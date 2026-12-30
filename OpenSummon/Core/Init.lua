@@ -8,7 +8,7 @@ local tconcat, tremove, sbyte = table.concat, table.remove, string.byte
 
 OS.NAME = addonName or "OpenSummon"
 OS.DISPLAY_NAME = "OpenSummons"
-OS.VERSION = "0.2.6"
+OS.VERSION = "0.3.0"
 OS.PROTO = 1
 OS.SOUL_SHARD_ID = 6265
 
@@ -426,14 +426,22 @@ function OS.SendAddonMsg(prefix, msg, chatType, target)
   return false, "unavailable"
 end
 
-local function IsChannelDisabled(id)
-  if type(GetChannelList) ~= "function" then return false end
-  local ok, list = pcall(function() return { GetChannelList() } end)
-  if not ok or type(list) ~= "table" or #list < 3 or IsSecret(list[3]) or type(list[3]) ~= "boolean" then return false end
-  for i = 1, #list, 3 do
-    if not IsSecret(list[i]) and list[i] == id then return not IsSecret(list[i + 2]) and list[i + 2] == true end
+local function CheckChanDisabled(id, ok, ...)
+  if not ok then return false end
+  local n = select("#", ...)
+  if n < 3 then return false end
+  local third = select(3, ...)
+  if IsSecret(third) or type(third) ~= "boolean" then return false end
+  for i = 1, n - 2, 3 do
+    local cid, _, dis = select(i, ...)
+    if not IsSecret(cid) and cid == id then return not IsSecret(dis) and dis == true end
   end
   return false
+end
+
+local function IsChannelDisabled(id)
+  if type(GetChannelList) ~= "function" then return false end
+  return CheckChanDisabled(id, pcall(GetChannelList))
 end
 
 function OS.GetChannelIdByName(channelName)
@@ -469,23 +477,24 @@ function OS.GetChannelIdBySubstr(substr)
     for i = 1, 20 do
       local ok, id, name = pcall(GetChannelName, i)
       if ok and not IsSecret(id) and not IsSecret(name)
-        and type(id) == "number" and id > 0 and type(name) == "string" and BaseMatchesNeedle(ChannelBaseName(name), needle) then
+        and type(id) == "number" and id > 0 and type(name) == "string"
+        and BaseMatchesNeedle(ChannelBaseName(name), needle) and not IsChannelDisabled(id) then
         return id, name
       end
     end
     local ok, id, name = pcall(GetChannelName, substr)
     if ok and not IsSecret(id) and not IsSecret(name) and type(id) == "number" and id > 0 then
       local nm = Str(name, substr)
-      if BaseMatchesNeedle(ChannelBaseName(nm), needle) then return id, nm end
+      if BaseMatchesNeedle(ChannelBaseName(nm), needle) and not IsChannelDisabled(id) then return id, nm end
     end
   end
   if type(GetChannelList) == "function" then
     local ok, list = pcall(function() return { GetChannelList() } end)
     if ok and type(list) == "table" then
-      local step = (#list >= 3 and type(list[3]) == "boolean") and 3 or 2
+      local step = (#list >= 3 and not IsSecret(list[3]) and type(list[3]) == "boolean") and 3 or 2
       for i = 1, #list, step do
-        local id, name, disabled = list[i], list[i + 1], (step == 3 and list[i + 2] or false)
-        if not disabled and not IsSecret(id) and not IsSecret(name)
+        local id, name, disabled = list[i], list[i + 1], (step == 3 and list[i + 2])
+        if not IsSecret(disabled) and not disabled and not IsSecret(id) and not IsSecret(name)
           and type(id) == "number" and id > 0 and type(name) == "string" and BaseMatchesNeedle(ChannelBaseName(name), needle) then
           return id, name
         end
@@ -740,7 +749,7 @@ function OS.RunTickers()
   end
 end
 
-local Outbox = { BURST = 4, RATE = 1, MAX_QUEUE = 40 }
+local Outbox = { BURST = 6, RATE = 1, MAX_QUEUE = 40 }
 OS.ChannelOutbox = Outbox
 
 local outboxTokens, outboxLastRefill, outboxBackoffUntil = Outbox.BURST, OS.Now(), 0
@@ -852,9 +861,8 @@ local function FlushDeferredAndDrain()
 end
 
 OS.Every(1, function()
-  if OS.IsRestricted() then return end
   local hasDef = OS.AdapterHost and type(OS.AdapterHost.HasCombatDeferred) == "function" and OS.AdapterHost.HasCombatDeferred()
-  if #outboxQueue > 0 or hasDef then FlushDeferredAndDrain() end
+  if (#outboxQueue > 0 or hasDef) and not OS.IsRestricted() then FlushDeferredAndDrain() end
 end)
 OS.RegisterEvent("PLAYER_REGEN_ENABLED", FlushDeferredAndDrain)
 

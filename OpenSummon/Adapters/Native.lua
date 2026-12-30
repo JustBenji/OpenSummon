@@ -11,12 +11,12 @@ local Native = {
 }
 
 local floor, max, min = math.floor, math.max, math.min
-local hostRef, channelName = nil, "OpenSummonH"
+local hostRef = nil
 local Q_QUIET, BOUNTY_MAX_COPPER = 15, 500000
 local lastBroadcastAt, pendingQReply = -Q_QUIET, nil
 local lastQueuePos, whisperQAt = {}, {}
 local lastOwnEchoAt, lastOtherHeardAt, lastGlobalWhisperQAt = 0, 0, -999
-local pendingLoginJoin, loginJoinTimer = false, nil
+local pendingJoin, loginDeferred, loginJoinTimer = false, false, nil
 local VALID_STATES = { open = true, busy = true, paused = true, offline = true }
 
 local function Enabled() return hostRef and hostRef.IsEnabled(Native.id) or false end
@@ -37,8 +37,14 @@ local function CancelPendingQReply()
 end
 
 local function CancelLoginJoin()
-  pendingLoginJoin = false
+  pendingJoin, loginDeferred = false, false
   if loginJoinTimer then loginJoinTimer.Cancel(); loginJoinTimer = nil end
+end
+
+local function IsLoginChanReady()
+  if type(GetChannelName) ~= "function" then return true end
+  local ok, id = pcall(GetChannelName, 1)
+  return ok and not OS.IsSecret(id) and type(id) == "number" and id > 0
 end
 
 local function IsJoinBlocked()
@@ -52,12 +58,12 @@ end
 
 local function TryJoinChannel()
   if OS.IsTestMode() or not Enabled() then CancelLoginJoin(); return 0 end
-  channelName = ChanName()
-  local cid = OS.GetChannelIdByName(channelName)
+  local cn = ChanName()
+  local cid = OS.GetChannelIdByName(cn)
   if cid > 0 then CancelLoginJoin(); return cid end
-  if IsJoinBlocked() then pendingLoginJoin = true; return 0 end
+  if IsJoinBlocked() then pendingJoin = true; return 0 end
   CancelLoginJoin()
-  return OS.JoinChan(channelName)
+  return OS.JoinChan(cn)
 end
 
 local function Encode(kind, fields)
@@ -75,14 +81,14 @@ end
 local function SendChannel(kind, fields)
   if not Enabled() then return false end
   if OS.IsTestMode() then return true, "test_mode" end
-  channelName = ChanName()
-  local cid = OS.GetChannelIdByName(channelName)
+  local cn = ChanName()
+  local cid = OS.GetChannelIdByName(cn)
   if cid <= 0 then
     if IsJoinBlocked() then return false, "restricted" end
-    cid = OS.JoinChan(channelName)
+    cid = OS.JoinChan(cn)
   end
   if cid <= 0 then return false end
-  local ok, err = OS.ChannelOutbox.Enqueue(Native.prefix, kind, Encode(kind, fields), "CHANNEL", cid, channelName)
+  local ok, err = OS.ChannelOutbox.Enqueue(Native.prefix, kind, Encode(kind, fields), "CHANNEL", cid, cn)
   if ok then stats.tx = stats.tx + 1 end
   return ok, err
 end
@@ -100,13 +106,11 @@ end
 function Native:Init(host)
   hostRef = host
   OS.RegisterPrefix(Native.prefix)
-  channelName = ChanName()
 end
 
 function Native:SetEnabled(on)
   if on then
     OS.RegisterPrefix(Native.prefix)
-    channelName = ChanName()
     if not OS.IsTestMode() and TryJoinChannel() > 0 then self:Ping() end
   else
     CancelLoginJoin()
@@ -199,18 +203,15 @@ function Native:SendStage(target, reqId, stage, payee, crew)
 end
 function Native:SendLanded(target, reqId) return SendWhisper(target, "L", { reqId }) end
 function Native:SendSummonAccepted(target, reqId) return SendWhisper(target, "Y", { reqId }) end
-function Native:SendRating(target, reqId, stars)
-  return SendWhisper(target, "T", { reqId, tostring(max(1, min(5, floor(OS.Num(stars, 0))))) })
-end
 
 function Native:Stats()
   return { rx = stats.rx, tx = stats.tx, dropped = stats.dropped, seen = hostRef and hostRef.GetSightingCount(Native.id) or 0 }
 end
 
 function Native.ReachFacts()
-  channelName = ChanName()
+  local cn = ChanName()
   return {
-    enabled = Enabled(), channel = channelName, joined = OS.GetChannelIdByName(channelName) > 0,
+    enabled = Enabled(), channel = cn, joined = OS.GetChannelIdByName(cn) > 0,
     lastOwnEchoAt = lastOwnEchoAt, lastOtherHeardAt = lastOtherHeardAt,
   }
 end
@@ -332,7 +333,7 @@ function Native.HandleMessage(message, dist, sender, chanName)
     elseif kind == "L" or kind == "Y" then
       EmitRide({ kind = kind, id = reqId, from = who })
     elseif kind == "T" then
-      EmitRide({ kind = "T", id = reqId, from = who, stars = floor(OS.Num(parts[4], 0)) })
+      return
     else
       Drop()
     end
@@ -344,7 +345,15 @@ OS.RegisterEvent("CHAT_MSG_ADDON", function(_, prefix, message, dist, sender, _,
 end)
 
 local function RetryDeferredJoin()
-  if pendingLoginJoin and TryJoinChannel() > 0 then OS.Emit("NETWORKS_CHANGED") end
+  if OS.IsTestMode() or not Enabled() then return end
+  if loginDeferred then
+    if not IsLoginChanReady() then return end
+    loginDeferred = false
+    if loginJoinTimer then loginJoinTimer.Cancel(); loginJoinTimer = nil end
+    if TryJoinChannel() > 0 then OS.Emit("NETWORKS_CHANGED") end
+    return
+  end
+  if pendingJoin and TryJoinChannel() > 0 then OS.Emit("NETWORKS_CHANGED") end
 end
 
 OS.RegisterEvent("CHAT_MSG_CHANNEL_NOTICE", function(_, noticeType, _, _, channelString, _, _, _, _, channelBaseName)
@@ -355,7 +364,7 @@ OS.RegisterEvent("CHAT_MSG_CHANNEL_NOTICE", function(_, noticeType, _, _, channe
   if cname == "" then cname = OS.Str(channelString, ""):gsub("^%d+%.%s*", "") end
   cname = (cname:match("^%s*(.-)%s*$") or ""):lower()
   local exp = ChanName():lower()
-  if nt == "YOU_JOINED" and pendingLoginJoin and cname ~= exp then RetryDeferredJoin() end
+  if nt == "YOU_JOINED" and (loginDeferred or pendingJoin) and cname ~= exp then RetryDeferredJoin() end
   if cname ~= "" and cname == exp then
     if nt == "YOU_JOINED" then
       CancelLoginJoin()
@@ -371,16 +380,23 @@ OS.RegisterEvent("ZONE_CHANGED_NEW_AREA", RetryDeferredJoin)
 
 OS.RegisterEvent("PLAYER_LOGIN", function()
   if OS.IsTestMode() or not Enabled() then return end
-  channelName = ChanName()
-  if OS.GetChannelIdByName(channelName) > 0 then return end
-  local ok1, id1
-  if type(GetChannelName) == "function" then ok1, id1 = pcall(GetChannelName, 1) end
-  if ok1 and not OS.IsSecret(id1) and type(id1) == "number" and id1 > 0 then
+  local cn = ChanName()
+  if OS.GetChannelIdByName(cn) > 0 then
+    if not IsJoinBlocked() then Native:Ping() end
+    return
+  end
+  if IsLoginChanReady() then
     TryJoinChannel()
   else
-    pendingLoginJoin = true
+    loginDeferred = true
     if not loginJoinTimer then
-      loginJoinTimer = OS.After(8, function() loginJoinTimer = nil; if pendingLoginJoin then TryJoinChannel() end end)
+      loginJoinTimer = OS.After(8, function()
+        loginJoinTimer = nil
+        if loginDeferred then
+          loginDeferred = false
+          if TryJoinChannel() > 0 then OS.Emit("NETWORKS_CHANGED") end
+        end
+      end)
     end
   end
 end)

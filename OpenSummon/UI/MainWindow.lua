@@ -29,7 +29,7 @@ local function P2(f, a, r, b, x, y) f:SetPoint(a, r, b, x or 0, y or 0); return 
 
 local function QuickRideTipBody()
   if OS.db and OS.db.driver and OS.db.driver.autoInvite == false then return "Auto-invite must be enabled" end
-  return "Opt in to the Quick Ride pool (50s - 2g)."
+  return "Opt in to the Quick Ride pool (Free or 10s - 2g)."
 end
 
 local function UpdateQrBtn(btn, onLbl, offLbl)
@@ -182,7 +182,7 @@ end
 
 local function StateColor(st)
   if st == "open" then return "|cff34d399available|r"
-  elseif st == "busy" then return "|cfffbbf24busy|r"
+  elseif st == "busy" then return "|cfff59e0bbusy|r"
   elseif st == "paused" then return "|cfffb7185paused|r" end
   return "|cff94a3b8" .. Str(st, "?") .. "|r"
 end
@@ -523,7 +523,7 @@ BuildCastButton = function()
   Theme.ApplySummonButton(btn, { secure = true })
   local cov = CreateFrame("Frame", nil, btn); cov:SetAllPoints(btn)
   local clbl = P1(cov:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"), "BOTTOM", cov, 0, 4)
-  clbl:SetText("|cfffbbf24Paused during combat|r"); cov:Hide()
+  clbl:SetText("|cfff59e0bPaused during combat|r"); cov:Hide()
   btn.combatLabel, btn.boundReqId, btn.actionMode = cov, nil, "idle"
   btn:SetScript("PostClick", function(self, _, down)
     if down == true or OS.InCombat() or OS.IsRestricted() then return end
@@ -584,7 +584,7 @@ function UI.SyncRiderHud()
   SetShown(rh.cancelBtn, rank < ((OS.Rider.STAGE_RANK and OS.Rider.STAGE_RANK.arrived) or 8))
   local step, stepCap = 1, Str(a.stage, a.status)
   if OS.StepBar and type(OS.StepBar.RiderStep) == "function" then step, stepCap = OS.StepBar.RiderStep(a, OS.Rider.pendingInviteFrom, OS.Rider.pendingSummon) end
-  local hudCap = Str(stepCap, ""):gsub(",%s*rate%s*&", " &"):gsub("rate%s*&%s*", "")
+  local hudCap = Str(stepCap, "")
   if rh.infoText then rh.infoText:SetText((a.isQuickRide and "|cfffbbf24[QUICK]|r " or "|cff38bdf8[NORMAL]|r ") .. Str(a.dest, "") .. " (" .. FM(a.price, a.isQuickRide and "Free" or nil) .. ") · " .. hudCap) end
   local accent = (step >= 5) and "green" or "purple"
   if rh.stepBar then SetStepBarStateCached(rh.stepBar, step, OS.StepBar.RIDER_LABELS, accent, nil); SetShown(rh.stepBar, true) end
@@ -603,7 +603,7 @@ local function BuildRideTab(p)
   local choices = {
     { key = "list", title = "List", sub = "Browse every active driver and price", mode = "drivers", asset = Theme.ASSETS.card_list, accent = "purple", w = 396, h = 90, y = -42 },
     { key = "map", title = "Map", sub = "Pick a hub on the Azeroth map", mode = "qb_map", asset = Theme.ASSETS.card_map, accent = "purple", w = 396, h = 90, y = -144 },
-    { key = "quick", title = "Quick Ride", sub = "Fair-price hubs · 50s - 2g", mode = "qb_list", asset = Theme.ASSETS.card_quickride, accent = "gold", w = 464, h = 126, y = -250 },
+    { key = "quick", title = "Quick Ride", sub = "Fair-price hubs · Free or 10s - 2g", mode = "qb_list", asset = Theme.ASSETS.card_quickride, accent = "gold", w = 464, h = 126, y = -250 },
   }
   cw.btns = {}
   for i = 1, #choices do
@@ -644,11 +644,6 @@ local function BuildRideTab(p)
   b.text = MakeClip(b, "", FHS, 10, -7, nil, nil, -10)
   b.stepBar = (OS.StepBar and type(OS.StepBar.Create) == "function") and OS.StepBar.Create(b, 444, 5, true) or nil
   if b.stepBar then P1(b.stepBar, BL, b, 10, 2); b.stepBar:Hide() end
-  b.starBtns = {}
-  for s = 1, 5 do
-    local sb = P1(MakeBtn(b, s .. "*", 28, 18, function() OS.Rider.RateActive(s) end, "default", s .. " Star Rating", "Save rating locally & notify driver."), BR, b, -6 - (5 - s) * 32, 8)
-    sb:Hide(); b.starBtns[s] = sb
-  end
   b:Hide(); p.banner = b
 
   local lf = CreateFrame("Frame", nil, p)
@@ -751,7 +746,7 @@ local function BuildDriveTab(p)
   p.noteBox = P1(MakeBox(sc, 352, 22), TL, sc, 100, -90)
 
   MakeLabel(sc, "Quick Rides:", FHS, 10, -125)
-  MakeClip(sc, "Quick Ride pool: 2g / 1.5g / 1g / 50s", FDS, 100, -125, nil, nil, -112)
+  MakeClip(sc, "Quick Ride pool: Free or 10s - 2g", FDS, 100, -125, nil, nil, -112)
   p.qrOptInBtn = P1(MakeBtn(sc, "OFF", 96, 22, function()
     OS.EnsureDB(); OS.Driver.SetAcceptQuickRides(not (OS.db.driver.acceptQuickRides == true)); UpdateQrBtn(p.qrOptInBtn, "ON", "OFF")
   end, "subtle", "Quick Rides", QuickRideTipBody), TR, sc, -10, -120)
@@ -1017,8 +1012,8 @@ function UI.RefreshRide(force)
   local listY = a and -134 or -72
   if a then
     local sr = OS.Rider.STAGE_RANK or {}
-    local rank, price = sr[a.stage] or 0, math.floor(Num(a.price, 0))
-    local canRate, showCancel = (rank >= (sr.paid or 9)) or (a.stage == "arrived" and price <= 0), rank < (sr.arrived or 8)
+    local rank = sr[a.stage] or 0
+    local showCancel = rank < (sr.arrived or 8)
     local step, stepCap = 1, Str(a.stage, a.status)
     if OS.StepBar and type(OS.StepBar.RiderStep) == "function" then step, stepCap = OS.StepBar.RiderStep(a, OS.Rider.pendingInviteFrom, OS.Rider.pendingSummon) end
     local qInfo = (Num(a.queuePos, 0) > 0 and (" Q#" .. math.floor(a.queuePos)) or "") .. (Num(a.eta, 0) > 0 and (" ~" .. math.floor(a.eta) .. "s") or "")
@@ -1029,21 +1024,15 @@ function UI.RefreshRide(force)
     p.banner.text:SetText((a.isQuickRide and "|cfffbbf24[QUICK]|r " or "|cff38bdf8[NORMAL]|r ") .. a.driver .. " -> " .. a.dest .. " (" .. FM(a.price, a.isQuickRide and "Free" or nil) .. ") · " .. stepCap .. qInfo)
     SetShown(p.banner.actionBtn, showCancel)
     if p.banner.stepBar then
-      local sbW = canRate and 276 or 444
+      local sbW = 444
       if p.banner.stepBar._osLastLayoutW ~= sbW then p.banner.stepBar._osLastLayoutW = sbW; p.banner.stepBar:Layout(sbW) end
       SetStepBarStateCached(p.banner.stepBar, step, OS.StepBar.RIDER_LABELS, (step >= 5) and "green" or "purple", nil)
       SetShown(p.banner.stepBar, true)
-    end
-    for s = 1, 5 do
-      local sb = p.banner.starBtns[s]
-      if canRate then BtnStyle(sb, (a.stars and s <= a.stars) and "primary" or "default") end
-      SetShown(sb, canRate)
     end
     SetShown(p.banner, true)
   elseif p.banner:IsShown() then
     p.banner.actionBtn:Hide()
     if p.banner.stepBar then SetStepBarStateCached(p.banner.stepBar, 0, OS.StepBar.RIDER_LABELS, "purple", nil); p.banner.stepBar:Hide() end
-    for s = 1, 5 do p.banner.starBtns[s]:Hide() end
     p.banner:Hide()
   end
 
@@ -1146,13 +1135,17 @@ function UI.RefreshDrive()
       row.rmBtn.crewName = c.name; row:Show()
     else row:Hide() end
   end
-  if p.startServiceBtn then p.startServiceBtn.text:SetText(OS.Driver.state ~= "closed" and "Return to Mini HUD" or "Start Summon Service") end
+  if p.startServiceBtn then
+    local open = OS.Driver.state ~= "closed"
+    p.startServiceBtn.text:SetText(open and "Return to Mini HUD" or "Start Summon Service")
+    if p.startServiceBtn.sub then p.startServiceBtn.sub:SetText(open and "Show active shift Mini HUD" or "Opens Mini HUD & Summon Portal") end
+  end
   if UI.reachModal and UI.reachModal:IsShown() then UI.RefreshReachModal() end
   UI.SyncCastButton()
 end
 
 local function HealthColor(level)
-  return level == "ok" and "|cff34d399" or (level == "error" and "|cfffb7185" or (level == "loading" and "|cfffbbf24" or "|cff94a3b8"))
+  return level == "ok" and "|cff34d399" or (level == "error" and "|cfffb7185" or (level == "loading" and "|cfff59e0b" or "|cff94a3b8"))
 end
 
 function UI.RefreshReachModal(health)
@@ -1270,7 +1263,7 @@ function UI.RefreshNetworks()
       elseif a.id == "wuber" then
         local chName = type(a.ActiveChannelName) == "function" and a.ActiveChannelName() or nil
         local manual = type(a.NeedsManualJoin) == "function" and a.NeedsManualJoin() or false
-        local chStr = (chName and chName ~= "") and (manual and ("  |cfffbbf24Fix: /join " .. chName .. "|r") or ("  Ch: " .. chName)) or ""
+        local chStr = (chName and chName ~= "") and (manual and ("  |cfff59e0bFix: /join " .. chName .. "|r") or ("  Ch: " .. chName)) or ""
         row.meta:SetText("RX:" .. (st.rx or 0) .. " TX:" .. (st.tx or 0) .. " Seen:" .. (st.seen or 0) .. chStr)
       else row.meta:SetText("RX: " .. (st.rx or 0) .. "  TX: " .. (st.tx or 0) .. "  Seen: " .. (st.seen or 0) .. "  Dropped: " .. (st.dropped or 0)) end
       row.toggleBtn.adapterId = a.id; row.toggleBtn.text:SetText(on and "Disable" or "Enable")
@@ -1484,6 +1477,7 @@ OS.On("DEMAND_CHANGED", function()
   if FrameShown() and UI.activeTab == "ride" and (UI.rideMode == "qb_list" or UI.rideMode == "qb_map") then UI.RefreshRide() end
 end)
 OS.On("RIDER_CHANGED", function()
+  if OS.QuickBookMenu then OS.QuickBookMenu._cache = nil end
   local nowActive = (OS.Rider and OS.Rider.active ~= nil) and true or false
   if nowActive and not UI.hadActiveRide and FrameShown() then UI.frame:Hide() end
   UI.hadActiveRide = nowActive; UI.SyncRiderHud()

@@ -43,6 +43,7 @@ local function RefreshRide(f) if OS.MainWindow and OS.MainWindow.RefreshRide the
 local function OpenDrivers(n) if OS.MainWindow and OS.MainWindow.OpenDriversFiltered then OS.MainWindow.OpenDriversFiltered(n) end end
 local function SelectLoc(loc) if loc then OS.MainWindow.selectedLocationKey = loc.key; RefreshRide(true) end end
 local function GetBounty() return (OS.Rider and OS.Rider.GetRideBounty) and OS.Rider.GetRideBounty() or nil end
+local function EnterList() QBM.hovering = true end
 local function FlushHoverDirty()
   QBM.hovering = false
   if QBM.dirty then QBM.dirty = false; RefreshRide() end
@@ -361,8 +362,8 @@ function QBM.Build(ridePanel)
   local lw = CF("Frame", nil, ridePanel)
   lw:SetSize(464, 262); lw:SetPoint(TL, ridePanel, TL, 8, -72); lw:EnableMouse(true)
   if lw.EnableMouseWheel then lw:EnableMouseWheel(true) end
-  lw:SetScript("OnEnter", function() QBM.hovering = true end)
-  lw:SetScript("OnLeave", FlushHoverDirty)
+  lw:SetScript("OnEnter", EnterList)
+  lw:SetScript("OnLeave", CheckLeaveList)
   lw:SetScript("OnHide", function() QBM.hovering, QBM.dirty = false, false end)
   lw:SetScript("OnMouseWheel", function(_, d) OS.MainWindow.qbScrollOffset = max(0, (OS.MainWindow.qbScrollOffset or 0) - (d or 0)); RefreshRide(true) end)
   QBM.colHdrs = {
@@ -380,7 +381,7 @@ function QBM.Build(ridePanel)
     local dot = row:CreateTexture(nil, "OVERLAY"); dot:SetSize(8, 8); dot:SetPoint("LEFT", row, "LEFT", 9, 0); row.dot = dot
     row.actBtn = H.MakeBtn(row, "Book", 80, 22, ActBtnClick, "default", "Book", "Quick Ride or normal booking.")
     row.actBtn:SetPoint(RT, row, RT, -5, 0)
-    if row.actBtn.HookScript then row.actBtn:HookScript("OnLeave", CheckLeaveList) end
+    if row.actBtn.HookScript then row.actBtn:HookScript("OnEnter", EnterList); row.actBtn:HookScript("OnLeave", CheckLeaveList) end
     row.priceTxt = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     row.priceTxt:SetPoint(RT, row.actBtn, "LEFT", -10, 0)
     row.availTxt = H.MakeClip(row, "", F_HLS, 184, nil, nil, nil, -162)
@@ -391,7 +392,7 @@ function QBM.Build(ridePanel)
   end
   QBM.listScroll = T.CreateScrollbar(lw, 8, 228, function(off) OS.MainWindow.qbScrollOffset = off; RefreshRide(true) end)
   QBM.listScroll:SetPoint(TR, lw, TR, 0, -16)
-  if QBM.listScroll.HookScript then QBM.listScroll:HookScript("OnLeave", CheckLeaveList) end
+  if QBM.listScroll.HookScript then QBM.listScroll:HookScript("OnEnter", EnterList); QBM.listScroll:HookScript("OnLeave", CheckLeaveList) end
   QBM.footerTxt = H.MakeClip(lw, "", F_DIS, 4, -248, nil, nil, -4)
   lw:Hide(); QBM.listWrap = lw
 

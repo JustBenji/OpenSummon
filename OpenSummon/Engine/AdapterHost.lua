@@ -63,7 +63,6 @@ local function ScheduleNextBeacon(now)
   local base = now or OS.Now()
   local offset = math.random(-BEACON_JITTER, BEACON_JITTER)
   nextBeaconAt = base + BEACON_BASE + offset
-  return nextBeaconAt
 end
 
 local function NormalizeSeats(v)
@@ -76,7 +75,7 @@ local function NextLetDownExpiry(letDown, nowEpoch)
   if type(letDown) ~= "table" then return nil end
   local soonest = nil
   for _, v in pairs(letDown) do
-    local ts = type(v) == "table" and OS.OptNum(v.ts) or OS.OptNum(v)
+    local ts = OS.OptNum(v)
     if ts and ts > 0 then
       local exp = ts + 86401
       if exp > nowEpoch and (soonest == nil or exp < soonest) then soonest = exp end
@@ -654,7 +653,6 @@ function Host.SendQueuePos(adapterId, target, reqId, pos, eta) return SendAdapte
 function Host.SendStage(adapterId, target, reqId, stage, payee, crew) return SendAdapterCall(adapterId, "SendStage", target, reqId, stage, payee, crew) end
 function Host.SendLanded(adapterId, target, reqId) return SendAdapterCall(adapterId, "SendLanded", target, reqId) end
 function Host.SendSummonAccepted(adapterId, target, reqId) return SendAdapterCall(adapterId, "SendSummonAccepted", target, reqId) end
-function Host.SendRating(adapterId, target, reqId, stars) return SendAdapterCall(adapterId, "SendRating", target, reqId, stars) end
 
 function Host.OnIncomingRequest(adapterId, req)
   if type(req) ~= "table" then return end

@@ -161,7 +161,6 @@ for i = 1, #CATALOG do
   local keyTok = NormToken(p.key)
   local nameTok = NormToken(p.name)
   local zoneTok = p.zone and NormToken(p.zone) or ""
-  p._nameTok = nameTok
   p._nameStrip = StripThe(nameTok)
   p._zoneTok = zoneTok
   p._zoneStrip = StripThe(zoneTok)
@@ -368,24 +367,20 @@ local ZONE_COORDS = {
   ["moonglade"] = { 233, 167, "K" }, ["winterspring"] = { 290, 212, "K" },
   ["felwood"] = { 222, 282, "K" }, ["mount hyjal"] = { 261, 288, "K" },
   ["ashenvale"] = { 205, 385, "K" }, ["azshara"] = { 301, 372, "K" },
-  ["stonetalon mountains"] = { 153, 455, "K" }, ["orgrimmar"] = { 295, 455, "K" },
+  ["stonetalon mountains"] = { 153, 455, "K" },
   ["durotar"] = { 301, 506, "K" }, ["the barrens"] = { 233, 551, "K" },
   ["mulgore"] = { 176, 583, "K" }, ["desolace"] = { 119, 571, "K" },
   ["dustwallow marsh"] = { 278, 673, "K" }, ["feralas"] = { 142, 724, "K" },
   ["thousand needles"] = { 233, 763, "K" }, ["silithus"] = { 142, 859, "K" },
   ["un'goro crater"] = { 210, 859, "K" }, ["tanaris"] = { 284, 859, "K" },
-  ["rog'mar"] = { 415, 440, "WF" }, ["tidegear coast"] = { 445, 555, "WF" },
-  ["powderfuse port"] = { 485, 675, "WF" }, ["krol'dok stronghold"] = { 425, 775, "WF" },
-  ["zephras isle"] = { 500, 365, "WF" }, ["riverglades"] = { 565, 335, "WF" },
-  ["farholde keep"] = { 560, 495, "WF" },
   ["tirisfal glades"] = { 722, 224, "EK" }, ["western plaguelands"] = { 778, 224, "EK" },
   ["eastern plaguelands"] = { 852, 218, "EK" }, ["silverpine forest"] = { 693, 301, "EK" },
   ["alterac mountains"] = { 750, 327, "EK" }, ["hillsbrad foothills"] = { 767, 359, "EK" },
   ["the hinterlands"] = { 841, 346, "EK" }, ["arathi highlands"] = { 830, 423, "EK" },
   ["wetlands"] = { 795, 506, "EK" }, ["dun morogh"] = { 756, 590, "EK" },
-  ["ironforge"] = { 761, 571, "EK" }, ["loch modan"] = { 841, 596, "EK" },
+  ["loch modan"] = { 841, 596, "EK" },
   ["searing gorge"] = { 767, 647, "EK" }, ["badlands"] = { 845, 673, "EK" },
-  ["burning steppes"] = { 790, 705, "EK" }, ["stormwind"] = { 699, 712, "EK" },
+  ["burning steppes"] = { 790, 705, "EK" },
   ["elwynn forest"] = { 716, 731, "EK" }, ["redridge mountains"] = { 801, 763, "EK" },
   ["westfall"] = { 682, 788, "EK" }, ["duskwood"] = { 744, 808, "EK" },
   ["swamp of sorrows"] = { 855, 801, "EK" }, ["blasted lands"] = { 835, 878, "EK" },

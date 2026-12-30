@@ -81,6 +81,9 @@ DYNAMIC_GLOBAL_PATTERN = re.compile(r"\b_G\s*\[")
 SET_ALPHA_ZERO_PATTERN = re.compile(r":SetAlpha\s*\(\s*0(?:\.0+)?\s*\)")
 
 
+LONG_BRACKET_OPEN = re.compile(r"\[(=*)\[")
+
+
 def strip_lua_comments_and_strings(src: str) -> str:
     """Remove Lua comments and quoted strings so code/policy checks avoid prose."""
     out = []
@@ -88,18 +91,26 @@ def strip_lua_comments_and_strings(src: str) -> str:
     n = len(src)
     while i < n:
         ch = src[i]
-        if src.startswith("--[[", i):
-            end = src.find("]]", i + 4)
-            i = n if end == -1 else end + 2
+        if src.startswith("--", i):
+            m = LONG_BRACKET_OPEN.match(src, i + 2)
+            if m:
+                closer = "]" + m.group(1) + "]"
+                end = src.find(closer, m.end())
+                i = n if end == -1 else end + len(closer)
+            else:
+                end = src.find("\n", i + 2)
+                i = n if end == -1 else end
             out.append(" ")
-        elif src.startswith("--", i):
-            end = src.find("\n", i + 2)
-            i = n if end == -1 else end
-            out.append(" ")
-        elif src.startswith("[[", i):
-            end = src.find("]]", i + 2)
-            i = n if end == -1 else end + 2
-            out.append('""')
+        elif ch == "[":
+            m = LONG_BRACKET_OPEN.match(src, i)
+            if m:
+                closer = "]" + m.group(1) + "]"
+                end = src.find(closer, m.end())
+                i = n if end == -1 else end + len(closer)
+                out.append('""')
+            else:
+                out.append(ch)
+                i += 1
         elif ch in ('"', "'"):
             quote = ch
             i += 1

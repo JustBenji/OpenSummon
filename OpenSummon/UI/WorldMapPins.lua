@@ -76,8 +76,7 @@ local function ProbeViewport(om, mid)
 end
 
 local function ProbeClustSig(om, mid, cl)
-  if #cl == 0 then return "1:empty" end
-  local fd = cl[1].drivers and cl[1].drivers[1]
+  local fd = cl[1] and cl[1].drivers and cl[1].drivers[1]
   if not fd then return nil end
   local px, py = ProbePt(om, floor(Num(fd.mapID, 0)), Num(fd.x, 0), Num(fd.y, 0), mid)
   return px and ("1:p" .. px .. "," .. py) or nil
@@ -133,7 +132,7 @@ function WMP.ComputePins(shownMapID, omArg)
         if (dx * dx + dy * dy) <= dSq then m = c; break end
       end
       if not m then
-        m = { x = px, y = py, dest = Str(d.dest, ""), minPrice = 0, _hasS = false, _sOpen = false, _cOpen = false, _sMin = 0, _cMin = 0, _anyMin = 0, count = 0, qrCount = 0, hasQuickRide = false, hasOpen = false, drivers = {} }
+        m = { x = px, y = py, dest = Str(d.dest, ""), minPrice = 0, _hasS = false, _sOpen = false, _cOpen = false, _sMin = 0, _cMin = 0, _anyMin = 0, count = 0, hasQuickRide = false, hasOpen = false, drivers = {} }
         clusters[#clusters + 1] = m
       end
       m.count = m.count + 1
@@ -145,7 +144,7 @@ function WMP.ComputePins(shownMapID, omArg)
         if dOpen then
           m._sOpen = true
           if dp > 0 and (m._sMin == 0 or dp < m._sMin) then m._sMin = dp end
-          if d.quickRide == true and Num(d.queue, 0) == 0 then m.qrCount, m.hasQuickRide = m.qrCount + 1, true end
+          if d.quickRide == true and Num(d.queue, 0) == 0 then m.hasQuickRide = true end
         end
       elseif dOpen then
         m._cOpen = true
@@ -218,11 +217,15 @@ local function PinOnEnter(self)
   gt:SetOwner(self, "ANCHOR_TOP")
   gt:AddLine(dest .. " (" .. c.count .. ")", 0.753, 0.518, 0.988)
   if o and o.isQuick then gt:AddLine("Quick Ride · " .. FormatMoney(o.price, "Free"), 0.984, 0.749, 0.141) end
+  local nowE = OS.Epoch()
+  local freeCd = OS.db and OS.db.rider and OS.db.rider.freeCooldown
+  local sk = OS.Key(OS.PlayerName())
   for i = 1, min(6, #c.drivers) do
     local d = c.drivers[i]
     local st = (d.seats ~= nil and not IsSecret(d.seats)) and (" · " .. tostring(d.seats) .. " seats") or ""
     local dst = Str(d.dest, "") ~= "" and (" · " .. Str(d.dest, "")) or ""
-    gt:AddLine(Str(d.name, "?") .. dst .. " · " .. FormatMoney(d.price, IsQrDrv(d) and "Free" or nil) .. " · " .. Str(d.state, "?") .. st .. (d.readOnly and " [Chat]" or ""), 0.90, 0.92, 0.98)
+    local freeLbl = (IsQrDrv(d) and (sk == "" or d.key ~= sk) and (not freeCd or (freeCd[d.key] or 0) <= nowE)) and "Free" or nil
+    gt:AddLine(Str(d.name, "?") .. dst .. " · " .. FormatMoney(d.price, freeLbl) .. " · " .. Str(d.state, "?") .. st .. (d.readOnly and " [Chat]" or ""), 0.90, 0.92, 0.98)
   end
   if #c.drivers > 6 then gt:AddLine("+" .. (#c.drivers - 6) .. " more", 0.65, 0.70, 0.80) end
   gt:AddLine("Click to request summon or browse", 0.659, 0.333, 0.969)
@@ -236,6 +239,7 @@ local function PinOnLeave(self)
 end
 
 local function PinOnHide(self)
+  self._lastGlowMode = nil
   local gt = _G.GameTooltip
   if gt and gt.IsOwned then
     local ok, owned = pcall(gt.IsOwned, gt, self)

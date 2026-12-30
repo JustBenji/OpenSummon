@@ -39,10 +39,10 @@ end
 function StepBar.RiderStep(active, pendingInvite, pendingSummon)
   if type(active) ~= "table" then return 0, "" end
   local st, price = NormalizeStage(active.stage), floor(tonumber(active.price) or 0)
-  if st == "done" then return 5, "Done - rate & finish"
-  elseif st == "paid" then return 5, "Paid - thank, rate & leave"
+  if st == "done" then return 5, "Done - finish"
+  elseif st == "paid" then return 5, "Paid - thank & leave"
   elseif st == "arrived" then
-    if price <= 0 then return 5, "Free ride - thank, rate & leave" end
+    if price <= 0 then return 5, "Free ride - thank & leave" end
     return 4, "Pay summoner via trade"
   elseif IsTruthyFlag(pendingSummon) then return 3, "Accept summon popup"
   elseif st == "summon_accepted" then return 3, "Teleporting to destination"

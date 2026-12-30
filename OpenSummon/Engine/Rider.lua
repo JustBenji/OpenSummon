@@ -182,8 +182,7 @@ local function CopyActive(a)
     epochTs = a.epochTs or OS.Epoch(), expiresAt = OS.Epoch() + ACTIVE_TTL,
     resent = a.resent and true or false, arrivalSent = a.arrivalSent and true or false,
     fromZone = a.fromZone or "", fromSubZone = a.fromSubZone or "",
-    payee = a.payee, stars = a.stars, rated = a.rated and true or false,
-    thanked = a.thanked and true or false, isQuickRide = a.isQuickRide and true or false,
+    payee = a.payee, thanked = a.thanked and true or false, isQuickRide = a.isQuickRide and true or false,
     startedInGroup = a.startedInGroup and true or false, _recorded = a._recorded and true or false, crewKeys = crew,
   }
 end
@@ -208,7 +207,7 @@ function Rider.RestoreActive()
     local lim, el = sv.isQuickRide and QR_TIMEOUT_DELAY or TIMEOUT_DELAY, max(0, nowE - OS.Num(sv.epochTs, nowE))
     if sv.status == "requested" and Rank(sv.stage) < SR.accepted and el > lim then OS.db.rider.activeByChar[CharKey()] = nil; return nil end
     local r = CopyActive(sv)
-    r.ts, r.expiresAt = OS.Now(), OS.Num(sv.expiresAt, nowE + ACTIVE_TTL)
+    r.expiresAt = OS.Num(sv.expiresAt, nowE + ACTIVE_TTL)
     if r.status == "requested" and Rank(r.stage) >= SR.accepted then r.status = "accepted" end
     ClearTimers(); Rider.active = r
     if r.status == "requested" then ArmTimeout(r.id, max(1, lim - el), r.isQuickRide) end
@@ -326,13 +325,13 @@ function Rider.BookDriver(driver, internalFallback, opts)
   local req = { id = OS.NewId(), dest = driver.dest or "", price = reqP, isQuickRide = isQr }
   local ok, adId = Host.SendRequest(driver, req)
   if not ok then return false, "send_failed" end
-  local now, nowE = OS.Now(), OS.Epoch()
+  local nowE = OS.Epoch()
   Rider.active = {
     id = req.id, driver = OS.CleanName(raw), rawDriver = raw, driverKey = dk,
     adapterId = adId or driver.adapterId or "native", dest = req.dest, destMapID = PosInt(driver.mapID),
     price = req.price, requestedPrice = req.price, maxPrice = opts.maxAcceptedPrice ~= nil and PosInt(opts.maxAcceptedPrice) or nil,
     priceVerified = false, paid = false, isQuickRide = isQr, startedInGroup = startedInGrp,
-    status = "requested", stage = "queued", queuePos = 0, eta = 0, ts = now, epochTs = nowE, expiresAt = nowE + ACTIVE_TTL,
+    status = "requested", stage = "queued", queuePos = 0, eta = 0, epochTs = nowE, expiresAt = nowE + ACTIVE_TTL,
     resent = false, arrivalSent = false, fromZone = ZoneTxt(), fromSubZone = SubZoneTxt(), crewKeys = {},
   }
   OS.EnsureDB()
@@ -593,7 +592,7 @@ end
 
 local function OnSummonOk()
   local a = Rider.active
-  if not a or not Rider.pendingSummon then return end
+  if not a or not Rider.pendingSummon or OS.IsRestricted() or OS.PlayerIsDead() then return end
   ClearSummon()
   a.fromMapID, a.fromX, a.fromY = Places.Coords()
   Host.SendSummonAccepted(a.adapterId, a.rawDriver or a.driver, a.id)
@@ -631,6 +630,7 @@ function Rider.AcceptPendingSummon()
     ClearSummon(); if Rider.active then SaveAct() end; OS.Emit("RIDER_CHANGED"); return true
   end
   if OS.IsRestricted() then return false, "restricted" end
+  if OS.PlayerIsDead() then return false, "dead" end
   local tl = SummonLeft()
   if tl ~= nil and tl <= 0 then ClearSummon(); OS.Emit("RIDER_CHANGED"); return false, "expired" end
   local fn = (type(C_SummonInfo) == "table" and C_SummonInfo.ConfirmSummon) or ConfirmSummon
@@ -743,7 +743,7 @@ OS.On("RIDE_EVENT", function(evt)
       ClearTimers(); StopArrTmr(); qb = nil; ClearFreeCd(a)
       if Rank(a.stage) >= SR.arrived and not a._recorded and OS.RecordRide then a._recorded = true; OS.RecordRide() end
       a.stage, a.status = "done", "done"; ClearPending(true)
-      OS.Print("Summon completed with " .. a.driver .. " — rate below or click Finish."); SaveAct()
+      OS.Print("Summon completed with " .. a.driver .. " — click Finish."); SaveAct()
     elseif ns == "failed" then
       if Rank(a.stage) >= SR.arrived then return end
       a.stage = "failed"; StopArrTmr(); ClearSummon(); SaveAct(); OS.Print("Summon failed with " .. a.driver .. ".")
@@ -793,7 +793,7 @@ OS.RegisterEvent("GROUP_ROSTER_UPDATE", function()
       if ch then SaveAct(); OS.Emit("RIDER_CHANGED") end
       return
     end
-    if rk >= SR.ingroup and rk < SR.summon_accepted and not InGrp() and not InRaid() then FailActive(a, false); return end
+    if rk >= SR.ingroup and rk < SR.summon_accepted and not InGrp() and not InRaid() then SendCancelRec(a); FailActive(a, false); return end
   end
   if Rider.pendingInviteFrom and (InGrp() or InRaid()) then Rider.pendingInviteFrom = nil; OS.Emit("RIDER_CHANGED") end
 end)
@@ -847,7 +847,11 @@ CheckArrival = function(ev)
   if a.paid and Rank(a.stage) < SR.paid then a.stage = "paid" elseif Rank(a.stage) < SR.arrived then a.stage = "arrived" end
   if (PosInt(a.price) <= 0 or a.stage == "paid") and not a._recorded and OS.RecordRide then a._recorded = true; OS.RecordRide() end
   SaveAct(); Host.SendLanded(a.adapterId, a.rawDriver or a.driver, a.id); OS.PlayAlert("arrived")
-  OS.Print("Arrived at " .. a.dest .. "! Remember to pay " .. OS.FormatMoney(a.price, a.isQuickRide and "Free" or nil) .. " manually via trade.")
+  if PosInt(a.price) <= 0 then
+    OS.Print("Arrived at " .. a.dest .. "! " .. (a.isQuickRide and "Free ride — click Thank & Leave when ready." or "Click Thank & Leave when ready."))
+  else
+    OS.Print("Arrived at " .. a.dest .. "! Remember to pay " .. OS.FormatMoney(a.price) .. " manually via trade.")
+  end
   OS.Emit("RIDER_CHANGED")
 end
 for _, ev in ipairs({ "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS" }) do OS.RegisterEvent(ev, CheckArrival) end
@@ -883,7 +887,7 @@ local function ResolveTrade()
   if not peer then
     if not tr.wStr then tr.wStr = true; OS.Print("Warning: Trading " .. cln .. ", who is NOT your driver (" .. a.driver .. ") or listed crew!") end
   else
-    OS.Print("Trade opened with " .. cln .. ". Agreed price: " .. OS.FormatMoney(a.price, a.isQuickRide and "Free" or nil) .. " (pay manually).")
+    OS.Print("Trade opened with " .. cln .. ". Agreed price: " .. OS.FormatMoney(a.price, a.isQuickRide and "Free" or nil) .. (IsFreeQr(a) and "." or " (pay manually)."))
   end
 end
 local function ReadTradeMoney()
@@ -928,14 +932,6 @@ OS.RegisterEvent("UI_INFO_MESSAGE", function(_, a1, a2)
   end
 end)
 
-function Rider.RateActive(stars)
-  local a, st = Rider.active, floor(OS.Num(stars, 0))
-  if not a or a.rated or st < 1 or st > 5 then return false end
-  a.stars, a.rated = st, true
-  if Host.SendRating then Host.SendRating(a.adapterId, a.rawDriver or a.driver, a.id, st) end
-  SaveAct(); OS.Print("Rated " .. a.driver .. " " .. st .. "/5 stars (saved locally)."); OS.Emit("RIDER_CHANGED"); return true
-end
-
 function Rider.ThankAndLeave()
   local a = Rider.active
   if not a then return false end
@@ -943,7 +939,7 @@ function Rider.ThankAndLeave()
   if OS.db.rider.autoThank ~= false and not a.thanked then
     local chat = Host.Get("chat")
     if chat and chat.SendWhisperSafe then
-      local msg = OS.FormatTemplate(OS.Str(OS.db.rider.thanksText, "Thanks for the summon!"), { driver = a.driver, dest = a.dest, price = a.price }, 180)
+      local msg = OS.FormatTemplate(OS.Str(OS.db.rider.thanksText, "Thanks for the summon!"), { driver = a.driver, dest = a.dest, price = a.isQuickRide and OS.FormatMoney(a.price, "Free") or a.price }, 180)
       if msg ~= "" and chat.SendWhisperSafe(a.rawDriver or a.driver, msg) then a.thanked = true end
     end
   end

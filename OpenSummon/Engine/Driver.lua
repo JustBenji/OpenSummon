@@ -356,29 +356,19 @@ local function ResetAdapterReachProofs()
   end
 end
 function D.NoteRiderAsk() if D.IsBroadcasting() then D.lastRiderAskAt = OS.Now() end end
-local INVITE_COOLDOWN_TTL, RECENT_COMPLETED_TTL, MAX_TRACKED_KEYS = 60, 1800, 200
-local recentCompleted, ratedReqIds, inviteCooldown = {}, {}, {}
-local function PruneTimedMap(t, ttl, now, keepFn)
+local INVITE_COOLDOWN_TTL, MAX_TRACKED_KEYS = 60, 200
+local inviteCooldown = {}
+local function PruneTimedMap(t, ttl, now)
   now = now or OS.Now()
   local n = 0
   for k, ts in pairs(t) do
-    if (type(ts) ~= "number" or now < ts or (now - ts) >= ttl) and not (keepFn and keepFn(k)) then t[k] = nil else n = n + 1 end
+    if type(ts) ~= "number" or now < ts or (now - ts) >= ttl then t[k] = nil else n = n + 1 end
   end
   if n > MAX_TRACKED_KEYS then
     for k in pairs(t) do
-      if not (keepFn and keepFn(k)) then t[k] = nil; n = n - 1; if n <= MAX_TRACKED_KEYS then break end end
+      t[k] = nil; n = n - 1; if n <= MAX_TRACKED_KEYS then break end
     end
   end
-end
-local function KeepRatedKey(k) return recentCompleted[k] ~= nil or (FindEntry and FindEntry(k) ~= nil) end
-local function RememberCompleted(e)
-  if not e or not e.id then return end
-  local now = OS.Now()
-  for k, v in pairs(recentCompleted) do
-    if (now - v.at) > RECENT_COMPLETED_TTL then recentCompleted[k], ratedReqIds[k] = nil, nil end
-  end
-  recentCompleted[e.id] = { key = e.key, rider = e.rider, rawRider = e.rawRider or e.rider, at = now }
-  PruneTimedMap(ratedReqIds, RECENT_COMPLETED_TTL, now, KeepRatedKey)
 end
 local declineAt, declineWin, pendingDeclines = {}, {}, {}
 local function FlushPendingDeclines()
@@ -522,7 +512,7 @@ function D.CrewList()
     local nm = crew[i]
     local k = OS.Key(nm)
     local st = D.crewStatus[k] or (D.crewOnline[k] and "online" or "offline")
-    out[i] = { name = nm, key = k, status = st, online = (st == "group" or st == "online") }
+    out[i] = { name = nm, status = st }
   end
   return out
 end
@@ -726,7 +716,6 @@ function D.MarkDone(reqId)
   local e, idx = FindEntry(reqId)
   if not e then return false end
   if IsAddon(e.adapterId) then OS.AdapterHost.SendStage(e.adapterId, e.rawRider or e.rider, e.id, "done") end
-  RememberCompleted(e)
   if (e.stage == "arrived" or e.stage == "paid" or e.stage == "summon_accepted") and OS.RecordSummon then OS.RecordSummon() end
   RemoveQueueEntry(e, idx); return true
 end
@@ -805,7 +794,7 @@ function D.NextButtonPlan(macroBuilder, selectedReqId)
     local wPfx = (tgt ~= "") and ("/w " .. tgt .. " ") or ""
     local avail = max(0, 255 - #stopPfx - ((uninv ~= "" and (#uninv + 1) or 0) + #wPfx))
     local thanks = (wPfx ~= "" and avail > 0) and OS.FormatTemplate(OS.Str(dCfg.thanksText, "Thanks for riding with OpenSummons!"), {
-      rider = paidE.rider, driver = OS.PlayerName(), dest = shiftDest, price = paidE.price or 0,
+      rider = paidE.rider, driver = OS.PlayerName(), dest = shiftDest, price = paidE.isQuickRide and OS.FormatMoney(paidE.price, "Free") or (paidE.price or 0),
     }, avail) or ""
     local lines = {}
     if thanks ~= "" then lines[#lines + 1] = wPfx .. thanks end
@@ -861,7 +850,7 @@ local function EnqueueAndMaybeAutoInvite(req)
     local ex = D.queue[i]
     if ex.key == rk then
       if ex.stage == "paid" and not D.rosterKeys[rk] then
-        RememberCompleted(ex); if OS.RecordSummon then OS.RecordSummon() end
+        if OS.RecordSummon then OS.RecordSummon() end
         ClearEntryRefs(ex); tremove(D.queue, i); break
       end
       return Reject("busy")
@@ -883,7 +872,7 @@ local function EnqueueAndMaybeAutoInvite(req)
     id = req.id, rider = OS.CleanName(rawRider), rawRider = rawRider, key = rk,
     adapterId = req.adapterId, dest = OS.Sanitize(req.dest or "", 40), price = reqPrice,
     isQuickRide = isQr, qrExpiresAt = isQr and (now + QR_ACCEPT_TIMEOUT) or nil,
-    status = "pending", stage = "queued", ts = now,
+    status = "pending", stage = "queued",
   }
   D.queue[#D.queue + 1] = e
   D.lastRiderAskAt = now
@@ -956,24 +945,10 @@ OS.RegisterEvent("CHAT_MSG_WHISPER", function(_, text, sender)
     dest = OS.Sanitize(dCfg.dest or "Orgrimmar", 40), price = Floor0(dCfg.price, 0),
   })
 end)
-local function HandleRating(reqId, riderName, stars)
-  local st = floor(OS.Num(stars, 0))
-  if st < 1 or st > 5 or ratedReqIds[reqId] then return end
-  local now = OS.Now()
-  ratedReqIds[reqId] = now
-  PruneTimedMap(ratedReqIds, RECENT_COMPLETED_TTL, now, KeepRatedKey)
-  OS.Print(riderName .. " rated your summon " .. st .. "/5 stars."); EmitChg()
-end
 OS.On("RIDE_EVENT", function(evt)
   if type(evt) ~= "table" or not evt.id then return end
   local e, idx = FindEntry(evt.id)
-  if not e then
-    if evt.kind == "T" and recentCompleted[evt.id] then
-      local rc, fk = recentCompleted[evt.id], OS.Key(evt.from)
-      if fk ~= "" and fk == rc.key then HandleRating(evt.id, rc.rider, evt.stars) end
-    end
-    return
-  end
+  if not e then return end
   local fk = OS.Key(evt.from)
   if fk == "" or fk ~= e.key then return end
   if evt.kind == "C" then
@@ -994,7 +969,7 @@ OS.On("RIDE_EVENT", function(evt)
       if e.stage == "paid" then SendStage(e, "paid") end
       EmitChg()
     end
-  elseif evt.kind == "T" then HandleRating(evt.id, e.rider, evt.stars) end
+  end
 end)
 local cachedSummonSpellLower = nil
 local function GetSummonSpellLower()
@@ -1039,10 +1014,13 @@ end
 local function OnSpellcastAbort(ev, unit, a2, a3)
   if OS.IsSecret(unit) or unit ~= "player" or not MatchesSummonSpell(a2, a3) then return end
   local wasActive = (D.pendingSummonReqId ~= nil or D.castingReqId ~= nil)
-  if ev == "UNIT_SPELLCAST_FAILED" then D.lastSummonFailAt, D.lastSummonCastAt = wasActive and 0 or OS.Now(), 0 end
+  if ev == "UNIT_SPELLCAST_FAILED" then
+    D.lastSummonFailAt = wasActive and 0 or OS.Now()
+    if not D.castingReqId then D.lastSummonCastAt = 0 end
+  end
   local changed = false
   if D.pendingSummonReqId then D.pendingSummonReqId, D.pendingSummonAt, changed = nil, 0, true end
-  if D.castingReqId then
+  if ev == "UNIT_SPELLCAST_INTERRUPTED" and D.castingReqId then
     local e = FindEntry(D.castingReqId)
     D.castingReqId = nil
     if e and (e.stage == "summoning" or e.stage == "portal") then
@@ -1068,10 +1046,10 @@ OS.RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP", function(_, unit, a2, a3)
 end)
 local function OnAvailEvent() D.EvaluateAutoPause(); BroadcastShiftIfAvailabilityChanged() end
 function D.OnCombatExit() FlushPendingDeclines(); D.EvaluateAutoPause(); BroadcastShiftIfAvailabilityChanged() end
-local function OnBagUpdate()
+local function OnBagUpdate(ev)
   if D.state == "closed" then return end
   local shards = OS.ShardCount()
-  if lastBagShardCount ~= nil and shards == lastBagShardCount and D.pauseReason ~= "shards" then return end
+  if lastBagShardCount ~= nil and shards == lastBagShardCount and (ev ~= "BAG_UPDATE_DELAYED" or D.pauseReason ~= "shards") then return end
   lastBagShardCount = shards; D.EvaluateAutoPause()
 end
 OS.RegisterEvent("BAG_UPDATE", OnBagUpdate)
@@ -1120,7 +1098,7 @@ OS.RegisterEvent("CHAT_MSG_SYSTEM", function(_, msg)
       for i = #D.queue, 1, -1 do
         local e = D.queue[i]
         if e.key == k and e.stage == "invited" then
-          if dec then RemoveQueueEntry(e, i); return end
+          if dec then D.Decline(e.id, "declined"); return end
           e.stage = "accepted"; changed = true
         end
       end

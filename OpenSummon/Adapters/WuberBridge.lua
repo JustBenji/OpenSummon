@@ -8,7 +8,7 @@ local Bridge = {
   prefix = "WUBER",
   enabledDefault = true,
   readOnly = false,
-  stats = { rx = 0, tx = 0, dropped = 0, ignoredFlags = 0, ignoredProofs = 0 },
+  stats = { rx = 0, tx = 0, dropped = 0 },
 }
 
 local hostRef = nil
@@ -322,12 +322,13 @@ local function FindWalkSlot(list)
   return false
 end
 
-local function ScheduleNextWalk()
+local function ScheduleNextWalk(keepArmed)
+  if keepArmed and walkTimer then return true end
   walkTimer = ClearT(walkTimer)
   if IsTestMode() or not FindWalkSlot(PrimaryChannelSet()) then return false end
   local now = OS.Now()
-  local delay = math.max(JOIN_GAP, nextJoinAt - now)
-  nextJoinAt = now + delay
+  local delay = (nextJoinAt > now) and (nextJoinAt - now) or JOIN_GAP
+  if nextJoinAt <= now then nextJoinAt = now + delay end
   walkTimer = OS.After(delay, function()
     walkTimer = nil
     if not IsTestMode() and Enabled() and not channelLocked then JoinAndPing() end
@@ -339,16 +340,21 @@ local function AdvanceFromSlot(chanName, slotIdx, shouldLeave, isHard)
   echoTimer, pendingJoinTimer = ClearT(echoTimer), ClearT(pendingJoinTimer)
   pingedSlot, pendingJoinChan, resumedSavedSlot, settledSilent = nil, nil, false, false
   if IsTestMode() then walkTimer = ClearT(walkTimer); return end
-  local lower = OS.Str(chanName, ""):lower()
+  local now = OS.Now()
+  local lower, cleared = OS.Str(chanName, ""):lower(), false
   if lower ~= "" then
-    skippedChannels[lower] = OS.Now() + (isHard and SKIP_TTL or SILENCE_SKIP_TTL)
+    skippedChannels[lower] = now + (isHard and SKIP_TTL or SILENCE_SKIP_TTL)
     hardSkipped[lower] = isHard and true or nil
-    if activeChannelName and activeChannelName:lower() == lower then activeChannelName, activeSlot, channelLocked = nil, nil, false end
+    if activeChannelName and activeChannelName:lower() == lower then
+      activeChannelName, activeSlot, channelLocked, cleared = nil, nil, false, true
+    end
     if pendingVoiceSlot and slotIdx == pendingVoiceSlot then pendingVoiceSlot = nil end
     if shouldLeave and type(OS.LeaveChan) == "function" then OS.LeaveChan(chanName) end
   end
   if slotIdx and slotIdx >= walkIdx then walkIdx = slotIdx + 1 elseif not slotIdx then walkIdx = walkIdx + 1 end
-  ScheduleNextWalk()
+  nextJoinAt = math.max(nextJoinAt, now + JOIN_GAP)
+  local scheduled = ScheduleNextWalk(false)
+  if cleared and scheduled then OS.Emit("NETWORKS_CHANGED") end
 end
 
 ArmEchoWatch = function(chanName, slotIdx)
@@ -404,11 +410,12 @@ local function JoinSlot(slotIdx, isVoice)
   local cid = ChanId(name)
   if cid <= 0 then
     local now = OS.Now()
-    if now < nextJoinAt then
+    if (nextJoinAt - now) > 0.05 then
       if isVoice and oldChan and oldChan:lower() ~= name:lower() then pendingLeaveChan = oldChan end
-      ScheduleNextWalk()
+      if isVoice or not walkTimer then ScheduleNextWalk(true) end
       return 0, nil
     end
+    walkTimer = ClearT(walkTimer)
     nextJoinAt = now + JOIN_GAP
     cid = OS.JoinChan(name)
   end
@@ -416,7 +423,8 @@ local function JoinSlot(slotIdx, isVoice)
     pendingJoinChan, pendingLeaveChan, pendingJoinTimer = nil, nil, ClearT(pendingJoinTimer)
     if activeSlot ~= slotIdx then slotJoinedAt = OS.Now() end
     activeChannelName, activeSlot, needsManualJoin = name, slotIdx, false
-    if isVoice then pendingVoiceSlot, resumedSavedSlot = nil, false; LeaveOld(oldChan, name:lower()) end
+    if isVoice then pendingVoiceSlot, resumedSavedSlot = nil, false end
+    LeaveOld(oldChan, name:lower())
     ArmEchoWatch(name, slotIdx)
     if isVoice and pingedSlot ~= slotIdx then pingedSlot = slotIdx; Bridge:Ping() end
     OS.Emit("NETWORKS_CHANGED")
@@ -475,8 +483,8 @@ local function RecordSlotVoice(driverKey, rawSlot)
     if c > bestCount or (c == bestCount and t > bestTs) then bestSlot, bestCount, bestTs = s, c, t end
   end
   if not bestSlot or (bestSlot == activeSlot and activeChannelName and ChanId(activeChannelName) > 0) then return false end
-  if not IsLiveLocked() then return SwitchToSlot(bestSlot) end
-  return false
+  if bestSlot == pendingVoiceSlot and (walkTimer ~= nil or (pendingJoinChan and pendingJoinChan:lower() == list[bestSlot]:lower())) then return false end
+  return SwitchToSlot(bestSlot)
 end
 
 TryJoinCurrent = function()
@@ -906,14 +914,10 @@ function Bridge:SendStage(target, reqId, stage, payee, crew)
 end
 function Bridge:SendLanded(target, reqId) return SendWhisper(target, "L", { reqId }) end
 function Bridge:SendSummonAccepted(target, reqId) return SendWhisper(target, "Y", { reqId }) end
-function Bridge:SendRating(target, reqId, stars)
-  return SendWhisper(target, "T", { reqId, tostring(math.max(1, math.min(5, math.floor(OS.Num(stars, 0))))) })
-end
 
 function Bridge:Stats()
   return {
     rx = stats.rx, tx = stats.tx, dropped = stats.dropped,
-    ignoredFlags = stats.ignoredFlags, ignoredProofs = stats.ignoredProofs,
     seen = hostRef and hostRef.GetSightingCount(Bridge.id) or 0,
     channel = Bridge.ActiveChannelName(),
   }
@@ -926,7 +930,7 @@ function Bridge.HandleMessage(message, dist, sender, chanName)
   local parts = OS.Split(msg, "~")
   local kind, proto = parts[1], OS.Num(parts[2], 0)
   if not kind or proto ~= OS.PROTO then Drop(); return end
-  if kind == "VG" then Drop(); stats.ignoredProofs = stats.ignoredProofs + 1; IncStat("ignoredVigProofs"); return end
+  if kind == "VG" then Drop(); IncStat("ignoredVigProofs"); return end
   local rawSender = OS.FullName(sender)
   local who, ch = OS.CleanName(rawSender), OS.Str(dist, ""):upper()
   if who == "" then Drop(); return end
@@ -955,8 +959,8 @@ function Bridge.HandleMessage(message, dist, sender, chanName)
   if ch == "WHISPER" and not isSelf and senderKey ~= "" then offlineBackoff[senderKey] = nil end
 
   if kind == "D" then
-    if f[25] and f[25] ~= "" and f[25] ~= "0" then stats.ignoredFlags = stats.ignoredFlags + 1; IncStat("ignoredVigFlags") end
-    if f[34] and f[34] ~= "" and f[34] ~= "0" then stats.ignoredProofs = stats.ignoredProofs + 1; IncStat("ignoredVigProofs") end
+    if f[25] and f[25] ~= "" and f[25] ~= "0" then IncStat("ignoredVigFlags") end
+    if f[34] and f[34] ~= "" and f[34] ~= "0" then IncStat("ignoredVigProofs") end
     local myCode, rxCode = RulesetCode(), OS.Str(f[29], ""):upper()
     if myCode ~= "" and rxCode ~= "" and rxCode:match("^[A-J]$") and rxCode ~= myCode then
       local mySid = (type(OS.ServerId) == "function") and OS.ServerId() or nil
@@ -997,7 +1001,7 @@ function Bridge.HandleMessage(message, dist, sender, chanName)
   elseif kind == "Q" then
     stats.rx = stats.rx + 1
     if ch == "CHANNEL" and not isSelf and not isWuberNet and not IsBlocked(rawSender, "driver") then LockLiveChannel(cleanChan) end
-    if f[3] and f[3] ~= "" and f[3] ~= "0" then stats.ignoredFlags = stats.ignoredFlags + 1; IncStat("ignoredVigFlags") end
+    if f[3] and f[3] ~= "" and f[3] ~= "0" then IncStat("ignoredVigFlags") end
     if not IsTestMode() and IsBcast() then
       if ch == "WHISPER" then
         if not isSelf and OS.Driver.NoteRiderAsk then OS.Driver.NoteRiderAsk() end
@@ -1068,7 +1072,7 @@ function Bridge.HandleMessage(message, dist, sender, chanName)
     elseif kind == "L" or kind == "Y" then
       hostRef.OnRideEvent(Bridge.id, { kind = kind, id = reqId, from = who })
     elseif kind == "T" then
-      hostRef.OnRideEvent(Bridge.id, { kind = "T", id = reqId, from = who, stars = math.floor(OS.Num(f[2], 0)) })
+      return
     else
       okKind = false; Drop()
     end
@@ -1116,7 +1120,7 @@ local function HandleChannelNotice(_, noticeType, _, _, channelString, _, _, _, 
   local list = PrimaryChannelSet()
   local matchIdx = (cname ~= "") and FindSlotByName(cname) or nil
   if not matchIdx then
-    if loginDeferred and notice == "YOU_JOINED" then StartLoginJoin() end
+    if loginDeferred and notice == "YOU_JOINED" and IsLoginChanReady() then StartLoginJoin() end
     return
   end
   if loginDeferred and notice == "YOU_JOINED" then loginTimer, loginDeferred = ClearT(loginTimer), false end
@@ -1165,14 +1169,18 @@ local function ParsePlayerNotFound(msg)
 end
 
 local function HandleSystemMessage(_, msg)
-  if not Enabled() or OS.IsSecret(msg) then return end
+  if not hostRef or OS.IsSecret(msg) or IsTestMode() then return end
+  local wuberOn, nativeOn = Enabled(), hostRef.IsEnabled("native")
+  if not (wuberOn or nativeOn) then return end
   local missing = ParsePlayerNotFound(msg)
   if not missing then return end
   local key = OS.Key(missing)
   if key == "" then return end
-  offlineBackoff[key], gossipQueue[key] = OS.Now() + WD_OFFLINE, nil
-  for i = #wdQueue, 1, -1 do if wdQueue[i] and wdQueue[i].key == key then table.remove(wdQueue, i) end end
-  hostRef.RemoveDriver("wuber", missing)
+  if wuberOn then
+    offlineBackoff[key], gossipQueue[key] = OS.Now() + WD_OFFLINE, nil
+    for i = #wdQueue, 1, -1 do if wdQueue[i] and wdQueue[i].key == key then table.remove(wdQueue, i) end end
+    hostRef.RemoveDriver("wuber", missing)
+  end
   hostRef.RemoveDriver("native", missing)
   OS.Emit("DRIVER_UNREACHABLE", missing)
 end

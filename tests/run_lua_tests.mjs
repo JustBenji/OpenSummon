@@ -205,7 +205,8 @@ function createLuaState(initOverridesLua = "") {
     function IsInGroup() return MockState.inGroup end
     function IsInRaid() return MockState.inRaid end
     function GetNumGroupMembers()
-      if not MockState.inGroup and not MockState.inRaid then return 0 end
+      if MockState.inRaid then return #MockState.groupMembers end
+      if not MockState.inGroup then return 0 end
       return #MockState.groupMembers + 1
     end
     function UnitIsGroupLeader(u) return MockState.isLeader end
@@ -444,6 +445,7 @@ function createLuaState(initOverridesLua = "") {
     function setglobal(k, v) _G[k] = v end
 
     local function FireHooks(w, ev, ...)
+      if w._scripts and w._scripts[ev] then return end
       local list = w._hooksList and w._hooksList[ev]
       if list then
         for i = 1, #list do list[i](w, ...) end
@@ -653,6 +655,15 @@ function createLuaState(initOverridesLua = "") {
         self._hooks[k] = fn
         self._hooksList[k] = self._hooksList[k] or {}
         self._hooksList[k][#self._hooksList[k] + 1] = fn
+        local prev = self._scripts[k]
+        if prev then
+          self._scripts[k] = function(...)
+            prev(...)
+            return fn(...)
+          end
+        else
+          self._scripts[k] = fn
+        end
       end
       function w:SetAttribute(k, v) self._attrs[k] = v end
       function w:GetAttribute(k) return self._attrs[k] end
@@ -1151,7 +1162,7 @@ const suites = [
         OS.Driver.AddCrew("Clicker A")
         OS.Driver.AddCrew("Clicker B")
         OS.FireWowEvent("GROUP_ROSTER_UPDATE")
-        assert(OS.Driver.GetShift().seats == 36, "Raid auto seats must be 40 - 4 = 36, got " .. tostring(OS.Driver.GetShift().seats))
+        assert(OS.Driver.GetShift().seats == 37, "Raid auto seats must be 40 - 3 = 37, got " .. tostring(OS.Driver.GetShift().seats))
         local cl5, onlineCnt5 = OS.Driver.CrewList(), 0
         for i = 1, #cl5 do
           if cl5[i].status == "group" or cl5[i].status == "online" then onlineCnt5 = onlineCnt5 + 1 end
@@ -1770,7 +1781,7 @@ const suites = [
         assert(not okCbt and errCbt == "combat", "Must refuse whisper back in combat")
         MockState.combat = false
 
-        -- Rider 1-button lifecycle + local 5-star rating + T~ compat packet (Zero-VIP unaffected)
+        -- Rider 1-button lifecycle + review/stars removed (Zero-VIP unaffected)
         OS.Driver.Close()
         MockState.inGroup = false
         MockState.groupMembers = {}
@@ -1806,14 +1817,13 @@ const suites = [
         assert(OS.Rider.NextButtonPlan().kind == "thanks")
         assert(OS.db.history.rides == 1, "Paid ride must increment local history.rides")
 
-        MockState.sentAddon = {}
-        assert(OS.Rider.RateActive(5) == true)
-        assert(OS.Rider.active.stars == 5 and OS.Rider.active.rated == true and OS.db.history.ratings == nil, "RateActive must stamp active stars without deleted history.ratings")
-        local sawT = false
-        for i = 1, #MockState.sentAddon do
-          if MockState.sentAddon[i].msg:sub(1, 4) == "T~1~" then sawT = true end
-        end
-        assert(sawT, "RateActive must send T~ compat packet")
+        -- Review/stars removed: RateActive, SendRating, banner.starBtns must be nil
+        if not OS.MainWindow.frame then OS.MainWindow.Create() end
+        local p = OS.MainWindow.panels.ride
+        assert(OS.Rider.RateActive == nil and OS.AdapterHost.SendRating == nil, "RateActive and AdapterHost.SendRating must be removed")
+        assert(OS.AdapterHost.Get("native").SendRating == nil and OS.AdapterHost.Get("wuber").SendRating == nil, "Adapter SendRating methods must be removed")
+        assert(p and p.banner and p.banner.starBtns == nil, "Ride banner must not create starBtns")
+        assert(OS.db.history.ratings == nil, "Deleted history.ratings must stay nil")
 
         MockState.sentChat = {}
         assert(OS.Rider.ThankAndLeave() == true)
@@ -1935,7 +1945,7 @@ const suites = [
         wb.HandleMessage("D~1~Everlook~1452~610~380~50000~summon~open~1~3~H~0.2.0~~0~1~EU-PvE~1~~~~~20~~~~~~~~~~~1~~~~~", "CHANNEL", "Peer Warlock", "WuberRideH")
         assert(OS.Driver.ReachabilityStatus().level == "ok", "Own echo + peer proof on active Wuber channel must turn Visible")
 
-        -- 9. Driver: thanks macro 255B /uninvite preserved, underpay guard, recentCompleted T~ rating, EvaluateAutoPause resume
+        -- 9. Driver: thanks macro 255B /uninvite preserved, underpay guard, inbound T~ silently ignored, EvaluateAutoPause resume
         OS.db.driver.thanksText = string.rep("A", 200)
         MockState.inGroup = true
         MockState.isLeader = true
@@ -1946,11 +1956,15 @@ const suites = [
         assert(#tPlan.macro <= 255 and tPlan.macro:find("/uninvite VeryLongName%-TwistingNether"), "Thanks macro must keep intact /uninvite <= 255B")
         OS.Driver.MarkDone("AbCdEf")
         MockState.prints = {}
+        local natT = OS.AdapterHost.Get("native")
+        local natDropT0, wubDropT0, errCountT0 = natT:Stats().dropped, wb:Stats().dropped, #__OS_TEST_ERRORS
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "T~1~AbCdEf~5", "WHISPER", "VeryLongName-Twisting Nether")
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "T~1~AbCdEf~5", "WHISPER", "VeryLongName-Twisting Nether")
         OS.Emit("RIDE_EVENT", { kind = "T", id = "AbCdEf", from = "VeryLongName-Twisting Nether", stars = 5 })
-        assert(#MockState.prints >= 1 and MockState.prints[#MockState.prints]:find("5", 1, true), "Late T~ rating after MarkDone must print live rating")
-        local printsAfterFirstT = #MockState.prints
-        OS.Emit("RIDE_EVENT", { kind = "T", id = "AbCdEf", from = "VeryLongName-Twisting Nether", stars = 5 })
-        assert(#MockState.prints == printsAfterFirstT, "Duplicate T~ rating for same reqId must be deduped")
+        assert(#MockState.prints == 0 and #__OS_TEST_ERRORS == errCountT0, "Inbound T~1~AbCdEf~5 must be silently ignored with 0 prints and 0 errors")
+        assert(natT:Stats().dropped == natDropT0 and wb:Stats().dropped == wubDropT0, "Valid inbound T~1~AbCdEf~5 must not increment dropped")
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "T~1~~5", "WHISPER", "VeryLongName-Twisting Nether")
+        assert(natT:Stats().dropped == natDropT0 + 1, "Malformed T~1~~5 with empty reqId must remain dropped")
         OS.Driver.queue = { { id = "ShRtTr", rider = "Cheap Rider", rawRider = "Cheap Rider", key = "cheap rider", adapterId = "native", price = 50000, stage = "arrived", status = "accepted" } }
         MockState.npcName = "Cheap Rider"
         OS.FireWowEvent("TRADE_SHOW")
@@ -1968,7 +1982,7 @@ const suites = [
         assert(OS.Driver.state == "open", "Turning autoPause OFF while auto-paused must resume")
         MockState.shards = 10
 
-        -- 10. Rider: pay-before-arrive non-regression, S~done retention, single-rate + trip stars backfill, combat ThankAndLeave
+        -- 10. Rider: pay-before-arrive non-regression, S~done retention, ratings removed, combat ThankAndLeave
         OS.Driver.Close()
         MockState.inGroup = false
         MockState.groupMembers = {}
@@ -1987,8 +2001,8 @@ const suites = [
         OS.FireWowEvent("ZONE_CHANGED_NEW_AREA")
         assert(OS.Rider.active.stage == "paid", "CheckArrival must never regress paid->arrived")
         OS.Emit("RIDE_EVENT", { kind = "S", id = rid, from = "Safe Driver", stage = "done" })
-        assert(OS.Rider.active ~= nil and OS.Rider.active.stage == "done", "S~done must keep active ride for rating")
-        assert(OS.Rider.RateActive(4) == true and OS.Rider.RateActive(5) == false and OS.Rider.active.stars == 4, "RateActive must allow rating once only")
+        assert(OS.Rider.active ~= nil and OS.Rider.active.stage == "done", "S~done must keep active ride until Finish")
+        assert(OS.Rider.RateActive == nil and OS.AdapterHost.SendRating == nil, "RateActive and AdapterHost.SendRating must be nil")
         assert(OS.db.history.trips == nil and OS.db.history.ratings == nil, "Deleted DC-11 history.trips/ratings must stay nil")
         MockState.combat = true
         MockState.inGroup = true
@@ -2262,15 +2276,20 @@ const suites = [
           "ENG-01: P event must keep 6s QR timeout armed and fail over to next candidate")
         OS.Rider.Cancel()
 
-        -- ENG-01 normal ride: P cancels 5s resendTimer while keeping 40s timeout armed
+        -- ENG-01 normal ride: P cancels 8s resendTimer while keeping 40s timeout armed
         assert(OS.Rider.BookDriver({ name = "NormP Lock", dest = "Orgrimmar", price = 10000, state = "open", adapterId = "native" }) == true)
         local normP = OS.Rider.active
+        MockState.sentAddon = {}
         OS.Emit("RIDE_EVENT", { kind = "P", id = normP.id, from = normP.driver, pos = 1, eta = 20 })
-        MockState.time = MockState.time + 6.0
+        MockState.time = MockState.time + 9.0
         OS.RunTickers()
-        assert(OS.Rider.active and OS.Rider.active.id == normP.id and OS.Rider.active.resent ~= true,
-          "ENG-01: P event on normal ride must cancel 5s resendTimer")
-        MockState.time = MockState.time + 36.0
+        local extraR = 0
+        for i = 1, #MockState.sentAddon do
+          if MockState.sentAddon[i].msg:sub(1, 4) == "R~1~" then extraR = extraR + 1 end
+        end
+        assert(OS.Rider.active and OS.Rider.active.id == normP.id and OS.Rider.active.resent ~= true and extraR == 0,
+          "ENG-01: P event on normal ride must cancel 8s resendTimer with 0 extra R~1~")
+        MockState.time = MockState.time + 32.0
         OS.RunTickers()
         assert(OS.Rider.active == nil, "ENG-01: P event on normal ride must keep 40s timeout armed")
 
@@ -3206,17 +3225,17 @@ const suites = [
         end
         assert(rp.chooseWrap.btns.quick:GetWidth() > rp.chooseWrap.btns.list:GetWidth() and rp.chooseWrap.btns.quick:GetHeight() > rp.chooseWrap.btns.list:GetHeight(),
           "Quick Ride hero card must be bigger than List and Map")
-        rp.chooseWrap.btns.quick._hooks["OnMouseDown"](rp.chooseWrap.btns.quick)
+        rp.chooseWrap.btns.quick._scripts["OnMouseDown"](rp.chooseWrap.btns.quick)
         for _ = 1, 6 do if rp.chooseWrap.btns.quick._scripts["OnUpdate"] then rp.chooseWrap.btns.quick._scripts["OnUpdate"](rp.chooseWrap.btns.quick, 0.02) end end
         assert(rp.chooseWrap.btns.quick._osHoverLevel < 0, "Concept A Quick Ride press must dip inward")
-        rp.chooseWrap.btns.quick._hooks["OnMouseUp"](rp.chooseWrap.btns.quick)
+        rp.chooseWrap.btns.quick._scripts["OnMouseUp"](rp.chooseWrap.btns.quick)
         rp.chooseWrap.btns.quick._scripts["OnClick"](rp.chooseWrap.btns.quick)
         assert(OS.MainWindow.rideMode == "qb_list", "Clicking Concept A Quick Ride card must switch to qb_list")
 
         assert(rp.pingBtn._osPressReady == true and rp.pingBtn._hooks["OnMouseDown"] ~= nil, "Regular buttons must have click press feedback")
-        rp.pingBtn._hooks["OnMouseDown"](rp.pingBtn)
+        rp.pingBtn._scripts["OnMouseDown"](rp.pingBtn)
         assert(rp.pingBtn._osPressShade:IsShown() and not rp.pingBtn._osTopSpec:IsShown(), "Regular button MouseDown must show recessed press shade")
-        rp.pingBtn._hooks["OnMouseUp"](rp.pingBtn)
+        rp.pingBtn._scripts["OnMouseUp"](rp.pingBtn)
         assert(not rp.pingBtn._osPressShade:IsShown() and rp.pingBtn._osTopSpec:IsShown(), "Regular button MouseUp must restore top specular highlight")
         local castBtn = MockState.frames["OpenSummonCastButton"]
         OS.Driver.Open("Orgrimmar", 50000, 3, "")
@@ -3240,14 +3259,14 @@ const suites = [
         end
         local rb = rp.rideActionBtn
         local rbDrv = rb._osAnimDriver or rb
-        rb._hooks["OnEnter"](rb)
+        rb._scripts["OnEnter"](rb)
         rbDrv._scripts["OnUpdate"](rbDrv, 0.05)
         assert(rb._osHoverLevel > 0.5, "Apple spring hover must pop quickly (>0.5 in 50ms), got " .. tostring(rb._osHoverLevel))
-        rb._hooks["OnMouseDown"](rb)
+        rb._scripts["OnMouseDown"](rb)
         for _ = 1, 6 do if rbDrv._scripts["OnUpdate"] then rbDrv._scripts["OnUpdate"](rbDrv, 0.02) end end
         assert(rb._osHoverLevel < 0, "Apple spring press must dip negative on MouseDown, got " .. tostring(rb._osHoverLevel))
-        rb._hooks["OnMouseUp"](rb)
-        rb._hooks["OnLeave"](rb)
+        rb._scripts["OnMouseUp"](rb)
+        rb._scripts["OnLeave"](rb)
         for _ = 1, 30 do if rbDrv._scripts["OnUpdate"] then rbDrv._scripts["OnUpdate"](rbDrv, 0.016) end end
         assert(rb._osHoverLevel == 0, "Apple spring leave must settle cleanly to 0, got " .. tostring(rb._osHoverLevel))
 
@@ -3675,8 +3694,144 @@ const suites = [
         MockState.channelById[11] = "WuberRouteH"
         OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", "11. WuberRouteH", "", "", 0, 11, "WuberRouteH")
         assert(MockState.channels["WuberRideH"] == nil, "B-34/Pony #8: YOU_JOINED on new slot must leave previous WuberRideH")
+
+        -- r3-pony-gate #8: separate no-YOU_JOINED async-timeout sub-check advancing +5s twice
+        MockState.time = MockState.time + 5
+        OS.RunTickers()
+        local att2Before = #MockState.joinedAttempts
+        fHop[27] = "7"
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "D~1~" .. table.concat(fHop, "~"), "WHISPER", "Voice Driver")
+        local att2 = #MockState.joinedAttempts
+        assert(att2 == att2Before + 1, "r3-pony-gate #8: f[27]=7 must dispatch 1 async join attempt for WuberWheelH")
+        MockState.time = MockState.time + 5
+        OS.RunTickers()
+        assert(#MockState.joinedAttempts == att2, "r3-pony-gate #8: First +5s past JOIN_GAP without YOU_JOINED must NOT re-attempt join")
+        MockState.time = MockState.time + 5
+        OS.RunTickers()
+        assert(#MockState.joinedAttempts == att2, "r3-pony-gate #8: Second +5s without YOU_JOINED must NOT re-attempt join")
       `,
         "15e P4 ActiveChannelId, D7.2b NETWORKS_CHANGED & async JoinChan"
+      );
+
+      // 15f. Wave 3 Regressions (v0.3.0, ERR_DECLINE_GROUP_S N~declined, manual leave C~, disabled GetChannelIdBySubstr, WuberBridge HandleSystemMessage with wuber disabled, RIDER_CHANGED QBM._cache clear, UNIT_SPELLCAST_FAILED non-abort)
+      const L6 = createLuaState();
+      runLua(
+        L6,
+        `
+        local OS = OpenSummon
+        OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+        OS.FireWowEvent("PLAYER_LOGIN")
+        OS.MainWindow.Create()
+
+        -- 1. Version bump
+        assert(OS.VERSION == "0.3.0", "Wave 3 OS.VERSION must be 0.3.0, got " .. tostring(OS.VERSION))
+
+        -- 2. ERR_DECLINE_GROUP_S sends N~declined and removes queue entry
+        OS.Driver.Open("Orgrimmar", 50000, 3, "")
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~DecGrp~Orgrimmar~50000~~0.3.0~", "WHISPER", "Decline Rider")
+        assert(OS.Driver.OnInviteClicked("DecGrp") == true and OS.Driver.queue[1].stage == "invited")
+        MockState.sentAddon = {}
+        OS.FireWowEvent("CHAT_MSG_SYSTEM", "Decline Rider declines your group invitation.")
+        local sawDeclinedN = false
+        for i = 1, #MockState.sentAddon do
+          local m = MockState.sentAddon[i]
+          if m.prefix == "OPENSUM" and m.chatType == "WHISPER" and m.target == "Decline Rider" and m.msg == "N~1~DecGrp~declined" then
+            sawDeclinedN = true
+          end
+        end
+        assert(#OS.Driver.queue == 0 and sawDeclinedN, "ERR_DECLINE_GROUP_S must dequeue rider and send N~1~DecGrp~declined")
+        OS.Driver.Close()
+
+        -- 3. Manual party leave sends C~ to driver
+        OS.AdapterHost.ClearSightings()
+        OS.AdapterHost.ReportDriver("native", { name = "Leave Lock", dest = "Orgrimmar", price = 20000, state = "open", seats = 3, faction = "H" })
+        assert(OS.Rider.BookDriver(OS.AdapterHost.GetDrivers("Orgrimmar")[1]) == true)
+        local lvId = OS.Rider.active.id
+        MockState.inGroup = true
+        MockState.groupMembers = { { unit = "party1", name = "Leave Lock", connected = true } }
+        OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+        assert(OS.Rider.active and OS.Rider.active.stage == "ingroup")
+        MockState.sentAddon = {}
+        MockState.inGroup = false
+        MockState.groupMembers = {}
+        OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+        local sawLeaveC = false
+        for i = 1, #MockState.sentAddon do
+          local m = MockState.sentAddon[i]
+          if m.prefix == "OPENSUM" and m.chatType == "WHISPER" and m.target == "Leave Lock" and m.msg == ("C~1~" .. lvId) then
+            sawLeaveC = true
+          end
+        end
+        assert(OS.Rider.active == nil and sawLeaveC, "Manual party leave must clear active ride and send C~1~" .. tostring(lvId))
+
+        -- 4. GetChannelIdBySubstr skips disabled channel across all lookup branches
+        assert(OS.GetChannelIdBySubstr("services") == 4, "Enabled Services channel must resolve to id 4")
+        MockState.disabledChannels["Services"] = true
+        assert(OS.GetChannelIdBySubstr("services") == 0 and OS.GetChannelIdBySubstr("Services") == 0,
+          "GetChannelIdBySubstr must skip disabled Services channel")
+        MockState.disabledChannels["Services"] = nil
+
+        -- 5. WuberBridge HandleSystemMessage removes native driver & emits DRIVER_UNREACHABLE when Wuber disabled
+        OS.AdapterHost.SetEnabled("wuber", false)
+        OS.AdapterHost.ClearSightings()
+        OS.AdapterHost.ReportDriver("native", { name = "Ghost Lock", dest = "Orgrimmar", price = 20000, state = "open", seats = 3, faction = "H" })
+        assert(#OS.AdapterHost.GetDrivers("Orgrimmar", true, 0) == 1)
+        local unreachWho = nil
+        OS.On("DRIVER_UNREACHABLE", function(who) unreachWho = who end)
+        OS.FireWowEvent("CHAT_MSG_SYSTEM", "No player named 'Ghost Lock' is currently playing.")
+        assert(#OS.AdapterHost.GetDrivers("Orgrimmar", true, 0) == 0,
+          "HandleSystemMessage must remove native driver when Wuber adapter is disabled")
+        assert(unreachWho == "Ghost Lock",
+          "HandleSystemMessage must emit DRIVER_UNREACHABLE when Wuber adapter is disabled, got " .. tostring(unreachWho))
+        OS.AdapterHost.SetEnabled("wuber", true)
+
+        -- 6. RIDER_CHANGED clears QBM._cache before RefreshRide
+        OS.AdapterHost.ClearSightings()
+        OS.AdapterHost.ReportDriver("native", { name = "FreeCache Lock", dest = "Orgrimmar", mapID = 1454, x = 0.45, y = 0.64, price = 0, state = "open", seats = 3, queue = 0, quickRide = true, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+        assert(OS.Rider.QuickRideLocation("orgrimmar", 0) == true)
+        local fcId = OS.Rider.active.id
+        OS.db.rider.freeCooldown["freecache lock"] = OS.Epoch() + 600
+        OS.Emit("DRIVERS_CHANGED")
+        OS.MainWindow.ShowTab("ride")
+        OS.MainWindow.SetRideMode("qb_list")
+        local QBM = OS.QuickBookMenu
+        assert(QBM._cache ~= nil and QBM.rows[1].loc ~= nil and QBM.rows[1].loc.key == "orgrimmar" and QBM.rows[1].loc.qrIsFree == false,
+          "Initial cooldown Free QR cache must mark qrIsFree=false")
+        assert(not QBM.rows[1].priceTxt:GetText():find("Free", 1, true),
+          "Initial cooldown Free QR row must not display Free")
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "S~1~" .. fcId .. "~done", "WHISPER", "FreeCache Lock")
+        assert(QBM.rows[1].loc ~= nil and QBM.rows[1].loc.key == "orgrimmar" and QBM.rows[1].loc.qrIsFree == true,
+          "RIDER_CHANGED must clear QBM._cache before RefreshRide so ClearFreeCd updates row immediately")
+        assert(QBM.rows[1].priceTxt:GetText():find("Free", 1, true),
+          "RIDER_CHANGED refresh must restore Free price label after ClearFreeCd")
+        OS.Rider.EndRide()
+        OS.MainWindow.frame:Hide()
+
+        -- 7. UNIT_SPELLCAST_FAILED does not abort active summoning/portal; UNIT_SPELLCAST_INTERRUPTED still reverts
+        OS.Driver.Open("Orgrimmar", 50000, 3, "")
+        OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~FailSp~Orgrimmar~50000~~0.3.0~", "WHISPER", "Fail Rider")
+        MockState.inGroup = true
+        MockState.groupMembers = { { unit = "party1", name = "Fail Rider", connected = true } }
+        OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+        OS.Driver.OnSummonClicked("FailSp")
+        OS.FireWowEvent("UNIT_SPELLCAST_START", "player", "Ritual of Summoning", 698)
+        assert(OS.Driver.queue[1].stage == "summoning" and OS.Driver.castingReqId == "FailSp")
+        OS.FireWowEvent("UNIT_SPELLCAST_FAILED", "player", "Ritual of Summoning", 698)
+        assert(OS.Driver.queue[1].stage == "summoning" and OS.Driver.castingReqId == "FailSp",
+          "UNIT_SPELLCAST_FAILED must NOT abort active summoning")
+        OS.FireWowEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Ritual of Summoning", 698)
+        assert(OS.Driver.queue[1].stage == "portal" and OS.Driver.castingReqId == "FailSp")
+        OS.FireWowEvent("UNIT_SPELLCAST_FAILED", "player", "Ritual of Summoning", 698)
+        assert(OS.Driver.queue[1].stage == "portal" and OS.Driver.castingReqId == "FailSp",
+          "UNIT_SPELLCAST_FAILED must NOT abort active portal")
+        OS.FireWowEvent("UNIT_SPELLCAST_INTERRUPTED", "player", "Ritual of Summoning", 698)
+        assert(OS.Driver.queue[1].stage == "joined" and OS.Driver.castingReqId == nil,
+          "UNIT_SPELLCAST_INTERRUPTED must still revert active portal to joined")
+        MockState.inGroup = false
+        MockState.groupMembers = {}
+        OS.Driver.Close()
+      `,
+        "15f Wave 3 regressions"
       );
     },
   },
