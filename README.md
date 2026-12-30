@@ -23,9 +23,9 @@ Existing summoning addons often lock players into a single closed network or shi
 - **Blocklist & Settings sub-views:** Client-local blocklist (silent drop for blocked riders, local hide for blocked drivers, plus one-click `Clear Let-Downs`), alert sounds/flash, auto-pause, `minShards`, `autoLeaveOnCancel`, `partyCallout`, `showMinimap`, `ruleset` (`EU-PvE`..`US-HC`), `/Services` cooldown, and ad/party callout templates.
 - **Minimap Button & Slash Commands:** Live numeric badge (queued requests while driving, else open drivers), gentle border alert highlight, right-click to open `Settings`, `/os minimap` to toggle visibility, and `/os` / `/opensummon` / `/opensummons` (`toggle`, `ride`, `drive`, `networks`, `blocklist`, `settings`, `fairness`, `open`, `pause`, `resume`, `close`, `status`).
 
-## Safety Note on Rival Addons
+## Safety Note on Other Addons
 
-Before installing third-party summoning addons (such as community-linked forks or *Summoners Union* packs), always inspect the `.toc` and `.lua` files for unexpected external scripts, unverified trade hooks, or auto-whisper spam. OpenSummons never calls `AcceptTrade` or `SetTradeMoney`.
+Before installing other third-party summoning addons (such as community-linked forks or *Summoners Union* packs), always inspect the `.toc` and `.lua` files for unexpected external scripts, unverified trade hooks, or auto-whisper spam. In accordance with Blizzard's World of Warcraft Terms of Service and UI Add-On Development Policy, OpenSummons never automates trades or protected actions and never calls `AcceptTrade`, `SetTradeMoney`, `PickupTradeMoney`, `AddTradeMoney`, or `RunMacroText` — every invite, summon cast, accept, trade opener, and `/Services` post happens from a real player click.
 
 ## Install / Deploy
 
