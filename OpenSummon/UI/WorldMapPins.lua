@@ -71,14 +71,19 @@ function WMP.ComputePins(shownMapID)
       if not matched then
         matched = {
           x = px, y = py, dest = OS.Str(d.dest, ""), minPrice = 0,
-          count = 0, totalSeats = 0, hasSeats = false, hasOpen = false, drivers = {},
+          count = 0, qrCount = 0, hasQuickRide = false, totalSeats = 0, hasSeats = false, hasOpen = false, drivers = {},
         }
         clusters[#clusters + 1] = matched
       end
       matched.count = matched.count + 1
       matched.drivers[#matched.drivers + 1] = d
-      local dOpen = (d.state == "open" and (d.seats == nil or OS.Num(d.seats, 1) > 0))
+      local seatsOk = (d.seats == nil or OS.Num(d.seats, 1) > 0)
+      local dOpen = (d.state == "open" and seatsOk)
       if dOpen then matched.hasOpen = true end
+      if d.quickRide == true and not d.readOnly and dOpen and OS.Num(d.queue, 0) == 0 then
+        matched.qrCount = matched.qrCount + 1
+        matched.hasQuickRide = true
+      end
       local dp = math.floor(OS.Num(d.price, 0))
       if dp > 0 and (dOpen or not matched.hasOpen) and (matched.minPrice == 0 or dp < matched.minPrice) then
         matched.minPrice = dp
@@ -163,12 +168,15 @@ local function EnsurePin(idx, canvas)
     pin.glow:SetSize(glSz, glSz)
     pin.priceBg:SetSize(baseW + t * 4, pH)
     if pin.glow.SetVertexColor then
-      local open = (pin.cluster and pin.cluster.hasOpen)
-      if open then pin.glow:SetVertexColor(0.76, 0.44, 1.0, 0.14 + t * 0.66)
+      local c = pin.cluster
+      if c and c.hasQuickRide then pin.glow:SetVertexColor(0.984, 0.749, 0.141, 0.22 + t * 0.62)
+      elseif c and c.hasOpen then pin.glow:SetVertexColor(0.76, 0.44, 1.0, 0.14 + t * 0.66)
       else pin.glow:SetVertexColor(0.58, 0.56, 0.72, 0.08 + t * 0.42) end
     end
     if pin.priceBg.SetBackdropBorderColor then
-      if t > 0.05 then pin.priceBg:SetBackdropBorderColor(0.88, 0.66, 1.0, 1.0)
+      if pin.cluster and pin.cluster.hasQuickRide then
+        pin.priceBg:SetBackdropBorderColor(0.984, 0.749, 0.141, 1.0)
+      elseif t > 0.05 then pin.priceBg:SetBackdropBorderColor(0.88, 0.66, 1.0, 1.0)
       else pin.priceBg:SetBackdropBorderColor(0.659, 0.333, 0.969, 0.95) end
     end
     pin._hoverLevel = t
@@ -183,26 +191,7 @@ local function EnsurePin(idx, canvas)
   end
 
   pin:SetScript("OnClick", function(self)
-    local c = self.cluster
-    if not c or not OS.MainWindow then return end
-    local top = nil
-    if type(c.drivers) == "table" then
-      for i = 1, #c.drivers do
-        if c.drivers[i].state == "open" then top = c.drivers[i]; break end
-      end
-      if not top then top = c.drivers[1] end
-    end
-    if type(OS.MainWindow.OpenDriversFiltered) == "function" then
-      OS.MainWindow.OpenDriversFiltered(c.dest, top and top.key or nil)
-    else
-      if top then OS.MainWindow.selectedDriverKey = top.key end
-      if type(OS.MainWindow.ShowTab) == "function" then OS.MainWindow.ShowTab("ride") end
-      local rp = OS.MainWindow.panels and OS.MainWindow.panels.ride
-      if rp and rp.filterBox and c.dest and c.dest ~= "" then
-        rp.filterBox:SetText(c.dest)
-        if type(OS.MainWindow.RefreshRide) == "function" then OS.MainWindow.RefreshRide() end
-      end
-    end
+    if self.cluster then WMP.ShowPopover(self) end
   end)
 
   pin:SetScript("OnEnter", function(self)
@@ -220,7 +209,7 @@ local function EnsurePin(idx, canvas)
       _G.GameTooltip:AddLine(OS.Str(d.name, "?") .. dst .. " · " .. OS.FormatMoney(d.price) .. " · " .. OS.Str(d.state, "?") .. st .. src, 0.90, 0.92, 0.98)
     end
     if #c.drivers > 6 then _G.GameTooltip:AddLine("+" .. (#c.drivers - 6) .. " more", 0.65, 0.70, 0.80) end
-    _G.GameTooltip:AddLine("Click to book in OpenSummons", 0.659, 0.333, 0.969)
+    _G.GameTooltip:AddLine("Click to request summon or browse", 0.659, 0.333, 0.969)
     _G.GameTooltip:Show()
   end)
   pin:SetScript("OnLeave", function(self)
@@ -233,7 +222,204 @@ local function EnsurePin(idx, canvas)
   return pin
 end
 
+local function ResolvePinOffer(cluster)
+  local rawDest = OS.Str(cluster.dest, "")
+  local normName, destKey = OS.Places.Normalize(rawDest)
+  if destKey ~= "" and OS.Rider and type(OS.Rider.GetQuickBookLocations) == "function" then
+    local locs = OS.Rider.GetQuickBookLocations({ maxPrice = 0 })
+    for i = 1, #locs do
+      local loc = locs[i]
+      if loc.key == destKey and loc.qrAvailable then
+        return {
+          isQuick = true, dest = loc.name, destKey = loc.key, price = loc.qrPrice,
+          qrCount = loc.qrCount, count = cluster.count,
+          driver = (loc.qrDrivers and loc.qrDrivers[1]) or cluster.drivers[1],
+          canBook = true, isChat = false,
+        }
+      end
+    end
+  end
+  local top, busy = nil, nil
+  for i = 1, #(cluster.drivers or {}) do
+    local d = cluster.drivers[i]
+    if d.state == "open" and not d.readOnly then top = d; break end
+    if not busy and d.state == "busy" and not d.readOnly then busy = d end
+  end
+  top = top or busy or (cluster.drivers and cluster.drivers[1]) or nil
+  local canBook = (top ~= nil and not top.readOnly and (top.state == "open" or top.state == "busy"))
+  return {
+    isQuick = false,
+    dest = (rawDest ~= "" and rawDest) or (normName ~= "" and normName) or (top and OS.Str(top.dest, "")) or "Summon",
+    destKey = destKey,
+    price = (top and OS.Num(top.price, 0)) or cluster.minPrice or 0,
+    driver = top, count = cluster.count or 1,
+    canBook = canBook, isChat = (top ~= nil and top.readOnly == true),
+  }
+end
+
+local function EnsurePopover()
+  local pop = WMP.popover
+  if pop then return pop end
+  if type(CreateFrame) ~= "function" then return nil end
+  local T = OS.UITheme
+  local host = _G.WorldMapFrame or UIParent
+  pop = CreateFrame("Frame", "OpenSummonMapPopover", host, "BackdropTemplate")
+  pop:SetSize(276, 168)
+  pop:SetFrameStrata("DIALOG")
+  pop:SetFrameLevel(9100)
+  pop:EnableMouse(true)
+  if pop.SetClampedToScreen then pop:SetClampedToScreen(true) end
+  if T and T.PaintBackdrop then T.PaintBackdrop(pop, T.PALETTE.obsidian, T.PALETTE.voidPurpleLight) end
+
+  local acc = pop:CreateTexture(nil, "OVERLAY", nil, 2)
+  acc:SetPoint("TOPLEFT", pop, "TOPLEFT", 1, -1)
+  acc:SetPoint("TOPRIGHT", pop, "TOPRIGHT", -1, -1)
+  acc:SetHeight(2)
+  pop.topAccent = acc
+
+  local cb = CreateFrame("Button", nil, pop, "BackdropTemplate")
+  cb:SetSize(20, 20)
+  cb:SetPoint("TOPRIGHT", pop, "TOPRIGHT", -8, -8)
+  if T and T.ApplyButtonStyle then T.ApplyButtonStyle(cb, "danger") end
+  cb.text = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  cb.text:SetPoint("CENTER", 0, 0)
+  cb.text:SetText("X")
+  cb:SetScript("OnClick", function() WMP.HidePopover() end)
+  pop.closeBtn = cb
+
+  pop.priceTxt = pop:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  pop.priceTxt:SetPoint("TOPRIGHT", pop, "TOPRIGHT", -34, -14)
+
+  pop.titleTxt = pop:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  pop.titleTxt:SetPoint("TOPLEFT", pop, "TOPLEFT", 12, -10)
+  pop.titleTxt:SetPoint("RIGHT", pop.priceTxt, "LEFT", -6, 0)
+  if pop.titleTxt.SetJustifyH then pop.titleTxt:SetJustifyH("LEFT") end
+  if pop.titleTxt.SetWordWrap then pop.titleTxt:SetWordWrap(false) end
+
+  pop.badgeTxt = pop:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  pop.badgeTxt:SetPoint("TOPLEFT", pop, "TOPLEFT", 12, -28)
+  pop.badgeTxt:SetPoint("RIGHT", pop.priceTxt, "LEFT", -6, 0)
+  if pop.badgeTxt.SetJustifyH then pop.badgeTxt:SetJustifyH("LEFT") end
+  if pop.badgeTxt.SetWordWrap then pop.badgeTxt:SetWordWrap(false) end
+
+  local div = pop:CreateTexture(nil, "BORDER", nil, 1)
+  if T and T.SetSolid then T.SetSolid(div, T.PALETTE.divider) end
+  div:SetPoint("TOPLEFT", pop, "TOPLEFT", 10, -48)
+  div:SetPoint("TOPRIGHT", pop, "TOPRIGHT", -10, -48)
+  div:SetHeight(1)
+
+  local rb = CreateFrame("Button", "OpenSummonMapReqBtn", pop, "BackdropTemplate")
+  rb:SetSize(252, 48)
+  rb:SetPoint("TOP", pop, "TOP", 0, -58)
+  rb.text = rb:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  rb.text:SetPoint("CENTER", 0, 6)
+  rb.text:SetText("Request Summon")
+  if T and T.ApplySummonButton then T.ApplySummonButton(rb) end
+  rb:SetScript("OnClick", function()
+    local o = pop.offer
+    if not o then WMP.HidePopover(); return end
+    if o.isQuick then
+      OS.Rider.QuickRideLocation(o.destKey, o.price)
+      WMP.HidePopover()
+    elseif o.canBook and o.driver then
+      OS.Rider.BookDriver(o.driver)
+      WMP.HidePopover()
+    elseif o.isChat and o.driver then
+      local ch = OS.AdapterHost and OS.AdapterHost.Get("chat")
+      if ch and ch.OpenWhisper then ch.OpenWhisper(o.driver.name, o.driver.dest) end
+      WMP.HidePopover()
+    else
+      WMP.HidePopover()
+      if OS.MainWindow and OS.MainWindow.OpenDriversFiltered then
+        OS.MainWindow.OpenDriversFiltered(o.dest, o.driver and o.driver.key or nil)
+      end
+    end
+  end)
+  pop.reqBtn = rb
+
+  local bb = CreateFrame("Button", nil, pop, "BackdropTemplate")
+  bb:SetSize(252, 24)
+  bb:SetPoint("BOTTOM", pop, "BOTTOM", 0, 12)
+  if T and T.ApplyButtonStyle then T.ApplyButtonStyle(bb, "default") end
+  bb.text = bb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  bb.text:SetPoint("CENTER", 0, 0)
+  bb:SetScript("OnClick", function()
+    local o = pop.offer
+    WMP.HidePopover()
+    if o and OS.MainWindow and OS.MainWindow.OpenDriversFiltered then
+      OS.MainWindow.OpenDriversFiltered(o.dest, o.driver and o.driver.key or nil)
+    end
+  end)
+  pop.browseBtn = bb
+
+  pop:Hide()
+  WMP.popover = pop
+  return pop
+end
+
+function WMP.HidePopover()
+  if WMP.popover then
+    if OS.UITheme and OS.UITheme.SetButtonAttention then OS.UITheme.SetButtonAttention(WMP.popover.reqBtn, false) end
+    WMP.popover:Hide()
+  end
+  WMP._activePin = nil
+end
+
+function WMP.ShowPopover(pin)
+  if not pin or not pin.cluster then return end
+  if WMP._activePin == pin and WMP.popover and WMP.popover:IsShown() then
+    WMP.HidePopover(); return
+  end
+  local pop = EnsurePopover()
+  if not pop then return end
+  if _G.GameTooltip then _G.GameTooltip:Hide() end
+  if _G.WorldMapFrame and type(pop.GetParent) == "function" and type(pop.SetParent) == "function" and pop:GetParent() ~= _G.WorldMapFrame then
+    pcall(pop.SetParent, pop, _G.WorldMapFrame)
+  end
+  local T = OS.UITheme
+  local o = ResolvePinOffer(pin.cluster)
+  pop.offer = o
+  WMP._activePin = pin
+
+  local pStr = OS.FormatMoney(o.price)
+  local accCol = o.isQuick and { 0.984, 0.749, 0.141, 1.0 } or { 0.659, 0.333, 0.969, 1.0 }
+  if T and T.PaintBackdrop then T.PaintBackdrop(pop, T.PALETTE.obsidian, accCol) end
+  if T and T.SetSolid then T.SetSolid(pop.topAccent, accCol) end
+  pop.titleTxt:SetText("|cfff8fafc" .. OS.TruncUtf8(o.dest, 20) .. "|r")
+  pop.priceTxt:SetText((o.isQuick and "|cfffbbf24" or "|cfffef08a") .. pStr .. "|r")
+  if o.isQuick then
+    pop.badgeTxt:SetText("|cfffbbf24QUICK RIDE · " .. tostring(o.qrCount) .. " lvl 20+ WL|r")
+  elseif o.driver then
+    local dName = OS.TruncUtf8(OS.Str(o.driver.name, "Driver"), 18)
+    local st = (o.driver.seats ~= nil and not OS.IsSecret(o.driver.seats)) and (" · " .. tostring(o.driver.seats) .. " seats") or ""
+    pop.badgeTxt:SetText("|cff94a3b8" .. dName .. st .. "|r")
+  else
+    pop.badgeTxt:SetText("|cff94a3b8No open drivers|r")
+  end
+
+  pop.reqBtn.text:SetText("Request Summon")
+  if pop.reqBtn.sub then
+    if o.isQuick then pop.reqBtn.sub:SetText("Golden Quick Ride · " .. pStr)
+    elseif o.canBook and o.driver then pop.reqBtn.sub:SetText(pStr .. " · " .. OS.TruncUtf8(OS.Str(o.driver.name, ""), 18))
+    elseif o.isChat then pop.reqBtn.sub:SetText("Whisper [Chat] driver")
+    else pop.reqBtn.sub:SetText("Driver paused · browse below") end
+  end
+  if T and T.SetSummonButtonDim then T.SetSummonButtonDim(pop.reqBtn, not (o.isQuick or o.canBook or o.isChat)) end
+  if T and T.SetButtonAttention then T.SetButtonAttention(pop.reqBtn, o.isQuick or o.canBook, o.isQuick and "gold" or "purple") end
+  pop.browseBtn.text:SetText(o.count > 1 and ("Browse drivers (" .. o.count .. ")") or "Browse list")
+
+  pop:ClearAllPoints()
+  if (pin.cluster.x or 0) > 0.65 then
+    pop:SetPoint("TOPRIGHT", pin, "TOPLEFT", -10, 16)
+  else
+    pop:SetPoint("TOPLEFT", pin, "TOPRIGHT", 10, 16)
+  end
+  pop:SetFrameLevel(9100)
+  pop:Show()
+end
+
 function WMP.HideAll()
+  WMP.HidePopover()
   for i = 1, #WMP.pins do
     WMP.pins[i].cluster = nil
     WMP.pins[i]:Hide()
@@ -283,7 +469,16 @@ function WMP.Refresh()
         if c.hasOpen then pin.icon:SetVertexColor(1, 1, 1, 1) else pin.icon:SetVertexColor(0.55, 0.55, 0.65, 1) end
       end
       local pLabel = c.count > 1 and ("~" .. OS.FormatMoney(c.minPrice)) or OS.FormatMoney(c.minPrice)
-      pin.priceText:SetText((c.hasOpen and "|cfffef08a" or "|cff94a3b8") .. pLabel .. "|r")
+      pin.priceText:SetText((c.hasQuickRide and "|cfffbbf24" or (c.hasOpen and "|cfffef08a" or "|cff94a3b8")) .. pLabel .. "|r")
+      if pin.priceBg.SetBackdropBorderColor then
+        if c.hasQuickRide then pin.priceBg:SetBackdropBorderColor(0.984, 0.749, 0.141, 1.0)
+        else pin.priceBg:SetBackdropBorderColor(0.659, 0.333, 0.969, 0.95) end
+      end
+      if pin.glow and pin.glow.SetVertexColor then
+        if c.hasQuickRide then pin.glow:SetVertexColor(0.984, 0.749, 0.141, 0.22)
+        elseif c.hasOpen then pin.glow:SetVertexColor(0.680, 0.360, 1.000, 0.14)
+        else pin.glow:SetVertexColor(0.58, 0.56, 0.72, 0.08) end
+      end
       local pw = math.max(36, math.min(68, #pLabel * 6 + 14))
       pin._priceBaseW = pw
       pin.priceBg:SetWidth(pw)
@@ -304,12 +499,13 @@ local function HookMap()
   map:HookScript("OnHide", function() WMP.HideAll() end)
   map:HookScript("OnSizeChanged", function() WMP.Refresh() end)
   if type(hooksecurefunc) == "function" then
-    if type(map.OnMapChanged) == "function" then hooksecurefunc(map, "OnMapChanged", function() WMP.Refresh() end) end
-    if type(map.SetMapID) == "function" then hooksecurefunc(map, "SetMapID", function() WMP.Refresh() end) end
+    if type(map.OnMapChanged) == "function" then hooksecurefunc(map, "OnMapChanged", function() WMP.HidePopover(); WMP.Refresh() end) end
+    if type(map.SetMapID) == "function" then hooksecurefunc(map, "SetMapID", function() WMP.HidePopover(); WMP.Refresh() end) end
   end
 end
 
 OS.On("DRIVERS_CHANGED", function() WMP.Refresh() end)
+OS.On("RIDER_CHANGED", function() if OS.Rider and OS.Rider.active then WMP.HidePopover() end end)
 OS.On("DB_READY", function() HookMap(); WMP.Refresh() end)
 OS.RegisterEvent("PLAYER_LOGIN", function() HookMap() end)
 OS.Every(0.5, function()

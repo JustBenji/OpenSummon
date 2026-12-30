@@ -2377,6 +2377,36 @@ const suites = [
         assert(p1._lastPoint[4] == 125 and p1._lastPoint[5] == -125, "Stitched OpenMapAPI projection must apply")
         assert(p1:GetFrameLevel() >= 410, "OpenMapAPI ArtTopLevel must raise pin frame level")
         OpenMapAPI = nil
+        -- Inline World Map Pin Popover (Golden Quick Ride & Normal + Request Summon + Browse)
+        OS.AdapterHost.ClearSightings()
+        OS.AdapterHost.ReportDriver("native", { name = "Qr Pin Lock", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.4, price = 40000, state = "open", seats = 2, queue = 0, quickRide = true, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+        OS.WorldMapPins.Refresh()
+        if OS.MainWindow.frame then OS.MainWindow.frame:Hide() end
+        local qp1 = OS.WorldMapPins.pins[1]
+        qp1._scripts["OnClick"](qp1)
+        local pop = OS.WorldMapPins.popover
+        assert(pop ~= nil and pop:IsShown() and not OS.MainWindow.frame:IsShown(), "Pin click must open inline popover without hijacking MainWindow")
+        assert(pop.offer.isQuick == true and pop.reqBtn.text:GetText() == "Request Summon", "Quick Ride pin must show Golden Request Summon popover")
+        assert(pop.reqBtn._osAnimStyle == "apple_spring" and pop.reqBtn._osAttention == true, "Popover Request Summon must use spring + attention cue")
+        pop.browseBtn._scripts["OnClick"](pop.browseBtn)
+        assert(not pop:IsShown() and OS.MainWindow.frame:IsShown() and OS.MainWindow.rideMode == "drivers", "Browse must hide popover and open filtered Ride List")
+        assert(rp.filterBox:GetText() == "Orgrimmar", "Browse must pre-fill destination filter")
+        rp.filterBox:SetText("")
+        OS.MainWindow.frame:Hide()
+        qp1._scripts["OnClick"](qp1)
+        pop.reqBtn._scripts["OnClick"](pop.reqBtn)
+        assert(not pop:IsShown() and OS.Rider.active ~= nil and OS.Rider.active.isQuickRide == true and OS.MainWindow.riderHud:IsShown(), "Request Summon must book Quick Ride and show RiderHud")
+        OS.Rider.Cancel()
+
+        OS.AdapterHost.ClearSightings()
+        OS.AdapterHost.ReportDriver("native", { name = "Norm Pin Lock", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.4, price = 30000, state = "open", seats = 2, queue = 0, quickRide = false, faction = "H" })
+        OS.WorldMapPins.Refresh()
+        qp1._scripts["OnClick"](qp1)
+        assert(pop:IsShown() and pop.offer.isQuick == false and pop.reqBtn.text:GetText() == "Request Summon")
+        pop.reqBtn._scripts["OnClick"](pop.reqBtn)
+        assert(not pop:IsShown() and OS.Rider.active ~= nil and OS.Rider.active.isQuickRide == false and OS.MainWindow.riderHud:IsShown())
+        OS.Rider.Cancel()
+        OS.WorldMapPins.HideAll()
         WorldMapFrame = nil
 
         -- 8. StepBar bespoke TGA assets, continent tag removal & OpenSummonRiderHud flow
