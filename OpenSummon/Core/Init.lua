@@ -8,7 +8,7 @@ local tconcat, tremove, sbyte = table.concat, table.remove, string.byte
 
 OS.NAME = addonName or "OpenSummon"
 OS.DISPLAY_NAME = "OpenSummons"
-OS.VERSION = "0.3.0"
+OS.VERSION = "0.3.1"
 OS.PROTO = 1
 OS.SOUL_SHARD_ID = 6265
 

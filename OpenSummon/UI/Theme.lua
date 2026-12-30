@@ -149,7 +149,12 @@ function Theme.ApplyWindowChrome(panel, opts)
   if not panel then return nil end
   opts = type(opts) == "table" and opts or nil
   local bg = P.obsidian
-  if panel.SetBackdrop then EnsureSpec(panel, FILL_SPEC); SetBgColor(panel, bg[1], bg[2], bg[3], bg[4] or 0.98) end
+  if panel.SetBackdrop then
+    EnsureSpec(panel, FILL_SPEC); SetBgColor(panel, bg[1], bg[2], bg[3], bg[4] or 0.98)
+  else
+    local bgTex = MakeTex(panel, "BACKGROUND", -8)
+    if bgTex then SetSolid(bgTex, bg); FillRect(bgTex, panel, 6, -6, -6, 6); panel._osBgFill = bgTex end
+  end
   local chrome = {
     corners = {}, pools = { top = {}, bottom = {}, left = {}, right = {} },
     _compact = opts and opts.compact and true or false, _accent = "purple",
@@ -160,8 +165,10 @@ function Theme.ApplyWindowChrome(panel, opts)
       surf:SetTexture(ASSETS.surface, "REPEAT", "REPEAT")
       if surf.SetHorizTile then surf:SetHorizTile(true) end
       if surf.SetVertTile then surf:SetVertTile(true) end
-      FillRect(surf, panel, 16, -16, -16, 16)
+      local ins = (opts and opts.compact) and 10 or 16
+      FillRect(surf, panel, ins, -ins, -ins, ins)
       if surf.SetAlpha then surf:SetAlpha(0.85) end
+      chrome.surface = surf
     end
   end
   if type(CreateFrame) == "function" and type(panel.CreateTexture) == "function" then

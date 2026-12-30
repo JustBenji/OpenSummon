@@ -553,6 +553,7 @@ function createLuaState(initOverridesLua = "") {
         _hooksList = {},
         _text = "",
         _backdrop = nil,
+        _bgColor = nil,
         _alpha = 1,
         _focused = false,
         _level = 1,
@@ -668,7 +669,7 @@ function createLuaState(initOverridesLua = "") {
       function w:SetAttribute(k, v) self._attrs[k] = v end
       function w:GetAttribute(k) return self._attrs[k] end
       function w:SetBackdrop(bd) MockState.setBackdropCalls = MockState.setBackdropCalls + 1; self._backdrop = bd end
-      function w:SetBackdropColor(...) end
+      function w:SetBackdropColor(...) self._bgColor = { ... } end
       function w:SetBackdropBorderColor(...) end
       function w:SetAlpha(a) self._alpha = a end
       function w:GetAlpha() return self._alpha end
@@ -3713,7 +3714,7 @@ const suites = [
         "15e P4 ActiveChannelId, D7.2b NETWORKS_CHANGED & async JoinChan"
       );
 
-      // 15f. Wave 3 Regressions (v0.3.0, ERR_DECLINE_GROUP_S N~declined, manual leave C~, disabled GetChannelIdBySubstr, WuberBridge HandleSystemMessage with wuber disabled, RIDER_CHANGED QBM._cache clear, UNIT_SPELLCAST_FAILED non-abort)
+      // 15f. Wave 3 Regressions (v0.3.1, ERR_DECLINE_GROUP_S N~declined, manual leave C~, disabled GetChannelIdBySubstr, WuberBridge HandleSystemMessage with wuber disabled, RIDER_CHANGED QBM._cache clear, UNIT_SPELLCAST_FAILED non-abort, WorldMapPopover backdrop/surface + ApplyWindowChrome fallback)
       const L6 = createLuaState();
       runLua(
         L6,
@@ -3724,7 +3725,7 @@ const suites = [
         OS.MainWindow.Create()
 
         -- 1. Version bump
-        assert(OS.VERSION == "0.3.0", "Wave 3 OS.VERSION must be 0.3.0, got " .. tostring(OS.VERSION))
+        assert(OS.VERSION == "0.3.1", "Wave 3 OS.VERSION must be 0.3.1, got " .. tostring(OS.VERSION))
 
         -- 2. ERR_DECLINE_GROUP_S sends N~declined and removes queue entry
         OS.Driver.Open("Orgrimmar", 50000, 3, "")
@@ -3830,6 +3831,40 @@ const suites = [
         MockState.inGroup = false
         MockState.groupMembers = {}
         OS.Driver.Close()
+
+        -- 8. WorldMapPopover uses BackdropTemplate, opaque backdrop, and stone surface
+        local fakeChild6 = CreateFrame("Frame", nil, UIParent)
+        fakeChild6:SetSize(1000, 500)
+        WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent)
+        WorldMapFrame.ScrollContainer = { Child = fakeChild6 }
+        WorldMapFrame.GetMapID = function() return 1454 end
+        WorldMapFrame:Show()
+        OS.AdapterHost.ClearSightings()
+        OS.AdapterHost.ReportDriver("native", { name = "PopBg Lock", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.4, price = 30000, state = "open", seats = 2, faction = "H" })
+        OS.WorldMapPins.Refresh()
+        local popPin = OS.WorldMapPins.pins[1]
+        assert(popPin ~= nil and popPin:IsShown(), "WorldMapPin 1 must show for popover test")
+        OS.WorldMapPins.ShowPopover(popPin)
+        local pop = MockState.frames["OpenSummonMapPopover"]
+        assert(pop ~= nil and pop == OS.WorldMapPins.popover and pop:IsShown(), "ShowPopover must create and show OpenSummonMapPopover")
+        assert(pop._template == "BackdropTemplate", "OpenSummonMapPopover must use BackdropTemplate, got " .. tostring(pop._template))
+        assert(pop._backdrop ~= nil, "OpenSummonMapPopover must apply a backdrop spec")
+        assert(pop._bgColor ~= nil and (pop._bgColor[4] or 0) >= 0.9, "OpenSummonMapPopover must set opaque backdrop color (alpha >= 0.9)")
+        assert(pop._osChrome ~= nil and pop._osChrome.surface ~= nil, "OpenSummonMapPopover must create stone surface texture")
+        OS.WorldMapPins.HidePopover()
+        OS.WorldMapPins.HideAll()
+        WorldMapFrame:Hide()
+        WorldMapFrame = nil
+        OS.AdapterHost.ClearSightings()
+
+        -- 9. ApplyWindowChrome without SetBackdrop creates opaque _osBgFill fallback texture
+        local plainFrame = CreateFrame("Frame", nil, UIParent)
+        plainFrame:SetSize(240, 160)
+        plainFrame.SetBackdrop = nil
+        OS.UITheme.ApplyWindowChrome(plainFrame, { compact = true })
+        assert(plainFrame._osBgFill ~= nil and plainFrame._osBgFill:IsShown(), "ApplyWindowChrome without SetBackdrop must create visible _osBgFill texture")
+        assert(plainFrame._osBgFill._color ~= nil and (plainFrame._osBgFill._color[4] or 0) >= 0.9, "ApplyWindowChrome _osBgFill fallback must be opaque (alpha >= 0.9)")
+        plainFrame:Hide()
       `,
         "15f Wave 3 regressions"
       );

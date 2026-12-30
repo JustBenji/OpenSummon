@@ -335,10 +335,10 @@ local function EnsurePopover()
   local pop = WMP.popover
   if pop or not IsFn(CreateFrame) then return pop end
   local T = OS.UITheme
-  pop = CreateFrame("Frame", "OpenSummonMapPopover", _G.WorldMapFrame or UIParent)
+  pop = CreateFrame("Frame", "OpenSummonMapPopover", _G.WorldMapFrame or UIParent, "BackdropTemplate")
   pop:SetSize(308, 192); pop:SetFrameStrata("DIALOG"); pop:SetFrameLevel(9100); pop:EnableMouse(true)
   if pop.SetClampedToScreen then pop:SetClampedToScreen(true) end
-  T.ApplyWindowChrome(pop, { compact = true, noSurface = true })
+  T.ApplyWindowChrome(pop, { compact = true })
   local cb = CreateFrame("Button", nil, pop, "BackdropTemplate")
   cb:SetSize(20, 20); cb:SetPoint("TOPRIGHT", pop, "TOPRIGHT", -30, -16)
   T.ApplyButtonStyle(cb, "danger")
