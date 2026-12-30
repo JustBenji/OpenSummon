@@ -397,7 +397,7 @@ function WMP.ShowPopover(pin)
 
   pop.reqBtn.text:SetText("Request Summon")
   if pop.reqBtn.sub then
-    if o.isQuick then pop.reqBtn.sub:SetText("Golden Quick Ride · " .. pStr)
+    if o.isQuick then pop.reqBtn.sub:SetText("Quick Ride · " .. pStr)
     elseif o.canBook and o.driver then pop.reqBtn.sub:SetText(pStr .. " · " .. OS.TruncUtf8(OS.Str(o.driver.name, ""), 18))
     elseif o.isChat then pop.reqBtn.sub:SetText("Whisper [Chat] driver")
     else pop.reqBtn.sub:SetText("Driver paused · browse below") end

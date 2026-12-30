@@ -1295,7 +1295,7 @@ function Driver.NextButtonPlan(macroBuilder, selectedReqId)
     return {
       mode = "invite",
       title = "Invite " .. qTag .. OS.TruncUtf8(queuedE.rider, 20),
-      sub = (queuedE.isQuickRide and ("Golden Quick Ride · " .. OS.FormatMoney(queuedE.price)) or "Click to invite rider into group"),
+      sub = (queuedE.isQuickRide and ("Quick Ride · " .. OS.FormatMoney(queuedE.price)) or "Click to invite rider into group"),
       macro = "",
       reqId = queuedE.id,
       isQuickRide = queuedE.isQuickRide and true or false,

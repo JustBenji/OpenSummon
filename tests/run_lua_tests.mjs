@@ -2393,9 +2393,10 @@ const suites = [
         local function assertNoLvl20Leak(txt, where)
           local s = tostring(txt or "")
           local lo = s:lower()
-          assert(not s:find("20%+") and not lo:find("lvl 20", 1, true) and not lo:find("level 20", 1, true) and not s:find("%f[%a]WL%f[%A]"), "Foreground lvl 20+/WL leak in " .. where .. ": " .. s)
+          assert(not s:find("20%+") and not lo:find("lvl 20", 1, true) and not lo:find("level 20", 1, true) and not s:find("%f[%a]WL%f[%A]") and not lo:find("golden", 1, true), "Foreground lvl 20+/WL/Golden leak in " .. where .. ": " .. s)
         end
         assertNoLvl20Leak(pop.badgeTxt:GetText(), "WorldMapPopover.badgeTxt")
+        assertNoLvl20Leak(pop.reqBtn.sub and pop.reqBtn.sub:GetText(), "WorldMapPopover.reqBtn.sub")
         assert(pop.reqBtn._osAnimStyle == "apple_spring" and pop.reqBtn._osAttention == true, "Popover Request Summon must use spring + attention cue")
         -- Check QuickBook strip, Ride plan subtext, and ineligible Drive/MiniHud button labels
         OS.MainWindow.selectedLocationKey = "orgrimmar"

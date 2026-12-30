@@ -404,7 +404,7 @@ local function BuildMiniHud()
     OS.EnsureDB()
     OS.Driver.SetAcceptQuickRides(not (OS.db.driver.acceptQuickRides == true))
     RefreshMiniHud(); if UI.frame and UI.frame:IsShown() then UI.RefreshDrive() end
-  end, "subtle", "Quick Rides (Golden)", "Opt in to the Golden Quick Ride pool (50s - 2g).")
+  end, "subtle", "Quick Rides", "Opt in to the Quick Ride pool (50s - 2g).")
   mh.qrBtn:SetPoint("LEFT", mh.wbBtn, "RIGHT", 6, 0)
 
   mh.postAdBtn = MakeBtn(mh, "Post Ad", 142, 28, function()
@@ -858,12 +858,12 @@ local function BuildDriveTab(p)
   p.noteBox:SetPoint("TOPLEFT", sc, "TOPLEFT", 100, -90)
 
   MakeLabel(sc, "Quick Rides:", "GameFontHighlightSmall", 10, -125)
-  MakeClip(sc, "Golden pool: 2g / 1.5g / 1g / 50s", "GameFontDisableSmall", 100, -125, nil, nil, -112)
+  MakeClip(sc, "Quick Ride pool: 2g / 1.5g / 1g / 50s", "GameFontDisableSmall", 100, -125, nil, nil, -112)
   p.qrOptInBtn = MakeBtn(sc, "OFF", 96, 22, function()
     OS.EnsureDB()
     OS.Driver.SetAcceptQuickRides(not (OS.db.driver.acceptQuickRides == true))
     UI.RefreshDrive(); RefreshMiniHud()
-  end, "subtle", "Quick Rides (Golden)", "Opt in to the Golden Quick Ride pool (50s - 2g).")
+  end, "subtle", "Quick Rides", "Opt in to the Quick Ride pool (50s - 2g).")
   p.qrOptInBtn:SetPoint("TOPRIGHT", sc, "TOPRIGHT", -10, -120)
 
   MakeLabel(sc, "Whisper back:", "GameFontHighlightSmall", 10, -155)
@@ -1283,9 +1283,9 @@ function UI.RefreshRide()
         if p.rideActionBtn.sub then p.rideActionBtn.sub:SetText(rp.sub or "") end
         if Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(p.rideActionBtn, not rp.enabled) end
       elseif selLoc and selLoc.qrAvailable then
-        UI.lastRidePlan = { title = "Quick Ride: " .. selLoc.name, sub = "Golden Quick Ride · " .. selLoc.qrCount .. " open", enabled = not OS.InCombat() }
+        UI.lastRidePlan = { title = "Quick Ride: " .. selLoc.name, sub = "Quick Ride · " .. selLoc.qrCount .. " open", enabled = not OS.InCombat() }
         p.rideActionBtn.text:SetText("Quick Ride: " .. OS.TruncUtf8(selLoc.name, 16) .. " (" .. OS.FormatMoney(selLoc.qrPrice) .. ")")
-        if p.rideActionBtn.sub then p.rideActionBtn.sub:SetText("Golden Quick Ride · " .. selLoc.qrCount .. " open") end
+        if p.rideActionBtn.sub then p.rideActionBtn.sub:SetText("Quick Ride · " .. selLoc.qrCount .. " open") end
         if Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(p.rideActionBtn, OS.InCombat()) end
       elseif selLoc and selLoc.canBookNormal then
         UI.lastRidePlan = { title = "Book Normal: " .. selLoc.name, sub = "No Quick Ride available · normal list", enabled = not OS.InCombat() }

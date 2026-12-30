@@ -315,7 +315,7 @@ local function ShowLocTooltip(owner, loc, cluster)
   else
     _G.GameTooltip:AddLine(loc.name, 1, 1, 1)
     if loc.qrAvailable then
-      _G.GameTooltip:AddLine("Golden Quick Ride: " .. OS.FormatMoney(loc.qrPrice) .. " (" .. loc.qrCount .. " open)", 0.984, 0.749, 0.141)
+      _G.GameTooltip:AddLine("Quick Ride: " .. OS.FormatMoney(loc.qrPrice) .. " (" .. loc.qrCount .. " open)", 0.984, 0.749, 0.141)
     else
       _G.GameTooltip:AddLine("No Quick Ride available", 0.580, 0.639, 0.722)
     end
@@ -749,7 +749,7 @@ function QBM.Refresh(mode, filterText, maxPrice)
     elseif activeB then
       QBM.footerTxt:SetText("|cfffbbf24" .. ActiveBountyText(activeB) .. "|r")
     else
-      QBM.footerTxt:SetText(meta.totalLocations .. " active locations · " .. meta.qrLocations .. " Golden QR")
+      QBM.footerTxt:SetText(meta.totalLocations .. " active locations · " .. meta.qrLocations .. " Quick Ride")
     end
   elseif mode == "qb_map" then
     QBM.listWrap:Hide()
@@ -838,7 +838,7 @@ function QBM.Refresh(mode, filterText, maxPrice)
       st.line1:Show()
       if selLoc then
         st.line1:SetText(selLoc.name .. " · " .. OS.FormatMoney(selLoc.displayPrice))
-        st.line2:SetText(selLoc.qrAvailable and ("|cfffbbf24Golden Quick Ride · " .. selLoc.qrCount .. " open|r") or ("|cff38bdf8" .. (selLoc.canBookNormal and "Normal list" or "Unavailable for instant book") .. "|r"))
+        st.line2:SetText(selLoc.qrAvailable and ("|cfffbbf24Quick Ride · " .. selLoc.qrCount .. " open|r") or ("|cff38bdf8" .. (selLoc.canBookNormal and "Normal list" or "Unavailable for instant book") .. "|r"))
       else
         local activeB = (OS.Rider and OS.Rider.GetRideBounty) and OS.Rider.GetRideBounty() or nil
         if #locs > 0 then

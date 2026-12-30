@@ -415,14 +415,14 @@ function TestMode.OnDriverOpen()
     dest = dest,
     price = 15000,
     isQuickRide = true,
-    note = "[Test Mode] Golden Quick Ride",
+    note = "[Test Mode] Quick Ride",
     status = "pending",
     stage = "queued",
     ts = OS.Now(),
     _testMode = true,
   }
   OS.Driver.lastRiderAskAt = OS.Now()
-  OS.Print("[Test Mode] Added synthetic rider: Test Rider (Golden Quick Ride · 1g 50s).")
+  OS.Print("[Test Mode] Added synthetic rider: Test Rider (Quick Ride · 1g 50s).")
   OS.Emit("DRIVER_CHANGED")
   return true
 end
