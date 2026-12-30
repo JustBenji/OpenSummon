@@ -2453,8 +2453,29 @@ const suites = [
         rh.actionBtn._scripts["OnClick"](rh.actionBtn)
         assert(OS.Rider.active == nil and not rh:IsShown() and rh.actionBtn._osAttention == false, "Clicking Finish on RiderHud must clear ride, attention & hide HUD")
 
-        -- 9. Unified Apple-HIG spring + click press + attention cue + Ride/QuickBook scrollbars
+        -- 9. Unified Apple-HIG spring + click press + attention cue + Concept A cards + Ride/QuickBook scrollbars
+        assert(T.ASSETS.card_list and T.ASSETS.card_map and T.ASSETS.card_quickride, "Theme.ASSETS must register Concept A card TGAs")
+        local ccBtns = { rp.chooseWrap.btns.list, rp.chooseWrap.btns.map, rp.chooseWrap.btns.quick }
+        local ccAssets = { T.ASSETS.card_list, T.ASSETS.card_map, T.ASSETS.card_quickride }
+        for i = 1, #ccBtns do
+          local cb = ccBtns[i]
+          assert(cb:GetWidth() == 446 and cb:GetHeight() == 106 and cb._osCardAsset == ccAssets[i], "Concept A card #" .. i .. " size/asset mismatch")
+          assert(cb._osAnimStyle == "apple_spring" and cb._osGlowReady == true and cb._osHoverRim == nil, "Concept A card #" .. i .. " must use apple_spring with no rim")
+          assert(cb._scripts["OnEnter"] ~= nil and cb._hooks["OnEnter"] ~= nil and cb._hooks["OnMouseDown"] ~= nil and cb._hooks["OnMouseUp"] ~= nil and cb._hooks["OnLeave"] ~= nil,
+            "Concept A card #" .. i .. " must keep AttachTip and spring hooks")
+        end
+        rp.chooseWrap.btns.quick._hooks["OnMouseDown"](rp.chooseWrap.btns.quick)
+        for _ = 1, 6 do if rp.chooseWrap.btns.quick._scripts["OnUpdate"] then rp.chooseWrap.btns.quick._scripts["OnUpdate"](rp.chooseWrap.btns.quick, 0.02) end end
+        assert(rp.chooseWrap.btns.quick._osHoverLevel < 0, "Concept A Quick Ride press must dip inward")
+        rp.chooseWrap.btns.quick._hooks["OnMouseUp"](rp.chooseWrap.btns.quick)
+        rp.chooseWrap.btns.quick._scripts["OnClick"](rp.chooseWrap.btns.quick)
+        assert(OS.MainWindow.rideMode == "qb_list", "Clicking Concept A Quick Ride card must switch to qb_list")
+
         assert(rp.pingBtn._osPressReady == true and rp.pingBtn._hooks["OnMouseDown"] ~= nil, "Regular buttons must have click press feedback")
+        rp.pingBtn._hooks["OnMouseDown"](rp.pingBtn)
+        assert(rp.pingBtn._osPressShade:IsShown() and not rp.pingBtn._osTopSpec:IsShown(), "Regular button MouseDown must show recessed press shade")
+        rp.pingBtn._hooks["OnMouseUp"](rp.pingBtn)
+        assert(not rp.pingBtn._osPressShade:IsShown() and rp.pingBtn._osTopSpec:IsShown(), "Regular button MouseUp must restore top specular highlight")
         local castBtn = MockState.frames["OpenSummonCastButton"]
         OS.Driver.Open("Orgrimmar", 50000, 3, "")
         assert(castBtn._osAttention == false, "Idle CastButton must NOT pulse attention")

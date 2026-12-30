@@ -18,6 +18,9 @@ Theme.ASSETS = {
   step_track = MEDIA .. "step_track.tga",
   step_fill = MEDIA .. "step_fill.tga",
   step_nodes = MEDIA .. "step_nodes.tga",
+  card_list = MEDIA .. "card_list.tga",
+  card_map = MEDIA .. "card_map.tga",
+  card_quickride = MEDIA .. "card_quickride.tga",
 }
 
 Theme.SKIN_ART = {
@@ -399,15 +402,28 @@ end
 function Theme.AttachButtonPress(btn)
   if not btn or btn._osPressReady or btn._osIsTab or btn._osSummonTex or not btn.HookScript then return end
   btn._osPressReady = true
+  local shade = MakeTex(btn, "OVERLAY", 2)
+  if shade then
+    SetSolid(shade, { 0, 0, 0, 0.45 })
+    shade:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -1)
+    shade:SetPoint("TOPRIGHT", btn, "TOPRIGHT", -1, -1)
+    shade:SetHeight(2)
+    shade:Hide()
+    btn._osPressShade = shade
+  end
   local function Restore()
     if btn.text then btn.text:ClearAllPoints(); btn.text:SetPoint("CENTER", btn, "CENTER", 0, 0) end
+    if btn._osPressShade then btn._osPressShade:Hide() end
+    if btn._osTopSpec then btn._osTopSpec:Show() end
     local bg = btn._osBg
     if bg and btn.SetBackdropColor then btn:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 0.96) end
   end
   btn:HookScript("OnMouseDown", function()
     if btn.text then btn.text:ClearAllPoints(); btn.text:SetPoint("CENTER", btn, "CENTER", 0, -1) end
+    if btn._osPressShade then btn._osPressShade:Show() end
+    if btn._osTopSpec then btn._osTopSpec:Hide() end
     local bg = btn._osBg
-    if bg and btn.SetBackdropColor then btn:SetBackdropColor(bg[1] * 0.82, bg[2] * 0.82, bg[3] * 0.82, bg[4] or 0.98) end
+    if bg and btn.SetBackdropColor then btn:SetBackdropColor(bg[1] * 0.76, bg[2] * 0.76, bg[3] * 0.76, bg[4] or 0.98) end
   end)
   btn:HookScript("OnMouseUp", Restore)
   btn:HookScript("OnLeave", Restore)
@@ -528,6 +544,21 @@ function Theme.ApplySummonButton(btn)
     btn.sub = sub
   end
   Theme.AttachGlowHover(btn)
+  return tex
+end
+
+function Theme.ApplyChoiceCard(btn, assetPath, accent)
+  if not btn then return nil end
+  if btn.SetBackdrop then btn:SetBackdrop(nil) end
+  btn._osVariant, btn._osBg, btn._osBorder = "cta", nil, nil
+  btn._osCardAsset = assetPath
+  local tex = MakeTex(btn, "BACKGROUND", 0)
+  if tex then
+    tex:SetTexture(assetPath)
+    FillRect(tex, btn, 0, 0, 0, 0)
+    btn._osSummonTex = tex
+  end
+  Theme.AttachGlowHover(btn, { accent = accent })
   return tex
 end
 

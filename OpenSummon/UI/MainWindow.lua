@@ -677,27 +677,26 @@ local function BuildRideTab(p)
   p.modeQuickBtn = MakeBtn(p, "Quick Ride", 152, 24, function() UI.SetRideMode("qb_list") end, "default", "Quick Ride", "Fair-price Quick Ride hub list.")
   p.modeQuickBtn:SetPoint("LEFT", p.modeMapBtn, "RIGHT", 4, 0)
 
-  -- First-login 3-choice landing screen
+  -- First-login 3-choice landing screen (Concept A artwork buttons)
   local cw = CreateFrame("Frame", nil, p)
-  cw:SetSize(464, 360)
-  cw:SetPoint("TOPLEFT", p, "TOPLEFT", 8, -44)
-  MakeLabel(cw, "|cfff8fafcChoose how to find a summon|r", "GameFontNormalLarge", 0, -34, "TOP")
+  cw:SetSize(464, 404)
+  cw:SetPoint("TOPLEFT", p, "TOPLEFT", 8, -40)
+  MakeLabel(cw, "|cfff8fafcChoose how to find a summon|r", "GameFontNormalLarge", 0, -10, "TOP")
   local choices = {
-    { key = "list", title = "List", sub = "Browse every active driver and price", mode = "drivers", var = "default", y = -86 },
-    { key = "map", title = "Map", sub = "Pick a hub on the Azeroth map", mode = "qb_map", var = "default", y = -168 },
-    { key = "quick", title = "Quick Ride", sub = "Fair-price hubs (50s - 2g Golden pool)", mode = "qb_list", var = "gold", y = -250 },
+    { key = "list", title = "List", sub = "Browse every active driver and price", mode = "drivers", asset = Theme.ASSETS.card_list, accent = "purple", y = -40 },
+    { key = "map", title = "Map", sub = "Pick a hub on the Azeroth map", mode = "qb_map", asset = Theme.ASSETS.card_map, accent = "purple", y = -160 },
+    { key = "quick", title = "Quick Ride", sub = "Fair-price hubs · 50s - 2g", mode = "qb_list", asset = Theme.ASSETS.card_quickride, accent = "gold", y = -280 },
   }
   cw.btns = {}
   for i = 1, #choices do
     local ch = choices[i]
-    local cb = MakeBtn(cw, ch.title, 420, 68, function() UI.SetRideMode(ch.mode) end, ch.var, ch.title, ch.sub)
+    local cb = CreateFrame("Button", nil, cw, "BackdropTemplate")
+    cb:SetSize(446, 106)
     cb:SetPoint("TOP", cw, "TOP", 0, ch.y)
-    cb.text:ClearAllPoints()
-    cb.text:SetPoint("CENTER", cb, "CENTER", 0, 10)
-    if cb.text.SetFontObject then cb.text:SetFontObject("GameFontNormalLarge") end
-    cb.sub = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    cb.sub:SetPoint("CENTER", cb, "CENTER", 0, -12)
-    cb.sub:SetText("|cff94a3b8" .. ch.sub .. "|r")
+    cb._osCardTitle = ch.title
+    cb:SetScript("OnClick", function() UI.SetRideMode(ch.mode) end)
+    AttachTip(cb, ch.title, ch.sub)
+    Theme.ApplyChoiceCard(cb, ch.asset, ch.accent)
     cw.btns[ch.key] = cb
   end
   cw:Hide()

@@ -16,7 +16,7 @@ PLACES_LUA = ADDON / "Core" / "Places.lua"
 MEDIA_DIR = ADDON / "Media"
 
 MAX_CODE_BYTES = 520 * 1024
-MAX_MEDIA_BYTES = 512 * 1024
+MAX_MEDIA_BYTES = 1280 * 1024
 
 EXPECTED_MEDIA = (
     "corner.tga",
@@ -30,6 +30,9 @@ EXPECTED_MEDIA = (
     "step_track.tga",
     "step_fill.tga",
     "step_nodes.tga",
+    "card_list.tga",
+    "card_map.tga",
+    "card_quickride.tga",
 )
 
 BANNED_NAMES = (
