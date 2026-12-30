@@ -2377,6 +2377,74 @@ const suites = [
         assert(p1:GetFrameLevel() >= 410, "OpenMapAPI ArtTopLevel must raise pin frame level")
         OpenMapAPI = nil
         WorldMapFrame = nil
+
+        -- 8. StepBar bespoke TGA assets, continent tag removal & OpenSummonRiderHud flow
+        local T = OS.UITheme
+        assert(T.ASSETS.step_track and T.ASSETS.step_fill and T.ASSETS.step_nodes, "Theme.ASSETS must register step_track/step_fill/step_nodes")
+
+        -- Zero [Kal]/[EK]/[WF] continent tags in QuickBook list rows & map strip
+        OS.AdapterHost.ClearSightings()
+        OS.AdapterHost.ReportDriver("native", { name = "Org Tag", dest = "Orgrimmar", price = 50000, state = "open", seats = 2, faction = "H" })
+        OS.MainWindow.SetRideMode("qb_list")
+        local r1Txt = QBM.rows[1].nameTxt:GetText() or ""
+        assert(not r1Txt:find("%[Kal%]") and not r1Txt:find("%[EK%]") and not r1Txt:find("%[WF%]"), "QuickBook row must NOT contain [Kal]/[EK]/[WF], got " .. r1Txt)
+        OS.MainWindow.selectedLocationKey = "orgrimmar"
+        OS.MainWindow.SetRideMode("qb_map")
+        local s1Txt = QBM.strip.line1:GetText() or ""
+        assert(not s1Txt:find("%[Kal%]") and not s1Txt:find("%[EK%]") and not s1Txt:find("%[WF%]"), "Map strip must NOT contain [Kal]/[EK]/[WF], got " .. s1Txt)
+
+        -- Booking while MainWindow is open hides MainWindow and shows OpenSummonRiderHud
+        OS.MainWindow.ShowTab("ride")
+        assert(OS.MainWindow.frame:IsShown() and not OS.MainWindow.riderHud:IsShown())
+        MockState.zone = "Mulgore"
+        assert(OS.Rider.BookDriver({ name = "Org Tag", dest = "Orgrimmar", price = 50000, state = "open", adapterId = "native" }) == true)
+        local rh = OS.MainWindow.riderHud
+        assert(rh ~= nil and rh:IsShown() and not OS.MainWindow.frame:IsShown(), "Booking must hide MainWindow and show OpenSummonRiderHud")
+        assert(rh.actionBtn ~= nil and rh.actionBtn._osHoverRim == nil and rh.stepBar ~= nil and rh.stepBar._compact == false)
+        assert(rh.stepBar.trackLeft ~= nil and rh.stepBar.trackMid ~= nil and rh.stepBar.trackRight ~= nil and rh.stepBar.trackTip ~= nil)
+        assert(rh.stepBar.currentStep == 1 and rh.cancelBtn:IsShown() and rh.stepBar.nodes[1].label:GetText() == "Requested")
+
+        -- Verify 2x2 rune medallion atlas UVs (purple active, upcoming, done emerald, gold active)
+        local n1uv = rh.stepBar.nodes[1].art._texCoord
+        local n2uv = rh.stepBar.nodes[2].art._texCoord
+        assert(n1uv[1] == 0 and n1uv[2] == 0.5 and n1uv[3] == 0.5 and n1uv[4] == 1, "Step 1 purple active UV mismatch")
+        assert(n2uv[1] == 0 and n2uv[2] == 0.5 and n2uv[3] == 0 and n2uv[4] == 0.5, "Step 2 upcoming UV mismatch")
+        assert(rh.stepBar.nodes[1]:GetWidth() == 26 and rh.stepBar.nodes[2]:GetWidth() == 22, "Active node must be pillSize+4")
+
+        -- StepBar gold accent UV check
+        rh.stepBar:SetState(3, OS.StepBar.RIDER_LABELS, "gold", nil)
+        local g1uv = rh.stepBar.nodes[1].art._texCoord
+        local g3uv = rh.stepBar.nodes[3].art._texCoord
+        assert(g1uv[1] == 0.5 and g1uv[2] == 1 and g1uv[3] == 0 and g1uv[4] == 0.5, "Done node must use emerald UV")
+        assert(g3uv[1] == 0.5 and g3uv[2] == 1 and g3uv[3] == 0.5 and g3uv[4] == 1, "Active gold node must use gold UV")
+        assert(rh.stepBar.trackTip:IsShown(), "trackTip spark must show while 0 < progress < 1")
+
+        -- Re-open MainWindow hides RiderHud; closing restores RiderHud
+        OS.MainWindow.ShowTab("ride")
+        assert(OS.MainWindow.frame:IsShown() and not rh:IsShown(), "Opening MainWindow must hide RiderHud")
+        OS.MainWindow.Toggle()
+        assert(not OS.MainWindow.frame:IsShown() and rh:IsShown(), "Closing MainWindow must restore RiderHud")
+
+        -- Step progression: 1 -> 2 (invite) -> 3 (summon) -> 4 (arrived, cancel hidden) -> 5 (paid) -> click Finish hides HUD
+        MockState.popups["PARTY_INVITE"] = {}
+        OS.FireWowEvent("PARTY_INVITE_REQUEST", "Org Tag")
+        assert(rh.stepBar.currentStep == 2, "Auto-accepted invite must advance RiderHud to step 2")
+        MockState.inGroup = true
+        MockState.groupMembers = { { unit = "party1", name = "Org Tag", connected = true } }
+        OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+        OS.FireWowEvent("CONFIRM_SUMMON")
+        assert(rh.stepBar.currentStep == 3, "Summon popup must advance RiderHud to step 3")
+        rh.actionBtn._scripts["OnClick"](rh.actionBtn)
+        MockState.zone = "Orgrimmar"
+        OS.FireWowEvent("ZONE_CHANGED_NEW_AREA")
+        assert(rh.stepBar.currentStep == 4 and not rh.cancelBtn:IsShown(), "Arrival must advance to step 4 and hide cancel X")
+        MockState.npcName = "Org Tag"
+        OS.FireWowEvent("TRADE_SHOW")
+        MockState.playerTradeMoney = 50000
+        OS.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+        assert(rh.stepBar.currentStep == 5 and not rh.stepBar.trackTip:IsShown(), "Paid ride must reach step 5 and hide trackTip")
+        rh.actionBtn._scripts["OnClick"](rh.actionBtn)
+        assert(OS.Rider.active == nil and not rh:IsShown(), "Clicking Finish on RiderHud must clear ride and hide HUD")
       `,
         "15c Ride Bounty, Official 947 Map, ConnectionHealth/RunFix, Test Mode & StepBar"
       );

@@ -27,6 +27,9 @@ EXPECTED_MEDIA = (
     "summon_btn.tga",
     "logo64.tga",
     "mini_azeroth.tga",
+    "step_track.tga",
+    "step_fill.tga",
+    "step_nodes.tga",
 )
 
 BANNED_NAMES = (

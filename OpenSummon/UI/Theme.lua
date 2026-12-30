@@ -15,6 +15,9 @@ Theme.ASSETS = {
   summon_btn = MEDIA .. "summon_btn.tga",
   logo64 = MEDIA .. "logo64.tga",
   mini_azeroth = MEDIA .. "mini_azeroth.tga",
+  step_track = MEDIA .. "step_track.tga",
+  step_fill = MEDIA .. "step_fill.tga",
+  step_nodes = MEDIA .. "step_nodes.tga",
 }
 
 Theme.SKIN_ART = {

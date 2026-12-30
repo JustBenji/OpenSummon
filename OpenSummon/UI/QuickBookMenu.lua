@@ -35,13 +35,6 @@ local function HasFocusSafe(box)
   return ok and not OS.IsSecret(f) and f and true or false
 end
 
-local function ContTag(c)
-  if c == "K" then return "|cff64748b[Kal]|r"
-  elseif c == "EK" then return "|cff64748b[EK]|r"
-  elseif c == "WF" then return "|cffc084fc[WF]|r" end
-  return ""
-end
-
 local function TierColor(loc)
   if loc and loc.qrAvailable then return { 0.984, 0.749, 0.141, 1.0 }, "|cfffbbf24" end -- Gold
   if loc and loc.canBookNormal then return { 0.220, 0.741, 0.973, 1.0 }, "|cff38bdf8" end -- Blue
@@ -320,7 +313,7 @@ local function ShowLocTooltip(owner, loc, cluster)
     end
     _G.GameTooltip:AddLine("Click to pick hub · Right-click for drivers", 0.659, 0.333, 0.969)
   else
-    _G.GameTooltip:AddLine(loc.name .. " " .. ContTag(loc.continent), 1, 1, 1)
+    _G.GameTooltip:AddLine(loc.name, 1, 1, 1)
     if loc.qrAvailable then
       _G.GameTooltip:AddLine("Golden Quick Ride: " .. OS.FormatMoney(loc.qrPrice) .. " (" .. loc.qrCount .. " lvl 20+ Warlocks)", 0.984, 0.749, 0.141)
     else
@@ -727,7 +720,7 @@ function QBM.Refresh(mode, filterText, maxPrice)
         row.loc = loc
         T.PaintBackdrop(row, (loc.key == selKey) and T.PALETTE.cardSelected or T.PALETTE.cardBg, (loc.key == selKey or loc.qrAvailable) and rgba or T.PALETTE.stoneBorder)
         T.SetSolid(row.dot, rgba)
-        row.nameTxt:SetText("|cfff8fafc" .. OS.TruncUtf8(loc.name, 16) .. "|r " .. ContTag(loc.continent))
+        row.nameTxt:SetText("|cfff8fafc" .. OS.TruncUtf8(loc.name, 22) .. "|r")
         row.availTxt:SetText(AvailText(loc))
         row.priceTxt:SetText(hex .. OS.FormatMoney(loc.displayPrice) .. "|r")
         local bLbl, bVar, bEn = ActionButtonSpec(loc)
@@ -835,7 +828,7 @@ function QBM.Refresh(mode, filterText, maxPrice)
       st.moreBtn:Hide()
       st.line1:Show()
       if selLoc then
-        st.line1:SetText(selLoc.name .. " " .. ContTag(selLoc.continent) .. " · " .. OS.FormatMoney(selLoc.displayPrice))
+        st.line1:SetText(selLoc.name .. " · " .. OS.FormatMoney(selLoc.displayPrice))
         st.line2:SetText(selLoc.qrAvailable and ("|cfffbbf24Golden Quick Ride · " .. selLoc.qrCount .. " lvl 20+ WL|r") or ("|cff38bdf8" .. (selLoc.canBookNormal and "Normal list" or "Unavailable for instant book") .. "|r"))
       else
         local activeB = (OS.Rider and OS.Rider.GetRideBounty) and OS.Rider.GetRideBounty() or nil

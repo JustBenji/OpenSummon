@@ -11,6 +11,7 @@ local UI = {
   blockRoleIdx = 1,
   castButtonDirty = false,
   forceMiniHud = false,
+  hadActiveRide = false,
   lastReachTick = 0,
 }
 OS.MainWindow = UI
@@ -569,6 +570,109 @@ BuildCastButton = function()
   btn:Hide()
   UI.castBtn = btn
   return btn
+end
+
+-- Tiny Floating Rider Mini HUD (1 button + bespoke StepBar, replaces Main Window on book) --
+local function BuildRiderHud()
+  if UI.riderHud or type(CreateFrame) ~= "function" then return UI.riderHud end
+  local rh = CreateFrame("Frame", "OpenSummonRiderHud", UIParent, "BackdropTemplate")
+  rh:SetSize(320, 126)
+  rh:SetPoint("CENTER", UIParent, "CENTER", 0, -140)
+  rh:SetFrameStrata("DIALOG")
+  rh:SetMovable(true)
+  rh:EnableMouse(true)
+  if rh.SetClampedToScreen then rh:SetClampedToScreen(true) end
+  rh:RegisterForDrag("LeftButton")
+  rh:SetScript("OnDragStart", function(self) self:StartMoving() end)
+  rh:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+  PaintBox(rh, Theme.PALETTE.obsidian, Theme.PALETTE.voidPurpleLight)
+
+  local surf = rh:CreateTexture(nil, "BACKGROUND", nil, -7)
+  if surf then
+    surf:SetTexture(Theme.ASSETS.surface, "REPEAT", "REPEAT")
+    if surf.SetHorizTile then surf:SetHorizTile(true) end
+    if surf.SetVertTile then surf:SetVertTile(true) end
+    surf:SetPoint("TOPLEFT", rh, "TOPLEFT", 1, -1)
+    surf:SetPoint("BOTTOMRIGHT", rh, "BOTTOMRIGHT", -1, 1)
+    if surf.SetAlpha then surf:SetAlpha(0.65) end
+  end
+
+  local ab = CreateFrame("Button", "OpenSummonRiderHudBtn", rh, "BackdropTemplate")
+  ab:SetSize(304, 48)
+  ab:SetPoint("TOPLEFT", rh, "TOPLEFT", 8, -8)
+  ab:RegisterForDrag("LeftButton")
+  ab:SetScript("OnDragStart", function() rh:StartMoving() end)
+  ab:SetScript("OnDragStop", function() rh:StopMovingOrSizing() end)
+  ab.text = MakeLabel(ab, "Waiting...", "GameFontNormalLarge", 0, 0, "CENTER")
+  Theme.ApplySummonButton(ab)
+  ab:SetScript("OnClick", function()
+    if not OS.Rider or not OS.Rider.active then return end
+    local plan = OS.Rider.NextButtonPlan(nil)
+    if plan.kind == "summon" then OS.Rider.AcceptPendingSummon()
+    elseif plan.kind == "invite" then OS.Rider.AcceptPendingInvite()
+    elseif plan.kind == "trade" then OS.Rider.OpenTradeWithDriver()
+    elseif plan.kind == "thanks" then OS.Rider.ThankAndLeave() end
+  end)
+  AttachTip(ab, function() return (UI.lastRiderHudPlan and UI.lastRiderHudPlan.title) or "Summon Status" end,
+    function() return (UI.lastRiderHudPlan and UI.lastRiderHudPlan.sub) or "Follow the step shown on the button." end)
+  rh.actionBtn = ab
+
+  rh.cancelBtn = MakeBtn(rh, "X", 16, 16, function()
+    if OS.Rider and OS.Rider.Cancel then OS.Rider.Cancel() end
+  end, "danger", "Cancel Ride", "Cancel active summon request.")
+  rh.cancelBtn:SetPoint("TOPRIGHT", rh, "TOPRIGHT", -8, -59)
+  rh.cancelBtn:Hide()
+
+  rh.infoText = MakeClip(rh, "", "GameFontHighlightSmall", 10, -60, rh.cancelBtn, "LEFT", -6)
+  rh.stepBar = (OS.StepBar and type(OS.StepBar.Create) == "function") and OS.StepBar.Create(rh, 304, 5, false) or nil
+  if rh.stepBar then
+    rh.stepBar:SetPoint("TOPLEFT", rh, "TOPLEFT", 8, -76)
+  end
+
+  rh:Hide()
+  UI.riderHud = rh
+  return rh
+end
+
+function UI.SyncRiderHud()
+  if not UI.riderHud and type(CreateFrame) == "function" then BuildRiderHud() end
+  local rh = UI.riderHud
+  if not rh then return end
+  local a = OS.Rider and OS.Rider.active
+  if not a then
+    rh:Hide()
+    return
+  end
+  local plan = (OS.Rider.NextButtonPlan and OS.Rider.NextButtonPlan(nil)) or { kind = "wait", title = "Requested", sub = "", enabled = false }
+  UI.lastRiderHudPlan = plan
+  if rh.actionBtn then
+    if rh.actionBtn.text then rh.actionBtn.text:SetText(plan.title or "Summon") end
+    if rh.actionBtn.sub then rh.actionBtn.sub:SetText(plan.sub or "") end
+    if Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(rh.actionBtn, not plan.enabled) end
+  end
+  local rank = (OS.Rider.STAGE_RANK and OS.Rider.STAGE_RANK[a.stage]) or 0
+  local arrRank = (OS.Rider.STAGE_RANK and OS.Rider.STAGE_RANK.arrived) or 8
+  local showCancel = (rank < arrRank)
+  if showCancel then rh.cancelBtn:Show() else rh.cancelBtn:Hide() end
+  local step, stepCap = 1, OS.Str(a.stage, a.status)
+  if OS.StepBar and type(OS.StepBar.RiderStep) == "function" then
+    step, stepCap = OS.StepBar.RiderStep(a, OS.Rider.pendingInviteFrom, OS.Rider.pendingSummon)
+  end
+  local modeTag = a.isQuickRide and "|cfffbbf24[QUICK]|r " or "|cff38bdf8[NORMAL]|r "
+  if rh.infoText then
+    rh.infoText:SetText(modeTag .. OS.Str(a.dest, "") .. " (" .. OS.FormatMoney(a.price) .. ") · " .. stepCap)
+  end
+  local accent = (step >= 5) and "green" or (a.isQuickRide and "gold" or "purple")
+  if rh.stepBar then
+    rh.stepBar:SetState(step, OS.StepBar.RIDER_LABELS, accent, nil)
+    rh.stepBar:Show()
+  end
+  if rh.SetBackdropBorderColor then
+    local bd = (accent == "green") and Theme.PALETTE.successBorder
+      or ((accent == "gold") and Theme.PALETTE.goldBorder or Theme.PALETTE.voidPurpleLight)
+    rh:SetBackdropBorderColor(bd[1], bd[2], bd[3], 1)
+  end
+  if UI.frame and UI.frame:IsShown() then rh:Hide() else rh:Show() end
 end
 
 -- Ride Tab (3-way List | Map | Quick Ride switcher + 1-button flow) ----------
@@ -1605,13 +1709,13 @@ function UI.ShowTab(name)
   UI.activeTab = target; OS.EnsureDB(); OS.db.ui.activeTab = target
   if target == "drive" and OS.Driver and OS.Driver.RequestCrewExternalRefresh then OS.Driver.RequestCrewExternalRefresh() end
   for k, p in pairs(UI.panels) do if k == target then p:Show() else p:Hide() end end
-  UI.frame:Show(); UI.RefreshAll()
+  UI.frame:Show(); UI.SyncRiderHud(); UI.RefreshAll()
 end
 
 function UI.Toggle()
   if not UI.frame then UI.Create() end
   if not UI.frame then return end
-  if UI.frame:IsShown() then UI.frame:Hide(); UI.SyncCastButton()
+  if UI.frame:IsShown() then UI.frame:Hide(); UI.SyncCastButton(); UI.SyncRiderHud()
   else UI.ShowTab(OS.db and OS.db.ui and OS.db.ui.activeTab or "ride") end
 end
 
@@ -1643,7 +1747,7 @@ function UI.Create()
 
   UI.connBtn = MakeBtn(f, "..", 24, 24, function() UI.ToggleReachModal() end, "warn", "Connection Status", "Click to open Connection & Fix diagnostics.")
   UI.connBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -74, -27)
-  MakeBtn(f, "X", 24, 24, function() f:Hide(); UI.SyncCastButton() end, "danger", "Close", "Hide OpenSummons."):SetPoint("TOPRIGHT", f, "TOPRIGHT", -44, -27)
+  MakeBtn(f, "X", 24, 24, function() f:Hide(); UI.SyncCastButton(); UI.SyncRiderHud() end, "danger", "Close", "Hide OpenSummons."):SetPoint("TOPRIGHT", f, "TOPRIGHT", -44, -27)
 
   local strip = f:CreateTexture(nil, "BACKGROUND", nil, -3)
   Theme.SetSolid(strip, Theme.PALETTE.tabStripBg)
@@ -1687,6 +1791,7 @@ function UI.Create()
   f:Hide()
   UI.frame = f
   BuildCastButton()
+  UI.SyncRiderHud()
   UpdateNavStyles()
   UI.RefreshTestBadge()
   UI.RefreshConnectionBadge()
@@ -1699,7 +1804,15 @@ OS.On("DRIVERS_CHANGED", function()
   if UI.frame and UI.frame:IsShown() then UI.RefreshRide() end
 end)
 OS.On("DEMAND_CHANGED", function() if UI.frame and UI.frame:IsShown() then UI.RefreshRide() end end)
-OS.On("RIDER_CHANGED", function() if UI.frame and UI.frame:IsShown() then UI.RefreshRide() end end)
+OS.On("RIDER_CHANGED", function()
+  local nowActive = (OS.Rider and OS.Rider.active ~= nil) and true or false
+  if nowActive and not UI.hadActiveRide and UI.frame and UI.frame:IsShown() then
+    UI.frame:Hide()
+  end
+  UI.hadActiveRide = nowActive
+  UI.SyncRiderHud()
+  if UI.frame and UI.frame:IsShown() then UI.RefreshRide() end
+end)
 OS.On("DRIVER_CHANGED", function()
   UI.RefreshConnectionBadge()
   UI.SyncCastButton()
@@ -1714,6 +1827,7 @@ end)
 OS.On("TESTMODE_CHANGED", function()
   UI.RefreshTestBadge()
   UI.SyncCastButton()
+  UI.SyncRiderHud()
   if UI.frame and UI.frame:IsShown() then UI.RefreshAll() end
 end)
 OS.On("BLOCKLIST_CHANGED", function()
@@ -1721,7 +1835,8 @@ OS.On("BLOCKLIST_CHANGED", function()
   if UI.frame and UI.frame:IsShown() then UI.RefreshBlocklist(); UI.RefreshRide() end
 end)
 OS.On("DB_READY", function()
-  UpdateNavStyles(); UI.RefreshTestBadge(); UI.RefreshConnectionBadge(); UI.SyncCastButton()
+  UI.hadActiveRide = (OS.Rider and OS.Rider.active ~= nil) and true or false
+  UpdateNavStyles(); UI.RefreshTestBadge(); UI.RefreshConnectionBadge(); UI.SyncCastButton(); UI.SyncRiderHud()
   if UI.frame and UI.frame:IsShown() then UI.RefreshAll() end
 end)
 OS.RegisterEvent("PLAYER_REGEN_DISABLED", function()
@@ -1730,6 +1845,7 @@ OS.RegisterEvent("PLAYER_REGEN_DISABLED", function()
     if UI.castBtn.combatLabel and OS.Driver and OS.Driver.state ~= "closed" then UI.castBtn.combatLabel:Show() end
     if Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(UI.castBtn, true) end
   end
+  UI.SyncRiderHud()
 end)
 OS.RegisterEvent("PLAYER_REGEN_ENABLED", function()
   if UI.castBtn then
@@ -1737,6 +1853,7 @@ OS.RegisterEvent("PLAYER_REGEN_ENABLED", function()
     if Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(UI.castBtn, false) end
   end
   if UI.castButtonDirty or (OS.Driver and OS.Driver.state ~= "closed") then UI.SyncCastButton() end
+  UI.SyncRiderHud()
 end)
 OS.RegisterEvent("PLAYER_MOUNT_DISPLAY_CHANGED", function() if OS.Driver and OS.Driver.state ~= "closed" then UI.SyncCastButton() end end)
 

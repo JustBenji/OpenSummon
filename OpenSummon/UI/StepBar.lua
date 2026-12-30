@@ -22,19 +22,22 @@ local ACCENTS = {
   purple = {
     primary = { 0.659, 0.333, 0.969, 1.0 },   -- #a855f7
     fill = { 0.380, 0.175, 0.720, 0.98 },
-    glow = { 0.659, 0.333, 0.969, 0.28 },
+    tint = { 0.780, 0.440, 1.000, 1.0 },
+    glow = { 0.720, 0.400, 1.000, 0.50 },
     caption = { 0.922, 0.867, 0.996, 1.0 },
   },
   gold = {
     primary = { 0.984, 0.749, 0.141, 1.0 },   -- #fbbf24
     fill = { 0.480, 0.330, 0.075, 0.98 },
-    glow = { 0.984, 0.749, 0.141, 0.28 },
+    tint = { 1.000, 0.800, 0.220, 1.0 },
+    glow = { 1.000, 0.780, 0.220, 0.50 },
     caption = { 0.996, 0.945, 0.780, 1.0 },
   },
   green = {
     primary = { 0.204, 0.827, 0.600, 1.0 },   -- #34d399
     fill = { 0.110, 0.340, 0.245, 0.98 },
-    glow = { 0.204, 0.827, 0.600, 0.28 },
+    tint = { 0.260, 0.940, 0.680, 1.0 },
+    glow = { 0.260, 0.920, 0.660, 0.50 },
     caption = { 0.820, 0.980, 0.902, 1.0 },
   },
 }
@@ -261,12 +264,32 @@ function StepBar.DriverStep(entry, tradeState)
   return 1, "Request received"
 end
 
+local function SetNodeUV(tex, state, accentKey)
+  if not tex or type(tex.SetTexCoord) ~= "function" then return end
+  if state == "done" then
+    tex:SetTexCoord(0.5, 1, 0, 0.5)
+  elseif state == "active" then
+    if accentKey == "green" then tex:SetTexCoord(0.5, 1, 0, 0.5)
+    elseif accentKey == "gold" then tex:SetTexCoord(0.5, 1, 0.5, 1)
+    else tex:SetTexCoord(0, 0.5, 0.5, 1) end
+  else
+    tex:SetTexCoord(0, 0.5, 0, 0.5)
+  end
+end
+
+local function AssetsTable()
+  return (OS.UITheme and type(OS.UITheme.ASSETS) == "table") and OS.UITheme.ASSETS or nil
+end
+
 local function LayoutBar(bar, newWidth)
   local w = (type(newWidth) == "number" and newWidth > 0) and newWidth or bar._width
   local h = bar._height
   local count = bar._stepCount
   local pillSize = bar._pillSize
   local compact = bar._compact
+  local trackH = compact and 10 or 14
+  local fillH = compact and 6 or 8
+  local capW = compact and 12 or 14
 
   bar._width = w
   SafeSetSize(bar, w, h)
@@ -276,29 +299,49 @@ local function LayoutBar(bar, newWidth)
   if compact then
     insetX = halfPill + 2
   else
-    insetX = math.max(halfPill + 2, math.min(26, math.floor(w / (count * 2))))
+    insetX = math.max(halfPill + 4, math.min(28, math.floor(w / (count * 2))))
   end
   local trackSpan = math.max(1, w - 2 * insetX)
-  local centerY = compact and -math.floor(h / 2) or -(halfPill + 3)
+  local centerY = compact and -math.floor(h / 2) or -(halfPill + 4)
 
   bar._insetX = insetX
   bar._trackSpan = trackSpan
   bar._centerY = centerY
+  bar._fillH = fillH
 
-  if bar.trackBorder then
-    SafeClearAllPoints(bar.trackBorder)
-    SafeSetPoint(bar.trackBorder, "LEFT", bar, "TOPLEFT", insetX - 1, centerY)
-    SafeSetSize(bar.trackBorder, trackSpan + 2, 6)
-  end
-  if bar.trackBg then
-    SafeClearAllPoints(bar.trackBg)
-    SafeSetPoint(bar.trackBg, "LEFT", bar, "TOPLEFT", insetX, centerY)
-    SafeSetSize(bar.trackBg, trackSpan, 4)
+  if bar._hasTrackArt then
+    if bar.trackLeft then
+      SafeClearAllPoints(bar.trackLeft)
+      SafeSetPoint(bar.trackLeft, "LEFT", bar, "TOPLEFT", insetX - 4, centerY)
+      SafeSetSize(bar.trackLeft, capW, trackH)
+    end
+    if bar.trackRight then
+      SafeClearAllPoints(bar.trackRight)
+      SafeSetPoint(bar.trackRight, "RIGHT", bar, "TOPLEFT", insetX + trackSpan + 4, centerY)
+      SafeSetSize(bar.trackRight, capW, trackH)
+    end
+    if bar.trackMid then
+      SafeClearAllPoints(bar.trackMid)
+      SafeSetPoint(bar.trackMid, "LEFT", bar.trackLeft, "RIGHT", 0, 0)
+      SafeSetPoint(bar.trackMid, "RIGHT", bar.trackRight, "LEFT", 0, 0)
+      SafeSetHeight(bar.trackMid, trackH)
+    end
+  else
+    if bar.trackBorder then
+      SafeClearAllPoints(bar.trackBorder)
+      SafeSetPoint(bar.trackBorder, "LEFT", bar, "TOPLEFT", insetX - 1, centerY)
+      SafeSetSize(bar.trackBorder, trackSpan + 2, 6)
+    end
+    if bar.trackBg then
+      SafeClearAllPoints(bar.trackBg)
+      SafeSetPoint(bar.trackBg, "LEFT", bar, "TOPLEFT", insetX, centerY)
+      SafeSetSize(bar.trackBg, trackSpan, 4)
+    end
   end
   if bar.trackFill then
     SafeClearAllPoints(bar.trackFill)
     SafeSetPoint(bar.trackFill, "LEFT", bar, "TOPLEFT", insetX, centerY)
-    SafeSetHeight(bar.trackFill, 4)
+    SafeSetHeight(bar.trackFill, bar._hasFillArt and fillH or 4)
   end
   if bar.trackSheen then
     SafeClearAllPoints(bar.trackSheen)
@@ -311,9 +354,10 @@ local function LayoutBar(bar, newWidth)
     local node = bar.nodes[i]
     if node then
       local cx = insetX + stepGap * (i - 1)
+      local sz = (node.state == "active") and (pillSize + 4) or pillSize
       SafeClearAllPoints(node)
       SafeSetPoint(node, "CENTER", bar, "TOPLEFT", cx, centerY)
-      SafeSetSize(node, pillSize, pillSize)
+      SafeSetSize(node, sz, sz)
     end
   end
 end
@@ -327,8 +371,12 @@ function StepBar.Create(parent, width, stepCount, compact)
   local w = (type(width) == "number" and width > 0) and width or 280
   local count = (type(stepCount) == "number" and stepCount >= 2) and math.floor(stepCount) or 5
   local isCompact = compact and true or false
-  local h = isCompact and 26 or 38
-  local pillSize = isCompact and 14 or 18
+  local h = isCompact and 26 or 44
+  local pillSize = isCompact and 18 or 22
+  local assets = AssetsTable()
+  local trackArt = assets and assets.step_track or nil
+  local fillArt = assets and assets.step_fill or nil
+  local nodesArt = assets and assets.step_nodes or nil
 
   local bar = CreateFrame("Frame", nil, host)
   bar._width = w
@@ -336,6 +384,10 @@ function StepBar.Create(parent, width, stepCount, compact)
   bar._stepCount = count
   bar._compact = isCompact
   bar._pillSize = pillSize
+  bar._hasTrackArt = (trackArt ~= nil)
+  bar._hasFillArt = (fillArt ~= nil)
+  bar._hasNodesArt = (nodesArt ~= nil)
+  bar._pulseT = 0
   bar.currentStep = 0
   bar.progress = 0
   bar.accent = "purple"
@@ -346,7 +398,7 @@ function StepBar.Create(parent, width, stepCount, compact)
     bar:EnableMouse(false)
   end
 
-  -- Recessed 4px track with 1px stone outer border + colored fill + 1px sheen.
+  -- 3-slice carved obsidian track when step_track.tga exists; flat fallback otherwise.
   local trackBorder = SafeCreateTexture(bar, "BACKGROUND", 0)
   SetSolid(trackBorder, COLORS.trackBorder)
   bar.trackBorder = trackBorder
@@ -355,8 +407,37 @@ function StepBar.Create(parent, width, stepCount, compact)
   SetSolid(trackBg, COLORS.trackBg)
   bar.trackBg = trackBg
 
+  if trackArt then
+    SafeHide(trackBorder)
+    SafeHide(trackBg)
+    local tl = SafeCreateTexture(bar, "BACKGROUND", 1)
+    if tl and type(tl.SetTexture) == "function" then
+      tl:SetTexture(trackArt)
+      if type(tl.SetTexCoord) == "function" then tl:SetTexCoord(0, 0.125, 0, 1) end
+    end
+    local tr = SafeCreateTexture(bar, "BACKGROUND", 1)
+    if tr and type(tr.SetTexture) == "function" then
+      tr:SetTexture(trackArt)
+      if type(tr.SetTexCoord) == "function" then tr:SetTexCoord(0.875, 1, 0, 1) end
+    end
+    local tm = SafeCreateTexture(bar, "BACKGROUND", 1)
+    if tm and type(tm.SetTexture) == "function" then
+      tm:SetTexture(trackArt)
+      if type(tm.SetTexCoord) == "function" then tm:SetTexCoord(0.125, 0.875, 0, 1) end
+    end
+    bar.trackLeft, bar.trackMid, bar.trackRight = tl, tm, tr
+  end
+
   local trackFill = SafeCreateTexture(bar, "ARTWORK", 0)
-  SetSolid(trackFill, ACCENTS.purple.primary)
+  if fillArt and trackFill and type(trackFill.SetTexture) == "function" then
+    trackFill:SetTexture(fillArt)
+    if type(trackFill.SetVertexColor) == "function" then
+      local c = ACCENTS.purple.tint
+      trackFill:SetVertexColor(c[1], c[2], c[3], c[4])
+    end
+  else
+    SetSolid(trackFill, ACCENTS.purple.primary)
+  end
   SafeHide(trackFill)
   bar.trackFill = trackFill
 
@@ -364,6 +445,17 @@ function StepBar.Create(parent, width, stepCount, compact)
   SetSolid(trackSheen, COLORS.fillSheen)
   SafeHide(trackSheen)
   bar.trackSheen = trackSheen
+
+  local trackTip = SafeCreateTexture(bar, "ARTWORK", 2)
+  if trackTip and type(trackTip.SetTexture) == "function" then
+    trackTip:SetTexture("Interface\\Cooldown\\star4")
+    if type(trackTip.SetBlendMode) == "function" then trackTip:SetBlendMode("ADD") end
+    local tipSz = isCompact and 14 or 18
+    SafeSetSize(trackTip, tipSz, tipSz)
+    if trackFill then SafeSetPoint(trackTip, "CENTER", trackFill, "RIGHT", 0, 0) end
+  end
+  SafeHide(trackTip)
+  bar.trackTip = trackTip
 
   -- Optional caption FontString positioned cleanly above the bar when provided.
   local captionFS = SafeCreateFontString(bar, "OVERLAY", "GameFontHighlightSmall")
@@ -377,56 +469,76 @@ function StepBar.Create(parent, width, stepCount, compact)
   end
   bar.caption = captionFS
 
-  -- Pooled pill nodes (1..stepCount).
+  -- Pooled rune medallion nodes (1..stepCount).
   local baseLevel = (type(bar.GetFrameLevel) == "function" and bar:GetFrameLevel()) or 1
   local numFont = isCompact and "GameFontHighlightSmall" or "GameFontNormalSmall"
 
   for i = 1, count do
-    local node = CreateFrame("Frame", nil, bar, "BackdropTemplate")
+    local node = nodesArt and CreateFrame("Frame", nil, bar) or CreateFrame("Frame", nil, bar, "BackdropTemplate")
     node.index = i
     node.state = "upcoming"
     if type(node.EnableMouse) == "function" then node:EnableMouse(false) end
     if type(node.SetFrameLevel) == "function" then node:SetFrameLevel(baseLevel + 2) end
 
-    -- Subtle outer arcane glow behind the active node (toggled via Show/Hide).
+    -- Subtle outer arcane glow behind the active node (toggled via Show/Hide + sine pulse).
     local glow = SafeCreateTexture(node, "BACKGROUND", -1)
     if glow then
       SafeSetPoint(glow, "CENTER", node, "CENTER", 0, 0)
-      SafeSetSize(glow, pillSize + 6, pillSize + 6)
-      SetSolid(glow, ACCENTS.purple.glow)
+      SafeSetSize(glow, pillSize + 16, pillSize + 16)
+      if type(glow.SetTexture) == "function" then
+        glow:SetTexture("Interface\\Cooldown\\star4")
+        if type(glow.SetBlendMode) == "function" then glow:SetBlendMode("ADD") end
+        if type(glow.SetVertexColor) == "function" then
+          local gc = ACCENTS.purple.glow
+          glow:SetVertexColor(gc[1], gc[2], gc[3], gc[4])
+        end
+      else
+        SetSolid(glow, ACCENTS.purple.glow)
+      end
       SafeHide(glow)
     end
     node.glow = glow
 
-    -- Fallback textures when SetBackdrop is unavailable.
-    if type(node.SetBackdrop) ~= "function" then
-      local fbBorder = SafeCreateTexture(node, "BACKGROUND", 0)
-      if fbBorder then
-        SafeSetPoint(fbBorder, "TOPLEFT", node, "TOPLEFT", 0, 0)
-        SafeSetPoint(fbBorder, "BOTTOMRIGHT", node, "BOTTOMRIGHT", 0, 0)
+    if nodesArt then
+      local art = SafeCreateTexture(node, "ARTWORK", 0)
+      if art then
+        if type(art.SetTexture) == "function" then art:SetTexture(nodesArt) end
+        SafeSetPoint(art, "TOPLEFT", node, "TOPLEFT", 0, 0)
+        SafeSetPoint(art, "BOTTOMRIGHT", node, "BOTTOMRIGHT", 0, 0)
+        SetNodeUV(art, "upcoming", "purple")
       end
-      local fbBg = SafeCreateTexture(node, "BACKGROUND", 1)
-      if fbBg then
-        SafeSetPoint(fbBg, "TOPLEFT", node, "TOPLEFT", 1, -1)
-        SafeSetPoint(fbBg, "BOTTOMRIGHT", node, "BOTTOMRIGHT", -1, 1)
+      node.art = art
+    else
+      -- Fallback textures when step_nodes.tga / SetBackdrop is unavailable.
+      if type(node.SetBackdrop) ~= "function" then
+        local fbBorder = SafeCreateTexture(node, "BACKGROUND", 0)
+        if fbBorder then
+          SafeSetPoint(fbBorder, "TOPLEFT", node, "TOPLEFT", 0, 0)
+          SafeSetPoint(fbBorder, "BOTTOMRIGHT", node, "BOTTOMRIGHT", 0, 0)
+        end
+        local fbBg = SafeCreateTexture(node, "BACKGROUND", 1)
+        if fbBg then
+          SafeSetPoint(fbBg, "TOPLEFT", node, "TOPLEFT", 1, -1)
+          SafeSetPoint(fbBg, "BOTTOMRIGHT", node, "BOTTOMRIGHT", -1, 1)
+        end
+        node._fbBorder = fbBorder
+        node._fbBg = fbBg
       end
-      node._fbBorder = fbBorder
-      node._fbBg = fbBg
+      local spec = SafeCreateTexture(node, "ARTWORK", 1)
+      if spec then
+        SetSolid(spec, COLORS.pillSpec)
+        SafeSetPoint(spec, "TOPLEFT", node, "TOPLEFT", 1, -1)
+        SafeSetPoint(spec, "TOPRIGHT", node, "TOPRIGHT", -1, -1)
+        SafeSetHeight(spec, 1)
+      end
+      node.spec = spec
     end
-
-    -- Top 1px inner specular accent for flat dark chrome finish.
-    local spec = SafeCreateTexture(node, "ARTWORK", 1)
-    if spec then
-      SetSolid(spec, COLORS.pillSpec)
-      SafeSetPoint(spec, "TOPLEFT", node, "TOPLEFT", 1, -1)
-      SafeSetPoint(spec, "TOPRIGHT", node, "TOPRIGHT", -1, -1)
-      SafeSetHeight(spec, 1)
-    end
-    node.spec = spec
 
     local num = SafeCreateFontString(node, "OVERLAY", numFont)
     if num then
       SafeSetPoint(num, "CENTER", node, "CENTER", 0, 0)
+      if type(num.SetShadowColor) == "function" then num:SetShadowColor(0, 0, 0, 1) end
+      if type(num.SetShadowOffset) == "function" then num:SetShadowOffset(1, -1) end
       SafeSetText(num, tostring(i))
     end
     node.num = num
@@ -442,11 +554,29 @@ function StepBar.Create(parent, width, stepCount, compact)
       node.label = lbl
     end
 
-    PaintNode(node, COLORS.mutedBg, COLORS.mutedBorder)
+    if not nodesArt then PaintNode(node, COLORS.mutedBg, COLORS.mutedBorder) end
     SafeSetTextColor(num, COLORS.mutedNum)
     if node.label then SafeSetTextColor(node.label, COLORS.mutedLabel) end
 
     bar.nodes[i] = node
+  end
+
+  local function StopPulse()
+    if type(bar.SetScript) == "function" then bar:SetScript("OnUpdate", nil) end
+  end
+
+  local function UpdatePulse(_, elapsed)
+    if type(bar.IsShown) == "function" and not bar:IsShown() then
+      StopPulse()
+      return
+    end
+    local dt = (type(elapsed) == "number" and elapsed > 0 and elapsed < 0.25) and elapsed or 0.016
+    bar._pulseT = (bar._pulseT or 0) + dt
+    local a = 0.52 + math.sin(bar._pulseT * 3.6) * 0.20 -- 0.32..0.72 (never SetAlpha(0))
+    local activeNode = bar.nodes[bar.currentStep]
+    if activeNode and activeNode.glow and type(activeNode.glow.SetAlpha) == "function" then
+      activeNode.glow:SetAlpha(a)
+    end
   end
 
   function bar:Layout(newWidth)
@@ -454,6 +584,9 @@ function StepBar.Create(parent, width, stepCount, compact)
     if self.progress > 0 and self.trackFill then
       local fw = math.max(1, self._trackSpan * self.progress)
       SafeSetWidth(self.trackFill, fw)
+      if self._hasFillArt and type(self.trackFill.SetTexCoord) == "function" then
+        self.trackFill:SetTexCoord(0, math.max(0.05, self.progress), 0, 1)
+      end
       if self.trackSheen then SafeSetWidth(self.trackSheen, fw) end
     end
   end
@@ -470,22 +603,46 @@ function StepBar.Create(parent, width, stepCount, compact)
     self.progress = progress
     self.accent = accentKey
 
-    -- Update smooth progress fill bar.
-    SetSolid(self.trackFill, theme.primary)
+    -- Update smooth flowing energy fill bar.
+    if self._hasFillArt and self.trackFill and type(self.trackFill.SetVertexColor) == "function" then
+      local tc = theme.tint
+      self.trackFill:SetVertexColor(tc[1], tc[2], tc[3], tc[4])
+    else
+      SetSolid(self.trackFill, theme.primary)
+    end
     if progress > 0 then
       local fillW = math.max(1, self._trackSpan * progress)
       SafeSetWidth(self.trackFill, fillW)
+      if self._hasFillArt and type(self.trackFill.SetTexCoord) == "function" then
+        self.trackFill:SetTexCoord(0, math.max(0.05, progress), 0, 1)
+      end
       SafeShow(self.trackFill)
       if self.trackSheen then
-        SafeSetWidth(self.trackSheen, fillW)
-        SafeShow(self.trackSheen)
+        if self._hasFillArt then
+          SafeHide(self.trackSheen)
+        else
+          SafeSetWidth(self.trackSheen, fillW)
+          SafeShow(self.trackSheen)
+        end
+      end
+      if self.trackTip then
+        if progress < 1 then
+          if type(self.trackTip.SetVertexColor) == "function" then
+            local tc = theme.tint
+            self.trackTip:SetVertexColor(tc[1], tc[2], tc[3], 0.90)
+          end
+          SafeShow(self.trackTip)
+        else
+          SafeHide(self.trackTip)
+        end
       end
     else
       SafeHide(self.trackFill)
       SafeHide(self.trackSheen)
+      SafeHide(self.trackTip)
     end
 
-    -- Update pooled pill nodes.
+    -- Update pooled rune medallion nodes.
     local hasLabels = (type(labels) == "table")
     for i = 1, n do
       local node = self.nodes[i]
@@ -495,25 +652,53 @@ function StepBar.Create(parent, width, stepCount, compact)
         end
         if step > 0 and i < step then
           node.state = "done"
-          PaintNode(node, COLORS.doneBg, COLORS.doneBorder)
+          if self._hasNodesArt then
+            SetNodeUV(node.art, "done", accentKey)
+          else
+            PaintNode(node, COLORS.doneBg, COLORS.doneBorder)
+          end
+          SafeSetSize(node, self._pillSize, self._pillSize)
           SafeSetTextColor(node.num, COLORS.doneNum)
           if node.label then SafeSetTextColor(node.label, COLORS.doneLabel) end
           SafeHide(node.glow)
         elseif step > 0 and i == step then
           node.state = "active"
-          PaintNode(node, theme.fill, theme.primary)
+          if self._hasNodesArt then
+            SetNodeUV(node.art, "active", accentKey)
+          else
+            PaintNode(node, theme.fill, theme.primary)
+          end
+          SafeSetSize(node, self._pillSize + 4, self._pillSize + 4)
           SafeSetTextColor(node.num, COLORS.activeNum)
           if node.label then SafeSetTextColor(node.label, COLORS.activeLabel) end
-          SetSolid(node.glow, theme.glow)
-          SafeShow(node.glow)
+          if node.glow then
+            if type(node.glow.SetVertexColor) == "function" then
+              local gc = theme.glow
+              node.glow:SetVertexColor(gc[1], gc[2], gc[3], gc[4])
+            else
+              SetSolid(node.glow, theme.glow)
+            end
+            SafeShow(node.glow)
+          end
         else
           node.state = "upcoming"
-          PaintNode(node, COLORS.mutedBg, COLORS.mutedBorder)
+          if self._hasNodesArt then
+            SetNodeUV(node.art, "upcoming", accentKey)
+          else
+            PaintNode(node, COLORS.mutedBg, COLORS.mutedBorder)
+          end
+          SafeSetSize(node, self._pillSize, self._pillSize)
           SafeSetTextColor(node.num, COLORS.mutedNum)
           if node.label then SafeSetTextColor(node.label, COLORS.mutedLabel) end
           SafeHide(node.glow)
         end
       end
+    end
+
+    if step > 0 and type(self.SetScript) == "function" then
+      self:SetScript("OnUpdate", UpdatePulse)
+    else
+      StopPulse()
     end
 
     -- Update optional caption line.
@@ -527,6 +712,10 @@ function StepBar.Create(parent, width, stepCount, compact)
       SafeSetText(self.caption, "")
       SafeHide(self.caption)
     end
+  end
+
+  if type(bar.HookScript) == "function" then
+    bar:HookScript("OnHide", StopPulse)
   end
 
   LayoutBar(bar, w)
