@@ -264,22 +264,16 @@ local function EnsurePopover()
   local T = OS.UITheme
   local host = _G.WorldMapFrame or UIParent
   pop = CreateFrame("Frame", "OpenSummonMapPopover", host, "BackdropTemplate")
-  pop:SetSize(276, 168)
+  pop:SetSize(308, 192)
   pop:SetFrameStrata("DIALOG")
   pop:SetFrameLevel(9100)
   pop:EnableMouse(true)
   if pop.SetClampedToScreen then pop:SetClampedToScreen(true) end
-  if T and T.PaintBackdrop then T.PaintBackdrop(pop, T.PALETTE.obsidian, T.PALETTE.voidPurpleLight) end
-
-  local acc = pop:CreateTexture(nil, "OVERLAY", nil, 2)
-  acc:SetPoint("TOPLEFT", pop, "TOPLEFT", 1, -1)
-  acc:SetPoint("TOPRIGHT", pop, "TOPRIGHT", -1, -1)
-  acc:SetHeight(2)
-  pop.topAccent = acc
+  if T and T.ApplyWindowChrome then T.ApplyWindowChrome(pop, { compact = true, noSurface = true }) end
 
   local cb = CreateFrame("Button", nil, pop, "BackdropTemplate")
   cb:SetSize(20, 20)
-  cb:SetPoint("TOPRIGHT", pop, "TOPRIGHT", -8, -8)
+  cb:SetPoint("TOPRIGHT", pop, "TOPRIGHT", -30, -16)
   if T and T.ApplyButtonStyle then T.ApplyButtonStyle(cb, "danger") end
   cb.text = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   cb.text:SetPoint("CENTER", 0, 0)
@@ -288,29 +282,30 @@ local function EnsurePopover()
   pop.closeBtn = cb
 
   pop.priceTxt = pop:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-  pop.priceTxt:SetPoint("TOPRIGHT", pop, "TOPRIGHT", -34, -14)
+  pop.priceTxt:SetPoint("TOPRIGHT", pop, "TOPRIGHT", -56, -18)
 
   pop.titleTxt = pop:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  pop.titleTxt:SetPoint("TOPLEFT", pop, "TOPLEFT", 12, -10)
+  pop.titleTxt:SetPoint("TOPLEFT", pop, "TOPLEFT", 28, -16)
   pop.titleTxt:SetPoint("RIGHT", pop.priceTxt, "LEFT", -6, 0)
   if pop.titleTxt.SetJustifyH then pop.titleTxt:SetJustifyH("LEFT") end
   if pop.titleTxt.SetWordWrap then pop.titleTxt:SetWordWrap(false) end
 
   pop.badgeTxt = pop:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  pop.badgeTxt:SetPoint("TOPLEFT", pop, "TOPLEFT", 12, -28)
+  pop.badgeTxt:SetPoint("TOPLEFT", pop, "TOPLEFT", 28, -36)
   pop.badgeTxt:SetPoint("RIGHT", pop.priceTxt, "LEFT", -6, 0)
   if pop.badgeTxt.SetJustifyH then pop.badgeTxt:SetJustifyH("LEFT") end
   if pop.badgeTxt.SetWordWrap then pop.badgeTxt:SetWordWrap(false) end
 
   local div = pop:CreateTexture(nil, "BORDER", nil, 1)
   if T and T.SetSolid then T.SetSolid(div, T.PALETTE.divider) end
-  div:SetPoint("TOPLEFT", pop, "TOPLEFT", 10, -48)
-  div:SetPoint("TOPRIGHT", pop, "TOPRIGHT", -10, -48)
+  div:SetPoint("TOPLEFT", pop, "TOPLEFT", 22, -56)
+  div:SetPoint("TOPRIGHT", pop, "TOPRIGHT", -22, -56)
   div:SetHeight(1)
+  pop.divider = div
 
   local rb = CreateFrame("Button", "OpenSummonMapReqBtn", pop, "BackdropTemplate")
-  rb:SetSize(252, 48)
-  rb:SetPoint("TOP", pop, "TOP", 0, -58)
+  rb:SetSize(264, 52)
+  rb:SetPoint("TOP", pop, "TOP", 0, -68)
   rb.text = rb:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
   rb.text:SetPoint("CENTER", 0, 6)
   rb.text:SetText("Request Summon")
@@ -338,8 +333,8 @@ local function EnsurePopover()
   pop.reqBtn = rb
 
   local bb = CreateFrame("Button", nil, pop, "BackdropTemplate")
-  bb:SetSize(252, 24)
-  bb:SetPoint("BOTTOM", pop, "BOTTOM", 0, 12)
+  bb:SetSize(248, 24)
+  bb:SetPoint("BOTTOM", pop, "BOTTOM", 0, 22)
   if T and T.ApplyButtonStyle then T.ApplyButtonStyle(bb, "default") end
   bb.text = bb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   bb.text:SetPoint("CENTER", 0, 0)
@@ -382,9 +377,12 @@ function WMP.ShowPopover(pin)
   WMP._activePin = pin
 
   local pStr = OS.FormatMoney(o.price)
-  local accCol = o.isQuick and { 0.984, 0.749, 0.141, 1.0 } or { 0.659, 0.333, 0.969, 1.0 }
-  if T and T.PaintBackdrop then T.PaintBackdrop(pop, T.PALETTE.obsidian, accCol) end
-  if T and T.SetSolid then T.SetSolid(pop.topAccent, accCol) end
+  local accent = o.isQuick and "gold" or "purple"
+  if T and T.SetWindowChromeAccent then T.SetWindowChromeAccent(pop, accent) end
+  if T and T.SetSummonButtonAccent then T.SetSummonButtonAccent(pop.reqBtn, accent) end
+  if T and T.SetSolid and pop.divider then
+    T.SetSolid(pop.divider, o.isQuick and { 0.984, 0.749, 0.141, 0.30 } or T.PALETTE.divider)
+  end
   pop.titleTxt:SetText("|cfff8fafc" .. OS.TruncUtf8(o.dest, 20) .. "|r")
   pop.priceTxt:SetText((o.isQuick and "|cfffbbf24" or "|cfffef08a") .. pStr .. "|r")
   if o.isQuick then

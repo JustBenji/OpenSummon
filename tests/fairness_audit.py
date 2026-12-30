@@ -15,16 +15,20 @@ INIT_LUA = ADDON / "Core" / "Init.lua"
 PLACES_LUA = ADDON / "Core" / "Places.lua"
 MEDIA_DIR = ADDON / "Media"
 
-MAX_CODE_BYTES = 520 * 1024
-MAX_MEDIA_BYTES = 1280 * 1024
+MAX_CODE_BYTES = 540 * 1024
+MAX_MEDIA_BYTES = 1600 * 1024
 
 EXPECTED_MEDIA = (
     "corner.tga",
+    "corner_gold.tga",
     "rail_h.tga",
+    "rail_h_gold.tga",
     "rail_v.tga",
+    "rail_v_gold.tga",
     "surface.tga",
     "header_bg.tga",
     "summon_btn.tga",
+    "summon_btn_gold.tga",
     "logo64.tga",
     "mini_azeroth.tga",
     "step_track.tga",
@@ -314,7 +318,7 @@ def main() -> int:
         f"FAIRNESS AUDIT PASSED: v{toc_version}, {len(lua_files)} Lua files ({len(toc_lines)} TOC, 0 orphans), "
         f"Bindings.xml valid, 0 Places collisions, "
         f"code={total_code_bytes} B ({total_code_bytes / 1024:.1f} KiB < {MAX_CODE_BYTES // 1024} KiB), "
-        f"media={media_count} TGAs ({media_bytes} B / {media_bytes / 1024:.1f} KiB < 512 KiB), "
+        f"media={media_count} TGAs ({media_bytes} B / {media_bytes / 1024:.1f} KiB < {MAX_MEDIA_BYTES // 1024} KiB), "
         f"0 banned names/VIP/ToS APIs."
     )
     return 0

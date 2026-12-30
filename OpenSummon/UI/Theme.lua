@@ -8,11 +8,15 @@ local MEDIA = "Interface\\AddOns\\OpenSummon\\Media\\"
 
 Theme.ASSETS = {
   corner = MEDIA .. "corner.tga",
+  corner_gold = MEDIA .. "corner_gold.tga",
   rail_h = MEDIA .. "rail_h.tga",
+  rail_h_gold = MEDIA .. "rail_h_gold.tga",
   rail_v = MEDIA .. "rail_v.tga",
+  rail_v_gold = MEDIA .. "rail_v_gold.tga",
   surface = MEDIA .. "surface.tga",
   header_bg = MEDIA .. "header_bg.tga",
   summon_btn = MEDIA .. "summon_btn.tga",
+  summon_btn_gold = MEDIA .. "summon_btn_gold.tga",
   logo64 = MEDIA .. "logo64.tga",
   mini_azeroth = MEDIA .. "mini_azeroth.tga",
   step_track = MEDIA .. "step_track.tga",
@@ -28,6 +32,13 @@ Theme.SKIN_ART = {
   railH = { 512, 32, 18, 25.12 }, -- 1 unbroken bar across 452px span (zero seams)
   railV = { 32, 512, 18, 28.45 }, -- 1 unbroken bar across 512px span (zero seams)
   railInset = 34,
+}
+
+local COMPACT_SKIN_ART = {
+  corner = { 30, 30, -3 },
+  railH = { 512, 32, 12, 25.12 },
+  railV = { 32, 512, 12, 28.45 },
+  railInset = 23,
 }
 
 Theme.PALETTE = {
@@ -148,31 +159,42 @@ end
 
 function Theme.ApplyWindowChrome(panel, opts)
   if not panel then return nil end
+  opts = type(opts) == "table" and opts or nil
   local bg = (opts and opts.bg) or Theme.PALETTE.obsidian
   if panel.SetBackdrop then
     panel:SetBackdrop(FILL_SPEC)
     panel:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 0.98)
   end
   if panel._osChrome then
+    if opts and opts.accent ~= nil then
+      panel._osChrome._accent = (opts.accent == "gold") and "gold" or "purple"
+      panel._osChrome._lastSig = nil
+    end
     if panel._osChrome.Layout then panel._osChrome:Layout() end
     return panel._osChrome
   end
 
+  local compact = opts and opts.compact and true or false
+  local accent = (opts and opts.accent == "gold") and "gold" or "purple"
   local chrome = {
     assets = { surface = Theme.ASSETS.surface, corner = Theme.ASSETS.corner, rail_h = Theme.ASSETS.rail_h, rail_v = Theme.ASSETS.rail_v },
     corners = {},
     pools = { top = {}, bottom = {}, left = {}, right = {} },
     _lastSig = nil,
+    _compact = compact,
+    _accent = accent,
   }
 
-  local surf = MakeTex(panel, "BACKGROUND", -7)
-  if surf then
-    surf:SetTexture(Theme.ASSETS.surface, "REPEAT", "REPEAT")
-    if surf.SetHorizTile then surf:SetHorizTile(true) end
-    if surf.SetVertTile then surf:SetVertTile(true) end
-    FillRect(surf, panel, 16, -16, -16, 16)
-    if surf.SetAlpha then surf:SetAlpha(0.85) end
-    chrome.surface = surf
+  if not (opts and opts.noSurface) then
+    local surf = MakeTex(panel, "BACKGROUND", -7)
+    if surf then
+      surf:SetTexture(Theme.ASSETS.surface, "REPEAT", "REPEAT")
+      if surf.SetHorizTile then surf:SetHorizTile(true) end
+      if surf.SetVertTile then surf:SetVertTile(true) end
+      FillRect(surf, panel, 16, -16, -16, 16)
+      if surf.SetAlpha then surf:SetAlpha(0.85) end
+      chrome.surface = surf
+    end
   end
 
   if type(CreateFrame) == "function" and type(panel.CreateTexture) == "function" then
@@ -186,12 +208,16 @@ function Theme.ApplyWindowChrome(panel, opts)
       local w = (panel.GetWidth and panel:GetWidth()) or panel._w or 520
       local h = (panel.GetHeight and panel:GetHeight()) or panel._h or 580
       if w <= 0 or h <= 0 then return end
-      local sig = math.floor(w + 0.5) .. "x" .. math.floor(h + 0.5)
+      local isGold = (self._accent == "gold")
+      local sig = math.floor(w + 0.5) .. "x" .. math.floor(h + 0.5) .. (isGold and ":gold" or ":purple")
       if self._lastSig == sig then return end
       self._lastSig = sig
 
-      local art = Theme.SKIN_ART
-      local cs, off, ca = art.corner[1], art.corner[3], Theme.ASSETS.corner
+      local art = self._compact and COMPACT_SKIN_ART or Theme.SKIN_ART
+      local cs, off = art.corner[1], art.corner[3]
+      local ca = isGold and Theme.ASSETS.corner_gold or Theme.ASSETS.corner
+      local rha = isGold and Theme.ASSETS.rail_h_gold or Theme.ASSETS.rail_h
+      local rva = isGold and Theme.ASSETS.rail_v_gold or Theme.ASSETS.rail_v
       -- Swapped horizontal UVs so all 4 Concept A spiral runes point INWARD toward the window center.
       PlaceCorner(self.corners, "tl", host, panel, ca, cs, "TOPLEFT", off, -off, 1, 0, 0, 1)
       PlaceCorner(self.corners, "tr", host, panel, ca, cs, "TOPRIGHT", -off, -off, 0, 1, 0, 1)
@@ -202,10 +228,10 @@ function Theme.ApplyWindowChrome(panel, opts)
       local rhThick, rvThick = art.railH[3], art.railV[3]
       local tileHW, tileVH = rhThick * art.railH[4], rvThick * art.railV[4]
       local spanX, spanY = math.max(0, w - 2 * inset), math.max(0, h - 2 * inset)
-      LayoutRailPool(host, panel, self.pools.top, spanX, tileHW, rhThick, Theme.ASSETS.rail_h, true, false, "TOPLEFT", inset, 0, 1, 0)
-      LayoutRailPool(host, panel, self.pools.bottom, spanX, tileHW, rhThick, Theme.ASSETS.rail_h, true, true, "BOTTOMLEFT", inset, 0, 1, 0)
-      LayoutRailPool(host, panel, self.pools.left, spanY, tileVH, rvThick, Theme.ASSETS.rail_v, false, false, "TOPLEFT", 0, -inset, 0, -1)
-      LayoutRailPool(host, panel, self.pools.right, spanY, tileVH, rvThick, Theme.ASSETS.rail_v, false, true, "TOPRIGHT", 0, -inset, 0, -1)
+      LayoutRailPool(host, panel, self.pools.top, spanX, tileHW, rhThick, rha, true, false, "TOPLEFT", inset, 0, 1, 0)
+      LayoutRailPool(host, panel, self.pools.bottom, spanX, tileHW, rhThick, rha, true, true, "BOTTOMLEFT", inset, 0, 1, 0)
+      LayoutRailPool(host, panel, self.pools.left, spanY, tileVH, rvThick, rva, false, false, "TOPLEFT", 0, -inset, 0, -1)
+      LayoutRailPool(host, panel, self.pools.right, spanY, tileVH, rvThick, rva, false, true, "TOPRIGHT", 0, -inset, 0, -1)
     end
 
     chrome:Layout()
@@ -215,6 +241,14 @@ function Theme.ApplyWindowChrome(panel, opts)
   panel._osChrome = chrome
   if type(Theme.hooks.ApplyWindowChrome) == "function" then pcall(Theme.hooks.ApplyWindowChrome, panel, Theme, opts) end
   return chrome
+end
+
+function Theme.SetWindowChromeAccent(panel, accent)
+  local chrome = panel and panel._osChrome
+  if not chrome then return end
+  chrome._accent = (accent == "gold") and "gold" or "purple"
+  chrome._lastSig = nil
+  if chrome.Layout then chrome:Layout() end
 end
 
 function Theme.ApplyHeader(frame)
@@ -349,6 +383,16 @@ function Theme.AttachGlowHover(btn, opts)
   local function SetTarget(t)
     target = t
     if btn.SetScript then btn:SetScript("OnUpdate", StepSpring) end
+  end
+
+  btn._osSetGlowAccent = function(accent)
+    if accent == "gold" then glowCol = { 0.984, 0.749, 0.141 }
+    else glowCol = { 0.680, 0.360, 1.000 } end
+    if glow and glow.SetVertexColor then
+      local hi = math.max(0, math.min(1.15, s))
+      local baseA = attn and 0.22 or 0.08
+      glow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], btn._osDimmed and 0.04 or math.min(0.85, baseA + hi * 0.56))
+    end
   end
 
   btn._osSetAttention = function(active, accent)
@@ -523,6 +567,7 @@ function Theme.ApplySummonButton(btn)
   if not btn then return nil end
   if btn.SetBackdrop then btn:SetBackdrop(nil) end
   btn._osVariant, btn._osBg, btn._osBorder = "cta", nil, nil
+  btn._osAccent = "purple"
   btn._osSummonAsset = Theme.ASSETS.summon_btn
   local tex = MakeTex(btn, "BACKGROUND", 0)
   if tex then
@@ -562,6 +607,22 @@ function Theme.ApplyChoiceCard(btn, assetPath, accent)
   return tex
 end
 
+function Theme.SetSummonButtonAccent(btn, accent)
+  if not btn then return end
+  local isGold = (accent == "gold")
+  btn._osAccent = isGold and "gold" or "purple"
+  local asset = isGold and Theme.ASSETS.summon_btn_gold or Theme.ASSETS.summon_btn
+  btn._osSummonAsset = asset
+  if btn._osSummonTex and btn._osSummonTex.SetTexture then
+    btn._osSummonTex:SetTexture(asset)
+  end
+  if btn._osSetGlowAccent then btn._osSetGlowAccent(btn._osAccent) end
+  if not btn._osDimmed and btn.sub and btn.sub.SetTextColor then
+    if isGold then btn.sub:SetTextColor(0.996, 0.941, 0.541, 0.96)
+    else btn.sub:SetTextColor(0.886, 0.831, 0.980, 0.95) end
+  end
+end
+
 function Theme.SetSummonButtonDim(btn, dimmed)
   if not btn then return end
   btn._osDimmed = dimmed and true or false
@@ -575,6 +636,7 @@ function Theme.SetSummonButtonDim(btn, dimmed)
   end
   if btn.sub and btn.sub.SetTextColor then
     if dimmed then btn.sub:SetTextColor(0.55, 0.55, 0.62, 0.85)
+    elseif btn._osAccent == "gold" then btn.sub:SetTextColor(0.996, 0.941, 0.541, 0.96)
     else btn.sub:SetTextColor(0.886, 0.831, 0.980, 0.95) end
   end
 end

@@ -2385,7 +2385,10 @@ const suites = [
         local qp1 = OS.WorldMapPins.pins[1]
         qp1._scripts["OnClick"](qp1)
         local pop = OS.WorldMapPins.popover
+        assert(OS.UITheme.ASSETS.corner_gold and OS.UITheme.ASSETS.rail_h_gold and OS.UITheme.ASSETS.rail_v_gold and OS.UITheme.ASSETS.summon_btn_gold, "Theme.ASSETS must register all 4 gold textures")
         assert(pop ~= nil and pop:IsShown() and not OS.MainWindow.frame:IsShown(), "Pin click must open inline popover without hijacking MainWindow")
+        assert(pop._osChrome ~= nil and pop.topAccent == nil, "Popover must use rune chrome with no flat topAccent")
+        assert(pop._osChrome._accent == "gold" and pop.reqBtn._osSummonAsset == OS.UITheme.ASSETS.summon_btn_gold, "Quick Ride pin must switch popover chrome and summon button to gold assets")
         assert(pop.offer.isQuick == true and pop.reqBtn.text:GetText() == "Request Summon", "Quick Ride pin must show Golden Request Summon popover")
         local function assertNoLvl20Leak(txt, where)
           local s = tostring(txt or "")
@@ -2437,6 +2440,7 @@ const suites = [
         OS.WorldMapPins.Refresh()
         qp1._scripts["OnClick"](qp1)
         assert(pop:IsShown() and pop.offer.isQuick == false and pop.reqBtn.text:GetText() == "Request Summon")
+        assert(pop._osChrome._accent == "purple" and pop.reqBtn._osSummonAsset == OS.UITheme.ASSETS.summon_btn, "Normal pin must switch popover chrome and summon button to purple assets")
         pop.reqBtn._scripts["OnClick"](pop.reqBtn)
         assert(not pop:IsShown() and OS.Rider.active ~= nil and OS.Rider.active.isQuickRide == false and OS.MainWindow.riderHud:IsShown())
         OS.Rider.Cancel()
