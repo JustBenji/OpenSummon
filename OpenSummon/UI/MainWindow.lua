@@ -602,7 +602,9 @@ local function BuildSet(p)
   EnsureDB();local cur,nxt=Str(DDb().ruleset,""),RULESETS[1]
   for i=1,#RULESETS do if RULESETS[i]:lower()==cur:lower()then nxt=RULESETS[(i%#RULESETS)+1];break end end
   DDb().ruleset=nxt
-  if Host and Host.RemoveDriver then for _,d in ipairs(Host.GetDrivers("",true))do local rn=d.rawName or d.name;Host.RemoveDriver("wuber",rn);Host.RemoveDriver("wyft",rn)end end
+  if OS.ClearOtherRuleset then OS.ClearOtherRuleset()end
+  if Host and Host.RemoveDriver then for _,d in ipairs(Host.GetDrivers("",true))do local rn=d.rawName or d.name;for _,id in ipairs({"native","wuber","wyft","sumunion"})do Host.RemoveDriver(id,rn)end end end
+  if Host and Host.PingAll then Host.PingAll(true)end
   if Drv.IsBroadcasting()then Host.BroadcastShift(Drv.GetShift())end;UI.RefreshSettings()
  end,"default","Realm Ruleset","Cycle Auto / EU-PvE..US-HC ruleset code."),TR,sc,-12,-186)
  MkCl(sc,"Seats Mode",FHS,12,-210,nil,nil,-168)
@@ -889,7 +891,8 @@ function UI.RefreshSettings()
  PaintBtn(p.soundsBtn,d.sounds and true or false);PaintBtn(p.autoPauseBtn,d.autoPause and true or false);PaintBtn(p.autoLeaveBtn,r.autoLeaveOnCancel and true or false)
  PaintBtn(p.partyCalloutBtn,d.partyCallout and true or false);PaintBtn(p.minimapBtn,OS.db.ui.showMinimap~=false)
  if p.mapPinsBtn then PaintBtn(p.mapPinsBtn,OS.db.ui.showMapPins~=false)end
- p.rulesetBtn.text:SetText((d.ruleset and d.ruleset~="")and d.ruleset or"Auto")
+ local det=IsFn(OS.DetectRuleset)and OS.DetectRuleset()or""
+ p.rulesetBtn.text:SetText((d.ruleset and d.ruleset~="")and d.ruleset or(det~=""and("Auto ("..det..")")or"Auto"))
  if p.seatsModeBtn then
   local m=Str(d.seatsMode,"auto"):lower();p.seatsModeBtn.text:SetText(m:sub(1,1):upper()..m:sub(2))
   if p.seatsBox and not HasFoc(p.seatsBox)then p.seatsBox:SetText(tostring(floor(Num(d.seats,3))))end

@@ -1678,7 +1678,7 @@ const suites = [
         OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Q~1~1~~~~~~2.9.31", "CHANNEL", "Peer Lock", nil, nil, nil, "WuberLiftH")
         assert(wuber.ReachFacts().locked == false, "Lone peer Q must NOT lock live channel")
         OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Q~1~1~~~~~~2.9.31", "CHANNEL", "Peer Lock Two", nil, nil, nil, "WuberLiftH")
-        local saved = OS.db.stats.wuberLiveChannel["auto|H"]
+        local saved = OS.db.stats.wuberLiveChannel["EU-PvE|H"]
         assert(type(saved) == "table" and saved.name == "WuberLiftH", "Must persist locked channel in wuberLiveChannel")
 
         -- Additional 20s does NOT walk off locked live channel
@@ -3800,7 +3800,7 @@ const suites = [
         OS.MainWindow.Create()
 
         -- 1. Version bump & default ruleset == ""
-        assert(OS.VERSION == "0.4.1", "v0.4.1 OS.VERSION must be 0.4.1, got " .. tostring(OS.VERSION))
+        assert(OS.VERSION == "0.4.2", "v0.4.2 OS.VERSION must be 0.4.2, got " .. tostring(OS.VERSION))
         assert(OS.DEFAULTS.driver.ruleset == "", "OS.DEFAULTS.driver.ruleset must default to empty string, got " .. tostring(OS.DEFAULTS.driver.ruleset))
 
         -- 2. ERR_DECLINE_GROUP_S sends N~declined and removes queue entry
@@ -6191,9 +6191,103 @@ const suites = [
           C_AddOns = { IsAddOnLoaded = function(n) return n == "Wyft" end }
           local yf, wf = wy.ReachFacts(), wb.ReachFacts()
           assert(yf.wyftConflict == true and wf.wuberConflict == false, "Wyft conflict must NOT block WuberBridge")
+          local okWyTx, errWyTx = wy:BroadcastShift(OS.Driver.GetShift())
+          assert(not okWyTx and errWyTx == "wyft_conflict", "Wyft conflict must return wyft_conflict, got " .. tostring(errWyTx))
           C_AddOns = nil
         `,
           "17l WyftBridge separate adapter, [Y]/[W+Y]/[NORM][Y], 0c free, whisper routing & conflict isolation"
+        );
+      });
+
+      // 17m. WoW Forever auto-ruleset detection (UnitGUID serverId), 3-peer majority learning, OPENSUM ruleset tag & cross-network eviction
+      runSub("17m", () => {
+        const L13 = createLuaState(`
+          MockState.realm = ""
+          MockState.normalizedRealm = ""
+          MockState.guid = "Player-6939-00001234"
+        `);
+        runLua(
+          L13,
+          `
+          local OS = OpenSummon
+          local Host = OS.AdapterHost
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.MainWindow.Create()
+
+          -- 1) Built-in WoW Forever UnitGUID server ID table on Auto (empty realm name)
+          local cases = {
+            { 6939, "EU-PvE" }, { 6940, "EU-PvP" }, { 6921, "US-PvE" },
+            { 6922, "US-PvP" }, { 6943, "EU-RP-PvP" }, { 6928, "US-RP" }, { 6927, "US-RP-PvP" },
+          }
+          for i = 1, #cases do
+            MockState.guid = "Player-" .. cases[i][1] .. "-00001234"
+            assert(OS.DetectRuleset() == cases[i][2], "ServerId " .. cases[i][1] .. " must detect " .. cases[i][2] .. ", got " .. tostring(OS.DetectRuleset()))
+          end
+          MockState.guid = "Player-6939-00001234"
+          OS.MainWindow.ShowTab("settings")
+          assert(OS.MainWindow.panels.settings.rulesetBtn.text:GetText() == "Auto (EU-PvE)",
+            "Settings rulesetBtn must show Auto (EU-PvE), got " .. tostring(OS.MainWindow.panels.settings.rulesetBtn.text:GetText()))
+          OS.db.driver.ruleset = "US-PvP"
+          assert(OS.DetectRuleset() == "US-PvP", "Manual ruleset override must beat auto-detection")
+          OS.db.driver.ruleset = ""
+
+          -- 2) 3-peer majority learning on unknown server ID 9999
+          MockState.guid = "Player-9999-00001234"
+          assert(OS.DetectRuleset() == "", "Unknown serverId 9999 must start empty")
+          assert(OS.NoteServerClaim("peer1", "B9999") == false and OS.DetectRuleset() == "")
+          assert(OS.NoteServerClaim("peer2", "B9999") == false and OS.DetectRuleset() == "")
+          assert(OS.NoteServerClaim("peer3", "B9999") == true and OS.DetectRuleset() == "EU-PvP",
+            "3 unique peers sending B9999 must learn EU-PvP")
+          MockState.guid = "Player-6939-00001234"
+          assert(OS.DetectRuleset() == "EU-PvE")
+
+          -- 3) OPENSUM D~ broadcasts detected ruleset (p[15]) & server claim (p[18]), drops other rulesets, keeps same-server & legacy empty
+          local na = Host.Get("native")
+          MockState.sentAddon = {}
+          OS.Driver.Open("Orgrimmar", 50000, 3, "RsTest")
+          local natD = nil
+          for i = 1, #MockState.sentAddon do
+            local m = MockState.sentAddon[i]
+            if m.prefix == "OPENSUM" and m.msg:sub(1, 4) == "D~1~" then natD = m.msg end
+          end
+          assert(natD ~= nil, "Expected OPENSUM D~ beacon")
+          local np = OS.Split(natD, "~")
+          assert(np[15] == "EU-PvE" and np[18] == "A6939",
+            "OPENSUM D~ must send EU-PvE in p[15] and A6939 in p[18], got p15=" .. tostring(np[15]) .. " p18=" .. tostring(np[18]))
+          OS.Driver.Close()
+
+          Host.ClearSightings()
+          OS.ClearOtherRuleset()
+          na.HandleMessage("D~1~Orgrimmar~1454~452~638~30000~open~3~0~H~0.4.1~~~US-PvP~~WL:60~G6922", "CHANNEL", "Wrong Rs", "OpenSummonH")
+          assert(#Host.GetDrivers("", false) == 0, "OPENSUM D~ from US-PvP/G6922 must be dropped on EU-PvE/6939")
+          na.HandleMessage("D~1~Orgrimmar~1454~452~638~30000~open~3~0~H~0.4.1~~~EU-PvP~~WL:60~B6939", "CHANNEL", "Same Srv", "OpenSummonH")
+          assert(#Host.GetDrivers("", false) == 1, "OPENSUM D~ with matching serverId B6939 must be accepted")
+          na.HandleMessage("D~1~Orgrimmar~1454~452~638~30000~open~3~0~H~0.4.0~~~~~~", "CHANNEL", "Legacy Empty", "OpenSummonH")
+          assert(#Host.GetDrivers("", false) == 2, "Legacy v0.4.0 OPENSUM D~ with empty realm must still be accepted")
+
+          -- 4) Cross-network eviction (Vam Porobleno): legacy OS + Union + Wuber D~ with f[29]="B" (EU-PvP) evicts across ALL adapters
+          Host.ClearSightings()
+          OS.ClearOtherRuleset()
+          local wId = MockState.channels["WuberRideH"]
+          local sId = MockState.channels["SummonersUnion"]
+          na.HandleMessage("D~1~Gadgetzan~1446~515~280~15000~open~3~0~H~0.4.0~~~~~~", "CHANNEL", "Vam Porobleno", "OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Gadgetzan~Fast", "CHANNEL", "Vam Porobleno", "", "", sId, sId .. ". SummonersUnion")
+          assert(#Host.GetDrivers("", false) == 1, "Expected Vam Porobleno initially listed via legacy OS+Union")
+          local fw = {}
+          for i = 1, 35 do fw[i] = "" end
+          fw[1], fw[2], fw[3], fw[4], fw[5], fw[6], fw[7], fw[8], fw[9], fw[10], fw[11], fw[13], fw[14], fw[16], fw[29], fw[32] =
+            "Gadgetzan", "1446", "515", "280", "15000", "summon", "open", "1", "3", "H", "2.9.31", "0", "1", "1", "B", "B6940"
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "D~1~" .. table.concat(fw, "~"), "CHANNEL", "Vam Porobleno", "", "", wId, wId .. ". WuberRideH")
+          assert(#Host.GetDrivers("", false) == 0, "Cross-ruleset WUBER D~ must evict Vam Porobleno across ALL adapters")
+          na.HandleMessage("D~1~Gadgetzan~1446~515~280~15000~open~3~0~H~0.4.0~~~~~~", "CHANNEL", "Vam Porobleno", "OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Gadgetzan~Fast", "CHANNEL", "Vam Porobleno", "", "", sId, sId .. ". SummonersUnion")
+          assert(#Host.GetDrivers("", false) == 0, "IsOtherRuleset must block re-listing Vam Porobleno on OS/Union until cleared")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.1", "WHISPER", "Vam Porobleno")
+          na.HandleMessage("D~1~Gadgetzan~1446~515~280~15000~open~3~0~H~0.4.0~~~~~~", "CHANNEL", "Vam Porobleno", "OpenSummonH")
+          assert(#Host.GetDrivers("", false) == 1, "Inbound WHISPER must prove reachability and clear otherRs")
+        `,
+          "17m Forever auto-ruleset detection, 3-peer learning, OPENSUM ruleset tag & cross-network eviction"
         );
       });
 

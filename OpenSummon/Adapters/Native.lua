@@ -106,11 +106,16 @@ local function ShFields(sh)
  if mID>0 then fM,fX,fY=tostring(mID),tostring(floor(sx*1000+0.5)),tostring(floor(sy*1000+0.5))end
  local rs,sn,cls,lvl=Str(sh.state,"open"):lower(),OptNum(sh.seats),OS.PlayerClassAndLevel()
  local wl=cls=="WARLOCK"and lvl>=20
+ local rm=San(sh.realm or OS.PlayerRealm(),32)
+ if rm==""and Fn(OS.DetectRuleset)then rm=San(OS.DetectRuleset(),16)end
+ local rc=Fn(OS.RulesetCode)and OS.RulesetCode()or""
+ local sid=Fn(OS.ServerId)and OS.ServerId()or nil
+ local tg=(sid and rc~="")and(rc..sid)or(sid and("@"..sid)or"")
  return{
   sh.dest or"",fM,fX,fY,max(0,floor(Num(sh.price,0))),VS[rs]and rs or"paused",
   sn~=nil and tostring(max(0,floor(sn)))or"",max(0,floor(Num(sh.queue,0))),
   sh.faction or Fac(),OS.VERSION,sh.note or"","",
-  San(sh.realm or OS.PlayerRealm(),32),(sh.quickRide==true and wl)and"1"or"",wl and("WL:"..lvl)or"",
+  rm,(sh.quickRide==true and wl)and"1"or"",wl and("WL:"..lvl)or"",tg,
  }
 end
 function Native:BroadcastShift(sh)local ok,s=SendCh("D",ShFields(sh));if ok and(s=="test_mode"or(type(s)=="number"and s>0))then lBc=Now()end;return ok,s end
@@ -173,11 +178,23 @@ function Native.HandleMessage(message,dist,sender,chanName)
   local cs,exp=ClnCh(chanName),ChN():lower();if cs==""or exp==""or cs~=exp then Drp();return end
  end
  local isS=OS.IsSelf(rawS)
+ if ch=="WHISPER"and not isS and Fn(OS.ClearOtherRuleset)then OS.ClearOtherRuleset(who)end
  if kind=="D"then
   local fac=Str(p[11],""):upper():sub(1,1)
   if(fac~="H"and fac~="A")or myF==""or fac~=myF then Drp();return end
   local dest,price=San(p[3]or"",64),Prc(p[7])
   if dest==""or price==nil or price<0 or price>999999999 then Drp();return end
+  local rxTag=Str(p[18],"")
+  if not isS then
+   if rxTag~=""and Fn(OS.NoteServerClaim)then OS.NoteServerClaim(Key(rawS),rxTag)end
+   local myC=Fn(OS.RulesetCode)and OS.RulesetCode()or""
+   local rxRs=Fn(OS.ParseRuleset)and OS.ParseRuleset(p[15])or""
+   local rxC=(rxRs~=""and Fn(OS.RulesetCode))and OS.RulesetCode(rxRs)or""
+   if rxC==""and rxTag:match("^[A-Ja-j]%d+$")then rxC=rxTag:sub(1,1):upper()end
+   local sameS=rxTag~=""and Fn(OS.SameServerClaim)and OS.SameServerClaim(rxTag)
+   if myC~=""and rxC~=""and rxC~=myC and not sameS then if Fn(OS.NoteOtherRuleset)then OS.NoteOtherRuleset(who)end;Drp();return end
+   if(myC~=""and rxC==myC)or sameS then if Fn(OS.ClearOtherRuleset)then OS.ClearOtherRuleset(who)end end
+  end
   if ch=="CHANNEL"and(isS or not Blk(rawS,"driver"))then TouchR(isS)end
   st.rx=st.rx+1
   local mID=(p[4]and p[4]~="")and floor(Num(p[4],0))or 0

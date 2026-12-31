@@ -10,7 +10,7 @@ local function IsStr(v)return type(v)=="string"end
 local function IsNum(v)return type(v)=="number"end
 local function Trim(s)return s:match("^%s*(.-)%s*$")or""end
 OS.NAME,OS.DISPLAY_NAME,OS.PROTO,OS.SOUL_SHARD_ID=addonName or"OpenSummon","OpenSummons",1,6265
-OS.VERSION="0.4.1"
+OS.VERSION="0.4.2"
 local function IsSecret(v)
  if v==nil then return false end
  local fn=issecretvalue
@@ -349,15 +349,118 @@ function OS.ServerId()
  end
  return nil
 end
+local RS_TO_C={
+["EU-PVE"]="A",["EU-PVP"]="B",["EU-RP"]="C",["EU-RP-PVP"]="D",["EU-RPPVP"]="D",["EU-HC"]="E",
+["US-PVE"]="F",["US-PVP"]="G",["US-RP"]="H",["US-RP-PVP"]="I",["US-RPPVP"]="I",["US-HC"]="J",
+}
+local C_TO_RS={A="EU-PvE",B="EU-PvP",C="EU-RP",D="EU-RP-PvP",E="EU-HC",F="US-PvE",G="US-PvP",H="US-RP",I="US-RP-PvP",J="US-HC"}
+local SRV_RS={}
+for c,ids in pairs({
+A={6841,6855,6937,6939,6941,6945,6947,6949},
+B={6842,6856,6938,6940,6942,6946,6948,6950},
+D={6943,6951},
+F={6794,6796,6797,6921,6923,6925,6929,6931,6933},
+G={6798,6800,6801,6922,6924,6926,6930,6932,6934},
+H={6928,7055},
+I={6927,6935},
+})do for i=1,#ids do SRV_RS[ids[i]]=c end end
+local R_TOK={rppvp="RP-PVP",hardcore="HC",hc="HC",pvp="PVP",pve="PVE",normal="PVE",rp="RP"}
+function OS.RulesetFromCode(c)return C_TO_RS[Str(c,""):upper()]or""end
+function OS.ParseRuleset(raw)
+local s=Trim(Str(raw,""));if s==""then return""end
+local up=s:upper()
+if C_TO_RS[up]then return C_TO_RS[up]end
+local dc=RS_TO_C[up];if dc then return C_TO_RS[dc]end
+local lw=s:lower():gsub("roleplay","rp"):gsub("rp[%s%-]+pvp","rppvp")
+local rg,rl=nil,nil
+for tok in lw:gmatch("[%w%-]+")do
+local t=tok:gsub("^%-+",""):gsub("%-+$","")
+if not rg then rg=t:match("^(eu)%d*$")or t:match("^(us)%d*$")end
+if R_TOK[t]then rl=R_TOK[t]end
+end
+if not(rg and rl)and not lw:find("%s")then
+rg=rg or(lw:find("eu%d")and"eu"or(lw:find("us%d")and"us"or nil))
+for _,k in ipairs({"rppvp","hardcore","normal","pve","pvp","rp","hc"})do
+if lw:sub(-#k)==k then rl=rl or R_TOK[k];break end
+end
+end
+local code=(rg and rl)and RS_TO_C[rg:upper().."-"..rl]or nil
+return code and C_TO_RS[code]or""
+end
 function OS.DetectRuleset()
- local sv=OS.db and OS.db.driver and Trim(Str(OS.db.driver.ruleset,""))or""
- if sv~=""then return sv end
- local wh=_G.WuberHelperData
- if IsTbl(wh)and NS(wh)and IsTbl(wh.servers)and NS(wh.servers)then
-  local sid=OS.ServerId()
-  if sid then local rs=Trim(Str(wh.servers[sid]or wh.servers[tostring(sid)],""));if rs~=""then return rs end end
- end
- return""
+local sv=OS.db and OS.db.driver and Trim(Str(OS.db.driver.ruleset,""))or""
+if sv~=""then local p=OS.ParseRuleset(sv);return p~=""and p or sv end
+local rm=OS.ParseRuleset(OS.PlayerRealm());if rm~=""then return rm end
+local sid=OS.ServerId()
+if sid then
+local wh=_G.WuberHelperData
+if IsTbl(wh)and NS(wh)and IsTbl(wh.servers)and NS(wh.servers)then
+local rs=OS.ParseRuleset(wh.servers[sid]or wh.servers[tostring(sid)])
+if rs~=""then return rs end
+end
+if SRV_RS[sid]then return C_TO_RS[SRV_RS[sid]]end
+local lr=OS.db and OS.db.stats and OS.db.stats.learnedRuleset
+if IsTbl(lr)then local rs=OS.ParseRuleset(lr[sid]or lr[tostring(sid)]);if rs~=""then return rs end end
+end
+return""
+end
+function OS.RulesetCode(rs)
+local raw=Trim(Str(rs,""));if raw==""then raw=OS.DetectRuleset()end
+if raw==""then return""end
+local p=OS.ParseRuleset(raw)
+return RS_TO_C[(p~=""and p or raw):upper()]or""
+end
+function OS.SameServerClaim(tag)
+local id=tonumber(Str(tag,""):upper():match("^[A-J@](%d+)$")or"")
+local sid=OS.ServerId()
+return(id~=nil and sid~=nil and id==sid)and true or false
+end
+local rsClaims,rsClaimN,rsClaimSid={},0,nil
+function OS.NoteServerClaim(sk,tag)
+local sid=OS.ServerId();if not sid or not IsStr(sk)or sk==""then return false end
+local c,id=Str(tag,""):upper():match("^([A-J])(%d+)$")
+if not c or tonumber(id)~=sid or not C_TO_RS[c]then return false end
+if rsClaimSid~=sid then rsClaims,rsClaimN,rsClaimSid={},0,sid end
+if rsClaims[sk]==nil then if rsClaimN>=64 then return false end;rsClaimN=rsClaimN+1 end
+rsClaims[sk]=c
+local cnt,top,topN,sec={},nil,0,0
+for _,v in pairs(rsClaims)do cnt[v]=(cnt[v]or 0)+1 end
+for v,n in pairs(cnt)do
+if n>topN or(n==topN and top and v<top)then if top then sec=max(sec,topN)end;top,topN=v,n else sec=max(sec,n)end
+end
+if not top or topN<3 or topN<=2*sec then return false end
+OS.EnsureDB();local st=OS.db.stats;if not IsTbl(st.learnedRuleset)then st.learnedRuleset={}end
+local rs=C_TO_RS[top];if st.learnedRuleset[sid]==rs then return false end
+st.learnedRuleset[sid]=rs
+if IsFn(OS.Emit)then OS.Emit("NETWORKS_CHANGED");OS.Emit("DRIVERS_CHANGED")end
+return true
+end
+local otherRs,otherRsN={},0
+function OS.NoteOtherRuleset(nm)
+local k=OS.Key(nm);if k==""then return end
+local nw=OS.Now()
+if otherRs[k]==nil then
+if otherRsN>=250 then
+local c,oK,oT=0,nil,nil
+for ek,ts in pairs(otherRs)do if(nw-ts)>=600 or nw<ts then otherRs[ek]=nil else c=c+1;if not oT or ts<oT then oT,oK=ts,ek end end end
+if c>=250 and oK then otherRs[oK],c=nil,c-1 end
+otherRsN=c
+end
+otherRsN=otherRsN+1
+end
+otherRs[k]=nw
+local h=OS.AdapterHost
+if h and IsFn(h.RemoveDriver)then for _,id in ipairs({"native","wuber","wyft","sumunion"})do h.RemoveDriver(id,nm)end end
+end
+function OS.IsOtherRuleset(nm)
+local k=OS.Key(nm);local ts=k~=""and otherRs[k]or nil
+if not ts then return false end
+local nw=OS.Now();if nw<ts or(nw-ts)>=600 then otherRs[k],otherRsN=nil,max(0,otherRsN-1);return false end
+return true
+end
+function OS.ClearOtherRuleset(nm)
+if nm==nil then otherRs,otherRsN={},0;return end
+local k=OS.Key(nm);if k~=""and otherRs[k]~=nil then otherRs[k],otherRsN=nil,max(0,otherRsN-1)end
 end
 function OS.PlayerIsDead()return SafeFlag(UnitIsDeadOrGhost,"player")end
 function OS.PlayerInInstance()

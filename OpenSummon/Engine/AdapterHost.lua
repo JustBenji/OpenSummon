@@ -103,6 +103,7 @@ function Host.ReportDriver(adapterId,s)
  local hasDash=rawName:find("-",1,true)~=nil
  local name,key,selfKey=hasDash and OS.CleanName(rawName)or rawName,Key(rawName),Key(OS.PlayerName())
  if key==""or(selfKey~=""and key==selfKey)or(hasDash and IsFn(OS.IsSelf)and OS.IsSelf(rawName))then return false end
+ if IsFn(OS.IsOtherRuleset)and OS.IsOtherRuleset(rawName)then return false end
  local fR=s.faction
  local faction=(type(fR)=="string"and not IsSec(fR)and(fR=="H"or fR=="A"))and fR or Str(fR,""):upper():sub(1,1)
  if(faction~="H"and faction~="A")or faction~=OS.PlayerFaction()then return false end
