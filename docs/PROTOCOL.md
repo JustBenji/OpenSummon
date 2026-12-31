@@ -55,8 +55,18 @@ Roles are `both`, `driver`, and `rider`. Blocklists are strictly client-local an
 
 ## Fairness Design
 
-The `OPENSUM` protocol deliberately omits every form of VIP flag, cryptographic founder proof (such as Wuber's ignored `f[25]`/`f[33]`/`f[34]`/`VG` fields), priority tier, or paid boost field. All peers carry identical wire weight. See [FAIRNESS.md](../FAIRNESS.md).
+The `OPENSUM` protocol deliberately omits every form of VIP flag, cryptographic founder proof (such as Wuber's ignored `f[25]`/`f[33]`/`f[34]`/`VG` fields), remote flag/blocklist sync (such as Summoners Union's ignored `F`/`R`/`X`/`Y`/`B`/`Q` packets), priority tier, or paid boost field. All peers carry identical wire weight. See [FAIRNESS.md](../FAIRNESS.md).
 
 ## Wuber Interop (`WUBER` v1)
 
 See `OpenSummon/Adapters/WuberBridge.lua` and [ADAPTERS.md](ADAPTERS.md) for interop with the third-party `WUBER` addon (slots `1..400` / rounds `1..34`, ruleset codes `A..J`, skipping outbound Wuber beacons below `1g` / `10000` copper, and stripping VIP fields `f[25]`, `f[34]`, `Q f[3]`, and `VG`).
+
+## Summoners Union Interop (`SUMUNION` v1)
+
+Clean-room interop with **The Summoners Union** (`SUMUNION`, MIT License, Copyright (c) 2026 OrganicCarrots), implemented in `OpenSummon/Adapters/SummonersUnion.lua` (see [ADAPTERS.md](ADAPTERS.md)):
+
+- **Wire Scope & Cap:** `SUMUNION` prefix, `~`-delimited, `<= 255` bytes. Only `1~S~` summon packets are processed (`1~S~on~<price>~<level>~<zone>~<note>` and `1~S~off` on `CHANNEL` `"SummonersUnion"` strictly — zero `GUILD`/`PARTY`/`RAID` listening; `1~S~req~<fromZone>` and `1~S~ok` on `WHISPER` only).
+- **No `1~Q~` Sent:** `Ping()` is a no-op; `1~Q~` is never transmitted.
+- **Flag Packets `F/R/X/Y/B/Q` Ignored:** All player/guild flag, report, batch-flag, and flag-query packets are discarded before decoding; OpenSummon performs **no auto-blocklist** or remote blocklist updates.
+- **No `_G.SummonersUnionDB` Read:** Never reads `_G.SummonersUnionDB` and never calls `KeepUnionChannelLast` or `SwapChatChannelsByChannelIndex`.
+- **No Quick Ride on `SUMUNION`:** Inbound `1~S~on` sightings carry `seats = nil`, `mapID = 0`, `quickRide = false` (`SUMUNION_TTL = 720s`) and are excluded from Quick Ride routing. Unsupported `OPENSUM` verbs (`N`, `C`, `P`, `S`, `L`, `Y`) stay local with zero wire sends.

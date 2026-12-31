@@ -40,7 +40,7 @@ function MyAdapter:BroadcastBounty(place, copper, minsLeft) ... end
 function MyAdapter.ReachFacts() ... end
 function MyAdapter.ActiveChannelName() ... end
 function MyAdapter.NeedsManualJoin() ... end
-function MyAdapter.ResetWalk() ... end
+function MyAdapter.ResetWalk(startWalk) ... end
 function MyAdapter.ClearRefusal() ... end
 function MyAdapter.ResetReachProofs() ... end
 -- Chat adapter helpers: OpenWhisper, SendWhisperSafe, PostServicesAd, ServicesCooldownRemaining
@@ -50,7 +50,7 @@ function MyAdapter.ResetReachProofs() ... end
 
 Adapters report sightings via **dot syntax**: `host.ReportDriver(adapterId, sighting)` (all `AdapterHost` callbacks — `ReportDriver`, `OnIncomingRequest`, `OnRideEvent`, `RemoveDriver`, `IsEnabled`, `HasStructuredDriver`, `GetSightingCount` — use dot syntax, never colon syntax).
 
-`AdapterHost` rejects self-driver sightings and unknown or mismatched factions, clamps `ts <= OS.Now()` (`GetTime()` monotonic seconds), drops sightings when `OS.PlayerFaction() == ""`, enforces `MAX_SIGHTINGS = 250` per adapter, and prunes stale entries (`STRUCTURED_TTL = 180s`, `WUBER_TTL = 660s`, `CHAT_TTL = 120s`). Only clean neutral fields are stored:
+`AdapterHost` rejects self-driver sightings and unknown or mismatched factions, clamps `ts <= OS.Now()` (`GetTime()` monotonic seconds), drops sightings when `OS.PlayerFaction() == ""`, enforces `MAX_SIGHTINGS = 250` per adapter, and prunes stale entries (`STRUCTURED_TTL = 180s`, `WUBER_TTL = 660s`, `SUMUNION_TTL = 720s`, `CHAT_TTL = 120s`). Only clean neutral fields are stored:
 
 | Field | Type | Bounds / Notes |
 |---|---|---|
@@ -66,7 +66,6 @@ Adapters report sightings via **dot syntax**: `host.ReportDriver(adapterId, sigh
 | `seats` | number \| `nil` | Open party/raid seats (`0..39`; `nil` = unknown, NEVER coerced to `0`; `0` = full) |
 | `queue` | number | Pending riders (`0..99`) |
 | `faction` | string | Required `"H"` or `"A"` matching local player faction |
-| `avgSummon` | number | Optional average summon duration in seconds (`0..3600`; not parsed by `native`/`wuber`) |
 | `note` | string | Sanitized short note (`<= 64` bytes) |
 | `quickRide` | boolean | Accepted only when `adapterId == "native"`, `driverClass == "WARLOCK"`, and `driverLevel >= 20` |
 | `driverClass` | string | Inbound class hint (`"WARLOCK"` checked for Quick Ride eligibility) |
@@ -74,14 +73,15 @@ Adapters report sightings via **dot syntax**: `host.ReportDriver(adapterId, sigh
 | `ts` | number | Sighting timestamp (`<= OS.Now()`) |
 | `readOnly` | boolean | `true` if adapter cannot send structured bookings (demoted below structured peers on ties) |
 
-Fields such as `version`, `realm`, `danger`, `guildHouse`, and `team` are **not** stored by `AdapterHost.ReportDriver` or preserved across merges in `Core/FairSort.lua`.
+Fields such as `version`, `realm`, `avgSummon`, `danger`, `guildHouse`, and `team` are **not** stored by `AdapterHost.ReportDriver` or preserved across merges in `Core/FairSort.lua`.
 
-**Fairness Invariant (Do Not Forward):** Third-party priority/promotional fields (such as Wuber `f[25]` status flag, `f[33]` `wuberHour`, `f[34]` proof flag, `Q f[3]`, and `VG` messages) are never forwarded into `AdapterHost` or `FairSort`. See [FAIRNESS.md](../FAIRNESS.md).
+**Fairness Invariant (Do Not Forward):** Third-party priority/promotional fields (such as Wuber `f[25]` status flag, `f[33]` `wuberHour`, `f[34]` proof flag, `Q f[3]`, and `VG` messages) and Summoners Union player/guild flag/sync packets (`F`, `R`, `X`, `Y`, `B`, `Q`) are never forwarded into `AdapterHost`, `FairSort`, or `Blocklist` (no auto-blocklist). See [FAIRNESS.md](../FAIRNESS.md).
 
-## Built-In Adapters (v0.3.2)
+## Built-In Adapters
 
 1. `native` (`OPENSUM` v1) — read/write open protocol, enabled by default. See [PROTOCOL.md](PROTOCOL.md).
 2. `wuber` (`WUBER` v1) — clean-room bridge to third-party Wuber channels/whispers. Starts at `wLim = 48` (4 rounds) and dynamically expands up to slot `400` (round `34`, `Wuber<Word><F>[round]`, round 1 omits number). Uses sender-bound `D`/`X`, `f[29]` ruleset codes (`A..J`), `f[32]` serverId fallback, `f[26]` monotonic ordering, `f[27]` slot voice voting, `f[28]` `ahead`, `f[35]` relay, `K` gossip, `W` bounties, `WuberHelperData` seeding, `WhisperDiscoveryRound`/`PumpWD` (up to `12/min`), outbound skip below `WUBER_MIN_PRICE = 10000` (`1g`, emits `X` if previously broadcasting), `portal <-> waiting` stage mapping (skips outbound `ingroup`, accepts `gift`), and VIP stripping (`f[25]`, `f[34]`, `Q f[3]`, `VG`). Enabled by default.
-   - `PickSendAdapter` routes non-Quick-Ride requests via the winning merged sighting's `adapterId` first (`FairSort.ShouldReplace` picks newest `ts`, breaking exact ties in favor of `native`), and excludes `wuber` on Quick Rides.
-3. `chat` (`PublicChat`) — parses driver ads from joined `CHAT_MSG_CHANNEL` channels, `/say`, and `/yell` (never `CHAT_MSG_WHISPER`), handling `1g 50s` / `1,5g` / `1,000g` prices (ignores copper `c`), reporting `seats = nil`, and excluding non-summon keywords (`tank`, `healer`, `heal`, `dps`, `lfg`, `boost`, `carry`, `layer`, `have summon`, `got summon`, `[wuber eats]`, `lf%d+m`; note `"mage"`/`"portal"` are not in `EXCLUDE_WORDS`). Also provides opt-in `TryWhisperBack` for `/Services` demand (`1x/player/hr`, `>= 8s` gap, `30/hr` cap, blocked in raids/instances/dead/combat/full), `SendWhisperSafe`, `OpenWhisper`, and manual `/Services` ad posting (`adCooldown` `300..1800s`, default `900s`, `OS.FormatTemplate` placeholders `{rider}`, `{driver}`, `{dest}`, `{price}`). Enabled by default.
-4. `demondash`, `oddjobs`, `muber` (`OpenSummon/Adapters/ExternalStubs.lua`) — disabled-by-default Phase 2 stubs (`isStub = true`) reserved for future verified networks.
+   - `PickSendAdapter` routes non-Quick-Ride requests via the winning merged sighting's `adapterId` first (`FairSort.ShouldReplace` picks newest `ts`, breaking exact ties via `native > wuber > sumunion`), and excludes `wuber` and `sumunion` on Quick Rides.
+3. `sumunion` (`SUMUNION` v1, `OpenSummon/Adapters/SummonersUnion.lua`) — clean-room read/write interop with **The Summoners Union** (`MIT License, Copyright (c) 2026 OrganicCarrots`). Joins exact channel `"SummonersUnion"` (after login `/1`–`/2` settle, never calling `KeepUnionChannelLast` or `SwapChatChannelsByChannelIndex`, never leaving `"SummonersUnion"` when `TheSummonersUnion` is loaded, and never auto-rejoining on `YOU_LEFT`). Accepts/sends only `1~S~` summon packets (`on`/`off` on `CHANNEL` `"SummonersUnion"` strictly — zero `GUILD`/`PARTY`/`RAID` listening; `req`/`ok` on `WHISPER`, `<= 255` bytes, Warlock `level 20..100`, `seats = nil`, `mapID = 0`, `SUMUNION_TTL = 720s`). Enforces `ADVERT_GAP = 30s`, `HEARTBEAT = 300s`, and TX pacing/cap of `19/60s` (`1.2s` gap) standalone or `8/60s` (`1.5s` gap) when `TheSummonersUnion` is loaded. **Never sends `1~Q~`** (`Ping()` = 0 TX), **ignores `F/R/X/Y/B/Q` flag/sync packets** (no auto-blocklist), **never reads `_G.SummonersUnionDB`**, and **never runs Quick Ride on `SUMUNION`** (`quickRide = false`). Enabled by default.
+4. `chat` (`PublicChat`) — parses driver ads from joined `CHAT_MSG_CHANNEL` channels, `/say`, and `/yell` (never `CHAT_MSG_WHISPER`), handling `1g 50s` / `1,5g` / `1,000g` prices (ignores copper `c`), reporting `seats = nil`, and excluding non-summon keywords (`tank`, `healer`, `heal`, `dps`, `lfg`, `boost`, `carry`, `layer`, `have summon`, `got summon`, `[wuber eats]`, `lf%d+m`; note `"mage"`/`"portal"` are not in `EXCLUDE_WORDS`). Also provides opt-in `TryWhisperBack` for `/Services` demand (`1x/player/hr`, `>= 8s` gap, `30/hr` cap, blocked in raids/instances/dead/combat/full), `SendWhisperSafe`, `OpenWhisper`, and manual `/Services` ad posting (`adCooldown` `300..1800s`, default `900s`, `OS.FormatTemplate` placeholders `{rider}`, `{driver}`, `{dest}`, `{price}`). Enabled by default.
+5. `demondash`, `oddjobs`, `muber` (`OpenSummon/Adapters/ExternalStubs.lua`) — disabled-by-default Phase 2 stubs (`isStub = true`) reserved for future verified networks.

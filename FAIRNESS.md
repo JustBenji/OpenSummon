@@ -23,9 +23,9 @@ When displaying or booking drivers going to the same destination, OpenSummons co
    - Rank `4`: `busy`
    - Rank `5`: `paused`
    - Rank `6`: unknown / offline fallback
-4. **Price (ascending):** Lower copper price ranks higher. For normal listings, priced drivers (`> 0`) rank ahead of unpriced (`0`, displayed as `Ask`) rows. On an exact timestamp tie during merge, a Wuber bridge price never overwrites a structured native `OPENSUM` price.
+4. **Price (ascending):** Lower copper price ranks higher. For normal listings, priced drivers (`> 0`) rank ahead of unpriced (`0`, displayed as `Ask`) rows. On an exact timestamp tie during merge, third-party bridge prices (`WUBER`, `SUMUNION`) follow `OPENSUM > WUBER > SUMUNION` and never overwrite a higher-priority structured price.
 5. **Queue length (ascending):** Shorter queue ranks higher.
-6. **Structured network preference:** Structured addon listings (`[OS]`, `[W]`) rank ahead of passive read-only `[Chat]` rows when state, price, and queue are equal.
+6. **Structured network preference:** Structured addon listings (`[OS]`, `[W]`, `[U]`) rank ahead of passive read-only `[Chat]` rows when state, price, and queue are equal.
 7. **Deterministic hourly tie-hash (`TieHash`):** When all objective fields match, a deterministic pure-Lua 5.1 hash of `(driverKey, destination, currentHour)` rotates ties evenly across every driver once per hour so nobody permanently sits at index 1.
 8. **Canonical key:** Alphabetical canonical `driverKey` as the final total-order tie-breaker.
 
@@ -45,6 +45,13 @@ When OpenSummons listens on the `WUBER` wire protocol (`OpenSummon/Adapters/Wube
 - **Explicitly ignores** beacon field `25` (status flag), beacon field `34` (proof flag), `Q` field `3`, and channel kind `VG`, and never passes `wuberHour` (field `33`) into `FairSort`.
 - Increments local counters (`ignoredVigFlags`, `ignoredVigProofs`) whenever third-party priority flags or `VG` packets are discarded.
 
+When OpenSummons listens on **The Summoners Union** (`SUMUNION`, MIT License, Copyright (c) 2026 OrganicCarrots) clean-room bridge (`OpenSummon/Adapters/SummonersUnion.lua`), it:
+
+- Accepts and sends only `1~S~` summon packets (`1~S~on`, `1~S~off`, `1~S~req`, `1~S~ok`), bound strictly to the authenticated `sender` argument.
+- **Never sends `1~Q~`** (`Ping()` emits zero packets) and **never routes Quick Ride on `SUMUNION`** (Quick Ride is restricted to native `OPENSUM`).
+- **Explicitly ignores** all `SUMUNION` player/guild flag, report, batch, and query packets (`F`, `R`, `X`, `Y`, `B`, `Q`), maintaining **no auto-blocklist** or remote blocklist.
+- **Never reads `_G.SummonersUnionDB`** (reads only client-local `OpenSummonDB` and Blizzard `CHAT_MSG_ADDON` events).
+
 Navigation uses 5 top-level tabs (`Ride` | `Drive` | `Networks` | `Blocklist (N)` | `Settings`). Live ignored-VIP counts can be printed anytime via `/os fairness`.
 
 ## Automated Enforcement
@@ -54,4 +61,5 @@ Navigation uses 5 top-level tabs (`Ride` | `Drive` | `Networks` | `Blocklist (N)
 - Any hardcoded VIP/author name appears in `OpenSummon/`.
 - Any banned priority function name appears in `OpenSummon/`.
 - Any unsafe automatic trade or macro-bypass API (`AcceptTrade`, `SetTradeMoney`, `PickupTradeMoney`, `AddTradeMoney`, `RunMacroText`, etc.) appears in `OpenSummon/`.
+- `Adapters/SummonersUnion.lua` references `SummonersUnionDB`, `KeepUnionChannelLast`, `SwapChatChannelsByChannelIndex`, or sends `1~Q~`.
 - A driver with a higher price or a forged VIP flag ever outranks a cheaper driver with the same availability and no local favorite flag.
