@@ -1,159 +1,109 @@
-local _,OS=...
-local FS={}
-OS.FairSort=FS
-local floor,max,min,huge,sort,byte,type,pairs,tostring=math.floor,math.max,math.min,math.huge,table.sort,string.byte,type,pairs,tostring
-local IsSec,OptNum,Num,Str,Key,Alt=OS.IsSecret,OS.OptNum,OS.Num,OS.Str,OS.Key,OS.AltRealmlessKey
-local MOD,LD_TTL,EMPTY=2147483647,86400,{}
-local thHr,thC,thN=nil,{},0
-local function FNum(v)
-if type(v)=="number"and not IsSec(v)and v==v and v~=huge and v~=-huge then return v end
-return Num(v,0)
-end
-function FS.TieHash(dk,dst,hr)
-hr=floor(FNum(hr))
-if hr~=thHr then thHr,thC,thN=hr,{},0 end
-local a=(type(dk)=="string"and not IsSec(dk))and dk:lower()or Str(dk,""):lower()
-local b=(type(dst)=="string"and not IsSec(dst))and dst:lower()or Str(dst,""):lower()
-local ck=a.."|"..b
-local cv=thC[ck]
-if cv~=nil then return cv end
-local inp,h=tostring(hr).."|"..ck,5381
-for i=1,#inp do h=(h*33+byte(inp,i))%MOD end
-for _=1,2 do local lo,hi=h%65536,floor(h/65536);h=(lo*48271+hi*65537+lo*hi)%MOD end
-if thN>=1024 then thC,thN={},0 end
-thC[ck],thN=h,thN+1
-return h
-end
-function FS.StateRank(st,q,seats)
-local s=(type(st)=="string"and not IsSec(st))and st or Str(st,"")
-if s~="open"and s~="busy"and s~="paused"then s=s:lower()end
-if s=="open"then
-if seats~=nil then local sn=OptNum(seats);if sn~=nil and floor(sn)<=0 then return 3 end end
-return floor(FNum(q))<=0 and 1 or 2
-elseif s=="busy"then return 4
-elseif s=="paused"then return 5 end
-return 6
-end
-local function NormSeats(v)local n=OptNum(v);return n~=nil and max(0,floor(n))or nil end
-local function CopyTbl(s)local d={};for k,v in pairs(s)do d[k]=v end;return d end
-local function NormDK(s)
-local dk=Str(s.destKey,""):lower():match("^%s*(.-)%s*$")or""
-if dk~=""then return dk end
-local d=Str(s.dest,""):lower():match("^%s*(.-)%s*$")or""
-if d~=""and OS.Places and type(OS.Places.Normalize)=="function"then local _,k=OS.Places.Normalize(d);return k end
+local _,OS=...local FS={}OS.FairSort=FS
+local c,g,v,t,e,H,a,j,B=math.floor,math.max,math.min,math.huge,table.sort,string.byte,type,pairs,tostring
+local h,q,d,f,w,x=OS.IsSecret,OS.OptNum,OS.Num,OS.Str,OS.Key,OS.AltRealmlessKey
+local y,E,n=2147483647,86400,{}local u,l,i=nil,{},0
+local function b(b)if a(b)=="number"and not h(b)and b==b and b~=t and b~=-t then return b end
+return d(b,0)end
+function FS.TieHash(j,g,e)e=c(b(e))if e~=u then u,l,i=e,{},0 end
+local o=(a(j)=="string"and not h(j))and j:lower()or f(j,""):lower()local p=(a(g)=="string"and not h(g))and g:lower()or f(g,""):lower()local k=o.."|"..p
+local n=l[k]if n~=nil then return n end
+local m,d=B(e).."|"..k,5381
+for a=1,#m do d=(d*33+H(m,a))%y end
+for _=1,2 do local a,b=d%65536,c(d/65536);d=(a*48271+b*65537+a*b)%y end
+if i>=1024 then l,i={},0 end
+l[k],i=d,i+1
 return d
 end
-local function PreserveSparse(dst,src)
-if type(dst)~="table"or type(src)~="table"then return end
-local rS=src.seats~=nil and NormSeats(src.seats)or nil
-local nS=dst.seats==nil and rS~=nil
-local nN=(dst.note==nil or IsSec(dst.note)or dst.note=="")and src.note~=nil and not IsSec(src.note)and type(src.note)=="string"and src.note~=""
-local nQ=not dst.quickRide and not dst.readOnly and src.quickRide==true and Num(src.driverLevel,0)>=20
-and dst.adapterId~="native"and Num(dst.queue,0)==0 and Num(src.queue,0)==0
-and(dst.seats==nil or Num(dst.seats,0)>0)and(rS==nil or rS>0)
-and Str(dst.state,"open"):lower()=="open"and Str(src.state,"open"):lower()=="open"
-and(max(0,floor(Num(dst.price,0)))==0)==(max(0,floor(Num(src.price,0)))==0)
-local sx,sy=Num(src.x,0),Num(src.y,0)
-local nM=Num(dst.mapID,0)<=0 and Num(src.mapID,0)>0 and not(sx==0 and sy==0)
-if not(nS or nN or nQ or nM)or NormDK(dst)~=NormDK(src)then return end
-if nS then dst.seats=rS end
-if nN then dst.note=src.note end
-if nQ then dst.quickRide,dst.driverLevel=true,floor(Num(src.driverLevel,0))end
-if nM then dst.mapID,dst.x,dst.y=floor(Num(src.mapID,0)),sx,sy end
+function FS.StateRank(e,i,g)local d=(a(e)=="string"and not h(e))and e or f(e,"")if d~="open"and d~="busy"and d~="paused"then d=d:lower()end
+if d=="open"then
+if g~=nil then local a=q(g);if a~=nil and c(a)<=0 then return 3 end end
+return c(b(i))<=0 and 1 or 2
+elseif d=="busy"then return 4
+elseif d=="paused"then return 5 end
+return 6
 end
-local PRIO={native=4,wuber=3,wyft=2,sumunion=1}
-local function Prio(id)return PRIO[id]or 0 end
-local function CmpSrc(a,b)local pa,pb=Prio(a),Prio(b);if pa~=pb then return pa>pb end;return Str(a,"")<Str(b,"")end
-local function ShouldRep(e,c)
-local er,cr=e.readOnly and true or false,c.readOnly and true or false
-if er~=cr then return er end
-local et,ct=Num(e.ts,0),Num(c.ts,0);if ct~=et then return ct>et end
-local ep,cp=Prio(e.adapterId),Prio(c.adapterId);if cp~=ep then return cp>ep end
-return Str(c.adapterId,"")<Str(e.adapterId,"")
+local function p(b)local a=q(b);return a~=nil and g(0,c(a))or nil end
+local function D(b)local a={};for b,c in j(b)do a[b]=c end;return a end
+local function r(d)local c=f(d.destKey,""):lower():match("^%s*(.-)%s*$")or""if c~=""then return c end
+local b=f(d.dest,""):lower():match("^%s*(.-)%s*$")or""if b~=""and OS.Places and a(OS.Places.Normalize)=="function"then local _,a=OS.Places.Normalize(b);return a end
+return b
 end
-local function IsLdAct(v,ne)return v==true or(type(v)=="number"and(ne-v)<=LD_TTL)end
-FS.IsLetDownActive=IsLdAct
-function FS.QuickRidePrice(cnt,prices)
-local n=floor(Num(cnt,0));if n<=0 then return nil end
-local sp=(n<=2 and 20000)or(n<=5 and 15000)or(n<=9 and 10000)or max(1000,5000-floor((n-10)/2)*1000)
-if type(prices)=="table"and#prices>0 then
-local p={}
-for i=1,#prices do local v=floor(Num(prices[i],0));if v>0 then p[#p+1]=v end end
-local m=#p
-if m>0 then
-sort(p)
-local med=(m%2==1)and p[(m+1)/2]or floor((p[m/2]+p[m/2+1])/2)
-return min(sp,max(1000,min(20000,floor(med/1000)*1000)))
+local function o(b,e)if a(b)~="table"or a(e)~="table"then return end
+local i=e.seats~=nil and p(e.seats)or nil
+local j=b.seats==nil and i~=nil
+local k=(b.note==nil or h(b.note)or b.note=="")and e.note~=nil and not h(e.note)and a(e.note)=="string"and e.note~=""local l=not b.quickRide and not b.readOnly and e.quickRide==true and d(e.driverLevel,0)>=20
+and b.adapterId~="native"and d(b.queue,0)==0 and d(e.queue,0)==0
+and(b.seats==nil or d(b.seats,0)>0)and(i==nil or i>0)and f(b.state,"open"):lower()=="open"and f(e.state,"open"):lower()=="open"and(g(0,c(d(b.price,0)))==0)==(g(0,c(d(e.price,0)))==0)local m,n=d(e.x,0),d(e.y,0)local o=d(b.mapID,0)<=0 and d(e.mapID,0)>0 and not(m==0 and n==0)if not(j or k or l or o)or r(b)~=r(e)then return end
+if j then b.seats=i end
+if k then b.note=e.note end
+if l then b.quickRide,b.driverLevel=true,c(d(e.driverLevel,0))end
+if o then b.mapID,b.x,b.y=c(d(e.mapID,0)),m,n end
 end
+local I={native=4,wuber=3,wyft=2,sumunion=1}local function k(a)return I[a]or 0 end
+local function s(c,d)local a,b=k(c),k(d);if a~=b then return a>b end;return f(c,"")<f(d,"")end
+local function A(a,b)local c,j=a.readOnly and true or false,b.readOnly and true or false
+if c~=j then return c end
+local e,g=d(a.ts,0),d(b.ts,0);if g~=e then return g>e end
+local h,i=k(a.adapterId),k(b.adapterId);if i~=h then return i>h end
+return f(b.adapterId,"")<f(a.adapterId,"")end
+local function m(b,c)return b==true or(a(b)=="number"and(c-b)<=E)end
+FS.IsLetDownActive=m
+function FS.QuickRidePrice(i,f)local b=c(d(i,0));if b<=0 then return nil end
+local h=(b<=2 and 20000)or(b<=5 and 15000)or(b<=9 and 10000)or g(1000,5000-c((b-10)/2)*1000)if a(f)=="table"and#f>0 then
+local a={}for e=1,#f do local b=c(d(f[e],0));if b>0 then a[#a+1]=b end end
+local b=#a
+if b>0 then
+e(a)local d=(b%2==1)and a[(b+1)/2]or c((a[b/2]+a[b/2+1])/2)return v(h,g(1000,v(20000,c(d/1000)*1000)))end
 end
-return sp
+return h
 end
-local function CmpLoc(a,b)
-local pa,pb=a.allPenalized and true or false,b.allPenalized and true or false
-if pa~=pb then return not pa end
-if a.availTier~=b.availTier then return a.availTier<b.availTier end
-local ap,bp=max(0,floor(FNum(a.displayPrice))),max(0,floor(FNum(b.displayPrice)))
-if(a.availTier or 2)>1 and(ap>0)~=(bp>0)then return ap>0 end
-if ap~=bp then return ap<bp end
-local af,bf=FNum(a.freeCount),FNum(b.freeCount);if af~=bf then return af>bf end
-local ao,bo=FNum(a.openBookableCount),FNum(b.openBookableCount);if ao~=bo then return ao>bo end
-local aq,bq=FNum(a.minQueue),FNum(b.minQueue);if aq~=bq then return aq<bq end
-local ak=(type(a.key)=="string"and not IsSec(a.key))and a.key or Str(a.key,"")
-local bk=(type(b.key)=="string"and not IsSec(b.key))and b.key or Str(b.key,"")
-return ak<bk
+local function F(d,e)local k,r=d.allPenalized and true or false,e.allPenalized and true or false
+if k~=r then return not k end
+if d.availTier~=e.availTier then return d.availTier<e.availTier end
+local i,j=g(0,c(b(d.displayPrice))),g(0,c(b(e.displayPrice)))if(d.availTier or 2)>1 and(i>0)~=(j>0)then return i>0 end
+if i~=j then return i<j end
+local l,m=b(d.freeCount),b(e.freeCount);if l~=m then return l>m end
+local n,o=b(d.openBookableCount),b(e.openBookableCount);if n~=o then return n>o end
+local p,q=b(d.minQueue),b(e.minQueue);if p~=q then return p<q end
+local s=(a(d.key)=="string"and not h(d.key))and d.key or f(d.key,"")local t=(a(e.key)=="string"and not h(e.key))and e.key or f(e.key,"")return s<t
 end
-function FS.SortLocations(list)
-local out={}
-if type(list)~="table"then return out end
-for i=1,#list do out[i]=list[i]end
-sort(out,CmpLoc);return out
+function FS.SortLocations(c)local b={}if a(c)~="table"then return b end
+for a=1,#c do b[a]=c[a]end
+e(b,F);return b
 end
-local function MkE(s,k,hp,srcs)
-local c=CopyTbl(s)
-c.key,c.name,c.price,c._hadPrice=k,OS.CleanName(s.name or k),max(0,floor(Num(s.price,0))),hp
-c.queue,c.seats,c.sources=max(0,floor(Num(s.queue,0))),NormSeats(s.seats),srcs
-return c
+local function z(b,e,h,f)local a=D(b)a.key,a.name,a.price,a._hadPrice=e,OS.CleanName(b.name or e),g(0,c(d(b.price,0))),h
+a.queue,a.seats,a.sources=g(0,c(d(b.queue,0))),p(b.seats),f
+return a
 end
-local function Ingest(m,s)
-if type(s)~="table"then return end
-local k=Key(s.key or s.name)
-if k==""or Str(s.state,"open"):lower()=="offline"then return end
-local hp,sk,e=s.price~=nil and not IsSec(s.price),k,m[k]
-if not e then local alt=Alt(k);if alt and m[alt]then sk,e=alt,m[alt]end end
-if not e then m[k]=MkE(s,k,hp,s.adapterId and{s.adapterId}or{});return end
-local src=s.adapterId
-if src then
-local has=false
-for i=1,#e.sources do if e.sources[i]==src then has=true;break end end
-if not has then e.sources[#e.sources+1]=src end
+local function G(i,e)if a(e)~="table"then return end
+local g=w(e.key or e.name)if g==""or f(e.state,"open"):lower()=="offline"then return end
+local j,l,b=e.price~=nil and not h(e.price),g,i[g]if not b then local a=x(g);if a and i[a]then l,b=a,i[a]end end
+if not b then i[g]=z(e,g,j,e.adapterId and{e.adapterId}or{});return end
+local k=e.adapterId
+if k then
+local a=false
+for c=1,#b.sources do if b.sources[c]==k then a=true;break end end
+if not a then b.sources[#b.sources+1]=k end
 end
-if ShouldRep(e,s)then
-local r=MkE(s,k,hp,e.sources)
-if not hp and e._hadPrice and e.price>0 then r.price,r._hadPrice=e.price,true end
-PreserveSparse(r,e)
-if sk~=k then m[sk]=nil end
-m[k]=r
+if A(b,e)then
+local a=z(e,g,j,b.sources)if not j and b._hadPrice and b.price>0 then a.price,a._hadPrice=b.price,true end
+o(a,b)if l~=g then i[l]=nil end
+i[g]=a
 else
-if not e._hadPrice and hp and Num(s.price,0)>0 then e.price,e._hadPrice=floor(Num(s.price,0)),true end
-PreserveSparse(e,s)
+if not b._hadPrice and j and d(e.price,0)>0 then b.price,b._hadPrice=c(d(e.price,0)),true end
+o(b,e)end
 end
+function FS.Merge(d,c)if a(d)~="table"then return{}end
+local g=(a(c)=="string"and c~="")and c or nil
+local h,b={},{}for a in j(d)do b[#b+1]=a end
+if#b>1 then e(b,s)end
+for e=1,#b do
+local c=d[b[e]]if a(c)=="table"then for _,b in j(c)do if not g or(a(b)=="table"and b.faction==g)then G(h,b)end end end
 end
-function FS.Merge(byA,faction)
-if type(byA)~="table"then return{}end
-local fac=(type(faction)=="string"and faction~="")and faction or nil
-local m,ids={},{}
-for id in pairs(byA)do ids[#ids+1]=id end
-if#ids>1 then sort(ids,CmpSrc)end
-for i=1,#ids do
-local b=byA[ids[i]]
-if type(b)=="table"then for _,s in pairs(b)do if not fac or(type(s)=="table"and s.faction==fac)then Ingest(m,s)end end end
+local f={}for _,a in j(h)do a._hadPrice=nil;if#a.sources>1 then e(a.sources,s)end;f[#f+1]=a end
+return f
 end
-local out={}
-for _,v in pairs(m)do v._hadPrice=nil;if#v.sources>1 then sort(v.sources,CmpSrc)end;out[#out+1]=v end
-return out
-end
-local function CmpKeyed(a,b)
-if a.ld~=b.ld then return not a.ld end
+local function C(a,b)if a.ld~=b.ld then return not a.ld end
 if a.fav~=b.fav then return a.fav end
 if a.rank~=b.rank then return a.rank<b.rank end
 if a.priced~=b.priced then return a.priced end
@@ -163,30 +113,16 @@ if a.ro~=b.ro then return not a.ro end
 if a.hash~=b.hash then return a.hash<b.hash end
 return a.k<b.k
 end
-function FS.Sort(list,ctx)
-local out={}
-if type(list)~="table"then return out end
-local n=#list
-if n<=1 then if n==1 then out[1]=list[1]end;return out end
-ctx=type(ctx)=="table"and ctx or EMPTY
-local favs=type(ctx.favs)=="table"and ctx.favs or EMPTY
-local ld=type(ctx.letDown)=="table"and ctx.letDown or EMPTY
-local hr,ne,cd=ctx.hour,ctx.epoch,Str(ctx.dest,"")
-if hr==nil then hr=OS.CurrentHour()end
-if ne==nil then ne=OS.Epoch()end
-local kd={}
-for i=1,n do
-local it=list[i]
-local k=Key(it.key or it.name)
-local alt,p,q=Alt(k),max(0,floor(FNum(it.price))),max(0,floor(FNum(it.queue)))
-kd[i]={
-item=it,k=k,ld=IsLdAct(ld[k],ne)or(alt~=nil and IsLdAct(ld[alt],ne)),
-fav=(favs[k]or(alt~=nil and favs[alt]))and true or false,
-rank=FS.StateRank(it.state,q,it.seats),priced=p>0,price=p,queue=q,ro=it.readOnly and true or false,
-hash=FS.TieHash(k,cd~=""and cd or Str(it.dest,""),hr),
-}
-end
-sort(kd,CmpKeyed)
-for i=1,n do out[i]=kd[i].item end
-return out
+function FS.Sort(i,d)local h={}if a(i)~="table"then return h end
+local k=#i
+if k<=1 then if k==1 then h[1]=i[1]end;return h end
+d=a(d)=="table"and d or n
+local p=a(d.favs)=="table"and d.favs or n
+local q=a(d.letDown)=="table"and d.letDown or n
+local l,j,r=d.hour,d.epoch,f(d.dest,"")if l==nil then l=OS.CurrentHour()end
+if j==nil then j=OS.Epoch()end
+local o={}for h=1,k do
+local a=i[h]local d=w(a.key or a.name)local e,k,n=x(d),g(0,c(b(a.price))),g(0,c(b(a.queue)))o[h]={item=a,k=d,ld=m(q[d],j)or(e~=nil and m(q[e],j)),fav=(p[d]or(e~=nil and p[e]))and true or false,rank=FS.StateRank(a.state,n,a.seats),priced=k>0,price=k,queue=n,ro=a.readOnly and true or false,hash=FS.TieHash(d,r~=""and r or f(a.dest,""),l),}end
+e(o,C)for a=1,k do h[a]=o[a].item end
+return h
 end

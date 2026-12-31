@@ -10,7 +10,7 @@ local function H(v)return T(v)=="string"end
 local function I(v)return T(v)=="number"end
 local function G(s)return s:match("^%s*(.-)%s*$")or""end
 OS.NAME,OS.DISPLAY_NAME,OS.PROTO,OS.SOUL_SHARD_ID=Bh or"OpenSummon","OpenSummons",1,6265
-OS.VERSION="0.4.4"
+OS.VERSION="0.4.5"
 local function M(v)
 if v==nil then return false end
 local a=issecretvalue
@@ -252,7 +252,7 @@ if not e and s:find("^%d+%.?%d*$")then local c=Y(s);if c and c>0 then a=Af(99999
 if a~=a or a==Ao or a==-Ao then return 0 end
 return L(0,Af(999999999,a))
 end
-local Bj={rider=true,driver=true,dest=true,price=true}
+local Bj={rider=true,driver=true,dest=true,price=true,kw=true}
 function OS.FormatTemplate(e,d,c)
 local f,v=C(e,""):gsub("[%c|]"," "),A(d)and d or{}
 local b=f:gsub("{(%a+)}",function(k)
@@ -510,7 +510,10 @@ if#p==0 or#p>255 then return false,"length"end
 if OS.IsTestMode()then return true,"test_mode"end
 if OS.IsRestricted()then return false,"restricted"end
 local a=(A(C_ChatInfo)and B(C_ChatInfo.SendAddonMessage)and C_ChatInfo.SendAddonMessage)or(B(SendAddonMessage)and SendAddonMessage)
-if a then return Bn(D(a,b,p,d,e))end
+if a then
+if E(d)and H(d)and d:upper()=="WHISPER"and e~=nil and not M(e)and C(e,"")~=""then OS.NoteAddonWhisper(e,10)end
+return Bn(D(a,b,p,d,e))
+end
 return false,"unavailable"
 end
 local function Bo()return{GetChannelList()}end
@@ -810,14 +813,59 @@ local k=C(r,""):upper()
 return Bq[k]or(k~=""and("Server refused ("..k..")")or"Server refused")
 end
 OS._suppressNotFoundUntil=0
+local wS,wN={},0
+local function wP(k,e,w,s)
+local cur=wS[k]
+if cur==nil then
+if wN>=128 then
+local c,o,p=0,nil,nil
+for g,x in O(wS)do
+if w>=x then wS[g]=nil
+else c=c+1;if g~=s and(not p or x<p)then p,o=x,g end end
+end
+if c>=128 and o then wS[o],c=nil,c-1 end
+wN=c
+end
+wN=wN+1
+wS[k]=e
+elseif e>cur then wS[k]=e end
+end
+function OS.NoteAddonWhisper(t,d)
+if M(t)then return end
+local k=OS.Key(t);if k==""then return end
+local w=OS.Now();local e=w+L(1,Af(30,N(d,10)))
+wP(k,e,w)
+local a=OS.AltRealmlessKey(k);if a and a~=k then wP(a,e,w,k)end
+end
+local function wC(k,w)
+local x=wS[k]
+if not x then return false end
+if w<x then return true end
+wS[k],wN=nil,L(0,wN-1);return false
+end
+function OS.IsSuppressedNotFound(nm)
+local w=OS.Now()
+if w<N(OS._suppressNotFoundUntil,0)then return true end
+if nm~=nil and not M(nm)then
+local k=OS.Key(nm)
+if k~=""then
+if wC(k,w)then return true end
+local a=OS.AltRealmlessKey(k);if a and wC(a,w)then return true end
+end
+end
+return false
+end
 local function Bd(a,b)return(A(ChatFrameUtil)and B(ChatFrameUtil[a])and ChatFrameUtil[a])or(B(b)and b)or nil end
 local function AA()
 if AU then return end
-local a=Bd("AddMessageEventFilter",ChatFrame_AddMessageEventFilter)
-if not a then return end
+local f1=B(ChatFrame_AddMessageEventFilter)and ChatFrame_AddMessageEventFilter or nil
+local f2=(A(ChatFrameUtil)and B(ChatFrameUtil.AddMessageEventFilter))and ChatFrameUtil.AddMessageEventFilter or nil
+if not f1 and not f2 then return end
 AU=true
-D(a,"CHAT_MSG_CHANNEL_NOTICE",function(_,d,e,f,g,b,h,i,j,k,c)return Aj(c)or Aj(b)end)
-D(a,"CHAT_MSG_SYSTEM",function(_,c,b)return OS.Now()<N(OS._suppressNotFoundUntil,0)and OS.MatchPlayerNotFound(b)~=nil end)
+local cf=function(_,d,e,f,g,b,h,i,j,k,c)return Aj(c)or Aj(b)end
+local sf=function(_,c,b)local m=OS.MatchPlayerNotFound(b);return m~=nil and OS.IsSuppressedNotFound(m)end
+if f1 then D(f1,"CHAT_MSG_CHANNEL_NOTICE",cf);D(f1,"CHAT_MSG_SYSTEM",sf)end
+if f2 and f2~=f1 then D(f2,"CHAT_MSG_CHANNEL_NOTICE",cf);D(f2,"CHAT_MSG_SYSTEM",sf)end
 end
 AA()
 function OS.HideAddonChannel(e)
@@ -863,6 +911,7 @@ adText="WTS Summon to {dest} - {price} (OpenSummons)",adCooldown=900,
 partyCallout=true,partyText="Summoning {rider} to {dest} - click the portal!",
 sounds=true,crew={},autoInvite=true,acceptQuickRides=false,
 whisperKeyword="summon",whisperBack=false,
+whisperBackText="{dest} summon ({price}) - whisper \"{kw}\" for an invite!",inviteText="",
 thanksText="Thanks for riding with OpenSummons! Safe travels.",autoKickAfterThanks=true,
 },
 rider={
@@ -872,8 +921,10 @@ thanksText="Thanks for the summon!",bounty=nil,
 },
 history={rides=0,summons=0},
 stats={ignoredVigProofs=0,ignoredVigFlags=0,chatAdsSeen=0,servicesPosts=0,lastServicesPostAt=0,wuberLiveChannel={}},
-ui={minimapAngle=220,point="CENTER",x=0,y=0,activeTab="ride",showMinimap=true,showMapPins=true,mapIconSize="large",testMode=false},
+ui={minimapAngle=220,point="CENTER",x=0,y=0,activeTab="ride",showMinimap=true,showMapPins=true,mapIconSize="large",testMode=false,scaleMain=1,scaleDriver=1,scaleRider=1},
 }
+function OS.ClampScale(v)local n=Y(v);if not n then return 1 end;return L(0.20,Af(2.00,K(n*100+0.5)/100))end
+local function cU(u)if A(u)then local c=OS.ClampScale;u.scaleMain,u.scaleDriver,u.scaleRider=c(u.scaleMain),c(u.scaleDriver),c(u.scaleRider)end end
 local function Be(a)
 if not A(a)then return a end
 a._osDefaultsApplied=nil
@@ -901,20 +952,21 @@ end
 end
 end
 else a.version=OS.VERSION end
-if A(a.rider)then
-if not A(a.rider.freeCooldown)then a.rider.freeCooldown={}end
-if A(a.rider.letDown)then
+local r=a.rider;if A(r)then
+if not A(r.freeCooldown)then r.freeCooldown={}end
+local l=r.letDown;if A(l)then
 local b=OS.Epoch()
-for k,v in O(a.rider.letDown)do
-if not I(v)or v~=v or(b-v)>86400 then a.rider.letDown[k]=nil end
+for k,v in O(l)do
+if not I(v)or v~=v or(b-v)>86400 then l[k]=nil end
 end
 end
 end
-if A(a.driver)then
-if a.driver.price~=nil then a.driver.price=L(0,K(N(a.driver.price,100000)))end
-if a.driver.minShards~=nil then a.driver.minShards=L(0,K(N(a.driver.minShards,1)))end
-if a.driver.adCooldown~=nil then a.driver.adCooldown=L(300,Af(1800,K(N(a.driver.adCooldown,900))))end
+local d=a.driver;if A(d)then
+if d.price~=nil then d.price=L(0,K(N(d.price,100000)))end
+if d.minShards~=nil then d.minShards=L(0,K(N(d.minShards,1)))end
+if d.adCooldown~=nil then d.adCooldown=L(300,Af(1800,K(N(d.adCooldown,900))))end
 end
+cU(a.ui)
 if A(a.blocklist)then for k,v in O(a.blocklist)do if not A(v)then a.blocklist[k]=nil end end end
 return a
 end
@@ -927,6 +979,7 @@ and A(a.driver)and A(a.rider)and A(a.rider.freeCooldown)and A(a.stats)and A(u)
 and A(a.blocklist)and A(a.adapters)and A(a.history)then return a end
 if K(N(a.schemaVersion,1))<2 and AE(a)~=nil then Be(a)end
 AC(a,OS.DEFAULTS)
+cU(a.ui)
 a._osDefaultsApplied,OS.db=true,a
 return a
 end

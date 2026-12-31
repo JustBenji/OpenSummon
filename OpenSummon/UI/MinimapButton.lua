@@ -1,203 +1,124 @@
-local _,OS=...
-local MM={alertActive=false,pulseElapsed=0}
-OS.MinimapButton=MM
-local floor,rad,cos,sin,deg,atan2,type,pcall=math.floor,math.rad,math.cos,math.sin,math.deg,math.atan2,type,pcall
-local Num,Str=OS.Num,OS.Str
-local bgPend,cVer,cFac,cOpen=false,nil,nil,0
-local function SafeN(f,m)if not f or type(f[m])~="function"then return nil end;local ok,v=pcall(f[m],f);return ok and OS.OptNum(v)or nil end
-local function MmRad()local mw=SafeN(Minimap,"GetWidth")or 140;return mw>0 and(mw/2+10)or 80 end
-local function UpPos(btn,r)
-if not btn or not Minimap then return end
-OS.EnsureDB();local radA,a=r or MmRad(),rad(Num(OS.db.ui.minimapAngle,220))
-btn:ClearAllPoints();btn:SetPoint("CENTER",Minimap,"CENTER",cos(a)*radA,sin(a)*radA)
+local _,OS=...local MM={alertActive=false,pulseElapsed=0}OS.MinimapButton=MM
+local w,p,q,m,y,x,b,f=math.floor,math.rad,math.cos,math.sin,math.deg,math.atan2,type,pcall
+local u,z=OS.Num,OS.Str
+local a,i,j,h=false,nil,nil,0
+local function r(a,c)if not a or b(a[c])~="function"then return nil end;local d,e=f(a[c],a);return d and OS.OptNum(e)or nil end
+local function s()local a=r(Minimap,"GetWidth")or 140;return a>0 and(a/2+10)or 80 end
+local function t(a,d)if not a or not Minimap then return end
+OS.EnsureDB();local b,c=d or s(),p(u(OS.db.ui.minimapAngle,220))a:ClearAllPoints();a:SetPoint("CENTER",Minimap,"CENTER",q(c)*b,m(c)*b)end
+local function o()local a=OS.AdapterHost;if not a or not a.CountOpenDrivers then return 0 end
+local c=b(a.GetDriversVersion)=="function"and a.GetDriversVersion or nil
+local d,e=c and c()or nil,b(OS.PlayerFaction)=="function"and OS.PlayerFaction()or""if d~=nil and i==d and j==e then return h end
+local f=a.CountOpenDrivers();i,j,h=(c and c()or d),e,f;return f
 end
-local function OpenCnt()
-local ah=OS.AdapterHost;if not ah or not ah.CountOpenDrivers then return 0 end
-local gv=type(ah.GetDriversVersion)=="function"and ah.GetDriversVersion or nil
-local ver,fac=gv and gv()or nil,type(OS.PlayerFaction)=="function"and OS.PlayerFaction()or""
-if ver~=nil and cVer==ver and cFac==fac then return cOpen end
-local o=ah.CountOpenDrivers();cVer,cFac,cOpen=(gv and gv()or ver),fac,o;return o
+local function k(g,f)local c=OS.Driver and OS.Driver.state~="closed"local a=(OS.Driver and b(OS.Driver.queue)=="table")and#OS.Driver.queue or 0
+local h=OS.Rider and(OS.Rider.pendingInviteFrom~=nil or OS.Rider.pendingSummon==true)local e=(c and a>0)or(h and true or false)if f then return 0,0,a,c and true or false,e end
+local d=(g or not(c and a>0))and o()or 0
+return(c and a>0)and a or d,d,a,c and true or false,e
 end
-local function Counts(needOpen,alertOnly)
-local drv=OS.Driver and OS.Driver.state~="closed"
-local qn=(OS.Driver and type(OS.Driver.queue)=="table")and#OS.Driver.queue or 0
-local ra=OS.Rider and(OS.Rider.pendingInviteFrom~=nil or OS.Rider.pendingSummon==true)
-local al=(drv and qn>0)or(ra and true or false)
-if alertOnly then return 0,0,qn,drv and true or false,al end
-local open=(needOpen or not(drv and qn>0))and OpenCnt()or 0
-return(drv and qn>0)and qn or open,open,qn,drv and true or false,al
+local function g(a,b,c,d)if not a or not a.SetBackdropBorderColor then return end
+if a._osBdR==b and a._osBdG==c and a._osBdB==d and a._osBdA==1 then return end
+a:SetBackdropBorderColor(b,c,d,1)a._osBdR,a._osBdG,a._osBdB,a._osBdA=b,c,d,1
 end
-local function SetBadgeBd(bd,r,g,b)
-if not bd or not bd.SetBackdropBorderColor then return end
-if bd._osBdR==r and bd._osBdG==g and bd._osBdB==b and bd._osBdA==1 then return end
-bd:SetBackdropBorderColor(r,g,b,1)
-bd._osBdR,bd._osBdG,bd._osBdB,bd._osBdA=r,g,b,1
+local function d(a,e,c)if not a then return end
+if not e then
+if a._osLogoTex and a._osLogoTex.SetVertexColor then a._osLogoTex:SetVertexColor(1,1,1,1)end
+g(a.badge,0.95,0.78,0.22)return
 end
-local function PaintAlert(btn,alert,phase)
-if not btn then return end
-if not alert then
-if btn._osLogoTex and btn._osLogoTex.SetVertexColor then btn._osLogoTex:SetVertexColor(1,1,1,1)end
-SetBadgeBd(btn.badge,0.95,0.78,0.22)
+local b=c and(0.5+0.5*m(c*4))or 1
+local d=0.85+0.15*b
+if a._osLogoTex and a._osLogoTex.SetVertexColor then a._osLogoTex:SetVertexColor(d,d*0.96,1,1)end
+if c==nil or a._badgeShown then g(a.badge,0.95+0.05*b,0.78+0.17*b,0.22+0.33*b)end
+end
+local function e(a,c)local b,e=c and true or false,MM.alertActive
+MM.alertActive=b
+if not a then return end
+if not b or not a:IsShown()then
+if a._pulseRunning then
+a._pulseRunning,MM.pulseElapsed=false,0
+if a.pulseDriver then a.pulseDriver:SetScript("OnUpdate",nil)end
+d(a,false,nil)elseif e or a._pulseInit~=true then
+a._pulseInit=true;d(a,false,nil)end
 return
 end
-local t=phase and(0.5+0.5*sin(phase*4))or 1
-local b=0.85+0.15*t
-if btn._osLogoTex and btn._osLogoTex.SetVertexColor then btn._osLogoTex:SetVertexColor(b,b*0.96,1,1)end
-if phase==nil or btn._badgeShown then SetBadgeBd(btn.badge,0.95+0.05*t,0.78+0.17*t,0.22+0.33*t)end
+if a._pulseRunning then return end
+a._pulseRunning,a._pulseInit=true,true
+d(a,true,1)if a.pulseDriver then
+if not a._pulseStep then
+local b=0
+a._pulseStep=function(_,c)b=b+(c or 0)if b<0.05 then return end
+MM.pulseElapsed,b=MM.pulseElapsed+b,0
+if not MM.alertActive or not a:IsShown()then a._pulseRunning=false;a.pulseDriver:SetScript("OnUpdate",nil);return end
+d(a,true,MM.pulseElapsed)end
 end
-local function SyncPulse(btn,alert)
-local isA,wasA=alert and true or false,MM.alertActive
-MM.alertActive=isA
-if not btn then return end
-if not isA or not btn:IsShown()then
-if btn._pulseRunning then
-btn._pulseRunning,MM.pulseElapsed=false,0
-if btn.pulseDriver then btn.pulseDriver:SetScript("OnUpdate",nil)end
-PaintAlert(btn,false,nil)
-elseif wasA or btn._pulseInit~=true then
-btn._pulseInit=true;PaintAlert(btn,false,nil)
+a.pulseDriver:SetScript("OnUpdate",a._pulseStep)end
 end
-return
+function MM.ApplyVisibility()OS.EnsureDB()local a=OS.db.ui.showMinimap~=false
+if not MM.button then return a end
+if a then MM.button:Show();MM.Refresh()else MM.button:Hide();e(MM.button,MM.alertActive)end
+return a
 end
-if btn._pulseRunning then return end
-btn._pulseRunning,btn._pulseInit=true,true
-PaintAlert(btn,true,1)
-if btn.pulseDriver then
-if not btn._pulseStep then
-local acc=0
-btn._pulseStep=function(_,dt)
-acc=acc+(dt or 0)
-if acc<0.05 then return end
-MM.pulseElapsed,acc=MM.pulseElapsed+acc,0
-if not MM.alertActive or not btn:IsShown()then btn._pulseRunning=false;btn.pulseDriver:SetScript("OnUpdate",nil);return end
-PaintAlert(btn,true,MM.pulseElapsed)
-end
-end
-btn.pulseDriver:SetScript("OnUpdate",btn._pulseStep)
-end
-end
-function MM.ApplyVisibility()
-OS.EnsureDB()
-local show=OS.db.ui.showMinimap~=false
-if not MM.button then return show end
-if show then MM.button:Show();MM.Refresh()
-else MM.button:Hide();SyncPulse(MM.button,MM.alertActive)end
-return show
-end
-function MM.SetShown(show)
-OS.EnsureDB()
-OS.db.ui.showMinimap=show and true or false
-return MM.ApplyVisibility()
-end
+function MM.SetShown(a)OS.EnsureDB()OS.db.ui.showMinimap=a and true or false
+return MM.ApplyVisibility()end
 function MM.Toggle()OS.EnsureDB();return MM.SetShown(not(OS.db.ui.showMinimap~=false))end
-function MM.Refresh()
-local btn=MM.button
-if not btn then return end
-if btn.IsShown and not btn:IsShown()then SyncPulse(btn,select(5,Counts(false,true)));return end
-local badge,_,qn,drv,alert=Counts()
-if btn.badge and btn.badgeText then
-if badge>0 then
-local txt=badge>99 and"99+"or tostring(badge)
-if btn._lastBadgeText~=txt then btn.badgeText:SetText(txt);btn._lastBadgeText=txt end
-local dq=(drv and qn>0)and true or false
-if btn._lastBadgeDriveQ~=dq and btn.badge.SetBackdropColor then
-btn._lastBadgeDriveQ=dq
-btn.badge:SetBackdropColor(dq and 0.45 or 0.08,dq and 0.10 or 0.07,dq and 0.08 or 0.05,1)
-end
-if not btn._badgeShown then btn.badge:Show();btn._badgeShown=true end
+function MM.Refresh()local a=MM.button
+if not a then return end
+if a.IsShown and not a:IsShown()then e(a,select(5,k(false,true)));return end
+local c,_,g,f,b=k()if a.badge and a.badgeText then
+if c>0 then
+local d=c>99 and"99+"or tostring(c)if a._lastBadgeText~=d then a.badgeText:SetText(d);a._lastBadgeText=d end
+local b=(f and g>0)and true or false
+if a._lastBadgeDriveQ~=b and a.badge.SetBackdropColor then
+a._lastBadgeDriveQ=b
+a.badge:SetBackdropColor(b and 0.45 or 0.08,b and 0.10 or 0.07,b and 0.08 or 0.05,1)end
+if not a._badgeShown then a.badge:Show();a._badgeShown=true end
 else
-if btn._lastBadgeText~=""then btn.badgeText:SetText("");btn._lastBadgeText=""end
-if btn._badgeShown~=false then btn.badge:Hide();btn._badgeShown=false end
+if a._lastBadgeText~=""then a.badgeText:SetText("");a._lastBadgeText=""end
+if a._badgeShown~=false then a.badge:Hide();a._badgeShown=false end
 end
 end
-SyncPulse(btn,alert)
+e(a,b)end
+local function l(c,g,h,d,i,j,b,e,f)local a=c:CreateTexture(nil,g,nil,h);a:SetTexture(d);a:SetSize(i,j);a:SetPoint(b,c,b,e or 0,f or 0);return a end
+function MM.Create()if MM.button or b(CreateFrame)~="function"then return MM.button end
+local q=Minimap or UIParent
+if not q then return nil end
+local a=CreateFrame("Button","OpenSummonMinimapButton",q)local u,o=OS.UITheme,OS.UITheme.WOW
+a:SetSize(32,32);a:SetFrameStrata("FULLSCREEN");a:SetMovable(true)if a.SetClampedToScreen then a:SetClampedToScreen(true)end
+a:RegisterForClicks("LeftButtonUp","RightButtonUp");a:RegisterForDrag("LeftButton")a._osMmBg=l(a,"BACKGROUND",-1,o.mmBg,22,22,"CENTER")a._osMmRing=l(a,"OVERLAY",1,o.mmRing,53,53,"TOPLEFT")local g=l(a,"OVERLAY",2,o.mmHl,32,32,"CENTER");if g.SetBlendMode then g:SetBlendMode("ADD")end;g:Hide();a._osMmHl=g
+local c=CreateFrame("Frame",nil,a,"BackdropTemplate")c:SetSize(18,14);c:SetPoint("BOTTOMRIGHT",a,"BOTTOMRIGHT",3,-2)u.PaintBackdrop(c,{0.08,0.07,0.05,1},{0.95,0.78,0.22,1},"pill")local m=c:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")m:SetPoint("CENTER",0,0);m:SetText("");c:Hide()a.badge,a.badgeText,a.pulseDriver=c,m,CreateFrame("Frame",nil,a)u.ApplyMinimapLogo(a)a:SetScript("OnClick",function(_,b)local a=OS.MainWindow
+if not a then return end
+if b=="RightButton"then if a.ShowTab then a.ShowTab("settings")end
+elseif a.Toggle then a.Toggle()end
+end)local h,i,n,j=nil,nil,nil,nil
+local function v(l)if not Minimap or b(GetCursorPosition)~="function"then return end
+local m,a,c=f(GetCursorPosition);if not m then return end
+a,c=OS.OptNum(a),OS.OptNum(c);if not a or not c or(a==h and c==i)then return end
+h,i=a,c
+local k,d,e=false,nil,nil;if b(Minimap.GetCenter)=="function"then k,d,e=f(Minimap.GetCenter,Minimap)end
+d,e=k and OS.OptNum(d)or nil,k and OS.OptNum(e)or nil
+local g=r(Minimap,"GetEffectiveScale")or 1;if g<=0 then g=1 end
+if d and e then
+local b=w(y(x((c/g)-e,(a/g)-d))*2+0.5)*0.5;if b==j then return end
+j=b;OS.EnsureDB();OS.db.ui.minimapAngle=b;t(l,n)end
 end
-local function AddTex(p,l,s,tx,w,h,pt,ox,oy)local t=p:CreateTexture(nil,l,nil,s);t:SetTexture(tx);t:SetSize(w,h);t:SetPoint(pt,p,pt,ox or 0,oy or 0);return t end
-function MM.Create()
-if MM.button or type(CreateFrame)~="function"then return MM.button end
-local parent=Minimap or UIParent
-if not parent then return nil end
-local btn=CreateFrame("Button","OpenSummonMinimapButton",parent)
-local T,W=OS.UITheme,OS.UITheme.WOW
-btn:SetSize(32,32);btn:SetFrameStrata("FULLSCREEN");btn:SetMovable(true)
-if btn.SetClampedToScreen then btn:SetClampedToScreen(true)end
-btn:RegisterForClicks("LeftButtonUp","RightButtonUp");btn:RegisterForDrag("LeftButton")
-btn._osMmBg=AddTex(btn,"BACKGROUND",-1,W.mmBg,22,22,"CENTER")
-btn._osMmRing=AddTex(btn,"OVERLAY",1,W.mmRing,53,53,"TOPLEFT")
-local hl=AddTex(btn,"OVERLAY",2,W.mmHl,32,32,"CENTER");if hl.SetBlendMode then hl:SetBlendMode("ADD")end;hl:Hide();btn._osMmHl=hl
-local badge=CreateFrame("Frame",nil,btn,"BackdropTemplate")
-badge:SetSize(18,14);badge:SetPoint("BOTTOMRIGHT",btn,"BOTTOMRIGHT",3,-2)
-T.PaintBackdrop(badge,{0.08,0.07,0.05,1},{0.95,0.78,0.22,1},"pill")
-local bt=badge:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
-bt:SetPoint("CENTER",0,0);bt:SetText("");badge:Hide()
-btn.badge,btn.badgeText,btn.pulseDriver=badge,bt,CreateFrame("Frame",nil,btn)
-T.ApplyMinimapLogo(btn)
-btn:SetScript("OnClick",function(_,mb)
-local mw=OS.MainWindow
-if not mw then return end
-if mb=="RightButton"then if mw.ShowTab then mw.ShowTab("settings")end
-elseif mw.Toggle then mw.Toggle()end
-end)
-local lx,ly,dr,la=nil,nil,nil,nil
-local function StepDrag(self)
-if not Minimap or type(GetCursorPosition)~="function"then return end
-local okC,cx,cy=pcall(GetCursorPosition);if not okC then return end
-cx,cy=OS.OptNum(cx),OS.OptNum(cy);if not cx or not cy or(cx==lx and cy==ly)then return end
-lx,ly=cx,cy
-local okM,mx,my=false,nil,nil;if type(Minimap.GetCenter)=="function"then okM,mx,my=pcall(Minimap.GetCenter,Minimap)end
-mx,my=okM and OS.OptNum(mx)or nil,okM and OS.OptNum(my)or nil
-local sc=SafeN(Minimap,"GetEffectiveScale")or 1;if sc<=0 then sc=1 end
-if mx and my then
-local ang=floor(deg(atan2((cy/sc)-my,(cx/sc)-mx))*2+0.5)*0.5;if ang==la then return end
-la=ang;OS.EnsureDB();OS.db.ui.minimapAngle=ang;UpPos(self,dr)
-end
-end
-local function StopDrag(self)self:SetScript("OnUpdate",nil);lx,ly,dr,la=nil,nil,nil,nil end
-btn:SetScript("OnDragStart",function(self)dr,lx,ly,la=MmRad(),nil,nil,nil;self:SetScript("OnUpdate",StepDrag)end)
-btn:SetScript("OnDragStop",StopDrag)
-btn:SetScript("OnHide",function(self)
-StopDrag(self)
-if self._osMmHl then self._osMmHl:Hide()end
+local function p(a)a:SetScript("OnUpdate",nil);h,i,n,j=nil,nil,nil,nil end
+a:SetScript("OnDragStart",function(a)n,h,i,j=s(),nil,nil,nil;a:SetScript("OnUpdate",v)end)a:SetScript("OnDragStop",p)a:SetScript("OnHide",function(a)p(a)if a._osMmHl then a._osMmHl:Hide()end
 if GameTooltip and GameTooltip.IsOwned then
-local ok,owned=pcall(GameTooltip.IsOwned,GameTooltip,self)
-if ok and not OS.IsSecret(owned)and owned and GameTooltip.Hide then GameTooltip:Hide()end
+local c,b=f(GameTooltip.IsOwned,GameTooltip,a)if c and not OS.IsSecret(b)and b and GameTooltip.Hide then GameTooltip:Hide()end
 end
-if self._pulseRunning then
-self._pulseRunning,MM.pulseElapsed=false,0
-if self.pulseDriver then self.pulseDriver:SetScript("OnUpdate",nil)end
-PaintAlert(self,false,nil)
-end
-end)
-btn:SetScript("OnShow",function(self)if MM.alertActive then SyncPulse(self,true)end end)
-btn:SetScript("OnEnter",function(self)
-if self._osMmHl then self._osMmHl:Show()end
+if a._pulseRunning then
+a._pulseRunning,MM.pulseElapsed=false,0
+if a.pulseDriver then a.pulseDriver:SetScript("OnUpdate",nil)end
+d(a,false,nil)end
+end)a:SetScript("OnShow",function(a)if MM.alertActive then e(a,true)end end)a:SetScript("OnEnter",function(a)if a._osMmHl then a._osMmHl:Show()end
 if not GameTooltip then return end
-local _,open,qn,drv=Counts(true)
-GameTooltip:SetOwner(self,"ANCHOR_LEFT")
-GameTooltip:AddLine("OpenSummons v"..OS.VERSION,1,0.82,0)
-if drv then GameTooltip:AddLine("Driving: "..Str(OS.Driver.state,"open").." (Queue: "..qn..")",0.96,0.90,0.78)end
-GameTooltip:AddLine("Open drivers: "..open,1,1,1)
-GameTooltip:AddLine("Left-click: Toggle window",0.85,0.80,0.70)
-GameTooltip:AddLine("Right-click: Settings",0.85,0.80,0.70)
-GameTooltip:AddLine("Drag: Move icon",0.85,0.80,0.70)
-GameTooltip:Show()
-end)
-btn:SetScript("OnLeave",function(self)if self._osMmHl then self._osMmHl:Hide()end if GameTooltip then GameTooltip:Hide()end end)
-UpPos(btn)
-MM.button=btn
-MM.ApplyVisibility()
-return btn
+local _,b,d,c=k(true)GameTooltip:SetOwner(a,"ANCHOR_LEFT")GameTooltip:AddLine("OpenSummons v"..OS.VERSION,1,0.82,0)if c then GameTooltip:AddLine("Driving: "..z(OS.Driver.state,"open").." (Queue: "..d..")",0.96,0.90,0.78)end
+GameTooltip:AddLine("Open drivers: "..b,1,1,1)GameTooltip:AddLine("Left-click: Toggle window",0.85,0.80,0.70)GameTooltip:AddLine("Right-click: Settings",0.85,0.80,0.70)GameTooltip:AddLine("Drag: Move icon",0.85,0.80,0.70)GameTooltip:Show()end)a:SetScript("OnLeave",function(a)if a._osMmHl then a._osMmHl:Hide()end if GameTooltip then GameTooltip:Hide()end end)t(a)MM.button=a
+MM.ApplyVisibility()return a
 end
-local function RunBgRefresh()bgPend=false;MM.Refresh()end
-local function SchedRefresh()
-if bgPend then return end
+local function n()a=false;MM.Refresh()end
+local function c()if a then return end
 if not MM.button or(MM.button.IsShown and not MM.button:IsShown())then return end
-local drv=OS.Driver and OS.Driver.state~="closed"
-if drv and type(OS.Driver.queue)=="table"and#OS.Driver.queue>0 then return end
-bgPend=true;OS.After(drv and 0.2 or 1.0,RunBgRefresh)
-end
-OS.On("DRIVERS_CHANGED",SchedRefresh)
-OS.On("DRIVER_CHANGED",MM.Refresh)
-OS.On("RIDER_CHANGED",MM.Refresh)
-OS.On("DB_READY",MM.ApplyVisibility)
-OS.RegisterEvent("PLAYER_LOGIN",MM.Create)
+local c=OS.Driver and OS.Driver.state~="closed"if c and b(OS.Driver.queue)=="table"and#OS.Driver.queue>0 then return end
+a=true;OS.After(c and 0.2 or 1.0,n)end
+OS.On("DRIVERS_CHANGED",c)OS.On("DRIVER_CHANGED",MM.Refresh)OS.On("RIDER_CHANGED",MM.Refresh)OS.On("DB_READY",MM.ApplyVisibility)OS.RegisterEvent("PLAYER_LOGIN",MM.Create)

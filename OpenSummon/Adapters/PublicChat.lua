@@ -1,217 +1,222 @@
-local _,OS=...
-local stats={rx=0,tx=0,dropped=0}
-local Chat={
+local _,a=...
+local c={rx=0,tx=0,dropped=0}
+local b={
 id="chat",label="Public Chat (/Services)",prefix=nil,
-enabledDefault=true,readOnly=true,stats=stats,
+enabledDefault=true,readOnly=true,stats=c
 }
-local floor,max,type,pcall,pairs,ipairs=math.floor,math.max,type,pcall,pairs,ipairs
-local Str,Num,San,Clean,Key,IsSec=OS.Str,OS.Num,OS.Sanitize,OS.CleanName,OS.Key,OS.IsSecret
-local hostRef,repliedAt,whisperSentTimes=nil,{},{}
-local WHISPER_PLAYER_COOLDOWN,WHISPER_GLOBAL_GAP,WHISPER_HOURLY_MAX=3600,8,30
-local function IsFn(f)return type(f)=="function"end
-function Chat:Init(host)hostRef=host end
-function Chat.ActiveChannelName()local _,nm=OS.GetChannelIdBySubstr("services");return(type(nm)=="string"and nm~="")and nm or"Services"end
-function Chat:Stats()return{rx=stats.rx,tx=stats.tx,dropped=stats.dropped,seen=hostRef and hostRef.GetSightingCount(Chat.id)or 0,channel=Chat.ActiveChannelName()}end
-local DUR_PATS={"([^%w])%d+%.?%d*%s*sec[a-z]*([^%a])"}
-for _,w in ipairs({"in","within","under","after","every","takes"})do DUR_PATS[#DUR_PATS+1]="([^%w])"..w.."%s+%d+%.?%d*%s*s([^%a])"end
-for _,w in ipairs({"cd","cast","eta","wait"})do DUR_PATS[#DUR_PATS+1]="([^%w])%d+%.?%d*%s*s%s+"..w.."([^%a])"end
-local function ExtractPrice(lowerMsg)
-local s,prev=" "..Str(lowerMsg,"").." ",nil
-for i=1,#DUR_PATS do s=s:gsub(DUR_PATS[i],"%1 %2")end
-repeat prev=s;s=s:gsub("(%d),(%d%d%d)(%D)","%1%2%3")until s==prev
-s=s:gsub("(%d),(%d)","%1.%2")
-local cg,cs=s:match("[^%w](%d+)%s*g%s*(%d+)%s*s[^%a]")
-if not cg then cg,cs=s:match("[^%w](%d+)%s*gold%s*(%d+)%s*s[^%a]")end
-if cg and cs then
-local gn,sn=Num(cg,0),Num(cs,0)
-if gn>=0 and gn<=10000 and sn>=0 and sn<=9999 then
-local tot=floor(gn*10000+sn*100+0.5)
-if tot>0 then return tot end
+local o,y,q,j,z,t=math.floor,math.max,type,pcall,pairs,ipairs
+local g,h,k,l,r,e=a.Str,a.Num,a.Sanitize,a.CleanName,a.Key,a.IsSecret
+local i,m,d=nil,{},{}
+local s,A,B=3600,8,30
+local function f(a)return q(a)=="function"end
+function b:Init(a)i=a end
+function b.ActiveChannelName()local _,b=a.GetChannelIdBySubstr("services")return(q(b)=="string"and b~="")and b or"Services"end
+function b:Stats()return{rx=c.rx,tx=c.tx,dropped=c.dropped,seen=i and i.GetSightingCount(b.id)or 0,channel=b.ActiveChannelName()}end
+local n={"([^%w])%d+%.?%d*%s*sec[a-z]*([^%a])"}
+for _,C in t({"in","within","under","after","every","takes"})do n[#n+1]="([^%w])"..C.."%s+%d+%.?%d*%s*s([^%a])"end
+for _,C in t({"cd","cast","eta","wait"})do n[#n+1]="([^%w])%d+%.?%d*%s*s%s+"..C.."([^%a])"end
+local function u(l)
+local a,f=" "..g(l,"").." ",nil
+for d=1,#n do a=a:gsub(n[d],"%1 %2")end
+repeat f=a;a=a:gsub("(%d),(%d%d%d)(%D)","%1%2%3")until a==f
+a=a:gsub("(%d),(%d)","%1.%2")
+local b,c=a:match("[^%w](%d+)%s*g%s*(%d+)%s*s[^%a]")
+if not b then b,c=a:match("[^%w](%d+)%s*gold%s*(%d+)%s*s[^%a]")end
+if b and c then
+local d,e=h(b,0),h(c,0)
+if d>=0 and d<=10000 and e>=0 and e<=9999 then
+local i=o(d*10000+e*100+0.5)
+if i>0 then return i end
 end
 end
-local g=s:match("[^%w](%d+%.?%d*)%s*g[^%a]")or s:match("[^%w](%d+%.?%d*)%s*gold[^%a]")
-if g then local n=Num(g,0);if n>0 and n<=10000 then return floor(n*10000+0.5)end end
-local sv=s:match("[^%w](%d+%.?%d*)%s*s[^%a]")or s:match("[^%w](%d+%.?%d*)%s*silver[^%a]")
-if sv then local n=Num(sv,0);if n>0 and n<=99999 then return floor(n*100+0.5)end end
+local j=a:match("[^%w](%d+%.?%d*)%s*g[^%a]")or a:match("[^%w](%d+%.?%d*)%s*gold[^%a]")
+if j then local d=h(j,0)if d>0 and d<=10000 then return o(d*10000+0.5)end end
+local k=a:match("[^%w](%d+%.?%d*)%s*s[^%a]")or a:match("[^%w](%d+%.?%d*)%s*silver[^%a]")
+if k then local d=h(k,0)if d>0 and d<=99999 then return o(d*100+0.5)end end
 return 0
 end
-local function HasWord(padded,words)
-for i=1,#words do if padded:find(words[i],1,true)then return true end end
+local function p(b,a)
+for c=1,#a do if b:find(a[c],1,true)then return true end end
 return false
 end
-local SUMMON_WORDS={" summon "," summons "," summoning "," sum "," sums "," summ "," wuber "}
-local EXCLUDE_WORDS={" tank "," healer "," heal "," dps "," lfg "," boost "," carry "," layer "," have summon "," got summon "}
-local STRONG_SELL_WORDS={" wts "," selling "," offering "," clickers "}
-local WEAK_SELL_WORDS={" 123 "," inv "}
-local BUY_WORDS={" need "," wtb "," lf "," looking "," buying "}
-function Chat.ParseLine(msg,sender)
-local raw=Str(msg,""):lower()
-if raw:find("[wuber eats]",1,true)or not(raw:find("sum",1,true)or raw:find("wuber",1,true))then return nil end
-local text=San(msg,220)
-if text==""then return nil end
-local lower=text:lower()
-local padded=" "..lower:gsub("[%c%p]"," "):gsub("%s+"," ").." "
-if not HasWord(padded,SUMMON_WORDS)or HasWord(padded,EXCLUDE_WORDS)or padded:find(" lf%d+m ")then return nil end
-local who=Clean(sender)
-if who==""then return nil end
-local place=OS.Places.Match(text)
-if not place then return nil end
-local isBuy,isStrong=HasWord(padded,BUY_WORDS),HasWord(padded,STRONG_SELL_WORDS)
-if isBuy and not isStrong then return{kind="demand",sender=who,dest=place.name,destKey=place.key}end
-local price=ExtractPrice(lower)
-if isStrong or HasWord(padded,WEAK_SELL_WORDS)or price>0
-or(not lower:find("?",1,true)and(lower:find("summon to",1,true)or lower:find("sum to",1,true)))then
-return{kind="driver",sender=who,dest=place.name,destKey=place.key,price=price,note=text}
+local D={" summon "," summons "," summoning "," sum "," sums "," summ "," wuber "}
+local E={" tank "," healer "," heal "," dps "," lfg "," boost "," carry "," layer "," have summon "," got summon "}
+local F={" wts "," selling "," offering "," clickers "}
+local G={" 123 "," inv "}
+local H={" need "," wtb "," lf "," looking "," buying "}
+function b.ParseLine(i,n)
+local f=g(i,""):lower()
+if f:find("[wuber eats]",1,true)or not(f:find("sum",1,true)or f:find("wuber",1,true))then return nil end
+local e=k(i,220)
+if e==""then return nil end
+local c=e:lower()
+local b=" "..c:gsub("[%c%p]"," "):gsub("%s+"," ").." "
+if not p(b,D)or p(b,E)or b:find(" lf%d+m ")then return nil end
+local h=l(n)
+if h==""then return nil end
+local d=a.Places.Match(e)
+if not d then return nil end
+local o,j=p(b,H),p(b,F)
+if o and not j then return{kind="demand",sender=h,dest=d.name,destKey=d.key}end
+local m=u(c)
+if j or p(b,G)or m>0
+or(not c:find("?",1,true)and(c:find("summon to",1,true)or c:find("sum to",1,true)))then
+return{kind="driver",sender=h,dest=d.name,destKey=d.key,price=m,note=e}
 end
 return nil
 end
-local function TrySendChat(msg,kind,target,fallback)
-local fn=type(C_ChatInfo)=="table"and IsFn(C_ChatInfo.SendChatMessage)and C_ChatInfo.SendChatMessage or nil
-if fn then
-local ok,res=pcall(fn,msg,kind,nil,target)
-if ok and not IsSec(res)and res~=false then return true end
-if not fallback then return false,"send_failed"end
+local function v(b,c,d,h)
+local a=q(C_ChatInfo)=="table"and f(C_ChatInfo.SendChatMessage)and C_ChatInfo.SendChatMessage or nil
+if a then
+local i,g=j(a,b,c,nil,d)
+if i and not e(g)and g~=false then return true end
+if not h then return false,"send_failed"end
 end
-if IsFn(_G.SendChatMessage)then
-local ok,res=pcall(_G.SendChatMessage,msg,kind,nil,target)
-if ok and not IsSec(res)and res~=false then return true end
+if f(_G.SendChatMessage)then
+local i,g=j(_G.SendChatMessage,b,c,nil,d)
+if i and not e(g)and g~=false then return true end
 return false,"send_failed"
 end
-return false,fn and"send_failed"or"send_unavailable"
+return false,a and"send_failed"or"send_unavailable"
 end
-local function DispatchWhisper(target,text)
-local w,m=Clean(target),San(text,220)
-if w==""or m==""then return false,"invalid"end
-if w:find("-",1,true)and IsFn(OS.CompactTarget)then local ct=OS.CompactTarget(w);if ct~=""then w=ct end end
-if OS.IsTestMode()then OS.Print("[Test Mode] Blocked whisper to "..w..": "..OS.TruncUtf8(m,80));return true,"test_mode"end
-local ok,err=TrySendChat(m,"WHISPER",w,false)
-if ok then stats.tx=stats.tx+1;return true end
-return false,err
+local function w(g,h)
+local b,d=l(g),k(h,220)
+if b==""or d==""then return false,"invalid"end
+if b:find("-",1,true)and f(a.CompactTarget)then local e=a.CompactTarget(b)if e~=""then b=e end end
+if a.IsTestMode()then a.Print("[Test Mode] Blocked whisper to "..b..": "..a.TruncUtf8(d,80))return true,"test_mode"end
+local i,j=v(d,"WHISPER",b,false)
+if i then c.tx=c.tx+1;return true end
+return false,j
 end
-function Chat.SendWhisperSafe(who,text)
-if OS.InCombat()or OS.IsRestricted()then return false,"combat"end
-local w,m=Clean(who),San(text,200)
-if w==""or m==""then return false,"invalid"end
-return DispatchWhisper(w,m)
+function b.SendWhisperSafe(d,e)
+if a.InCombat()or a.IsRestricted()then return false,"combat"end
+local b,c=l(d),k(e,200)
+if b==""or c==""then return false,"invalid"end
+return w(b,c)
 end
-local function IsServicesBaseName(rawName)
-local bases=OS.SERVICES_BASES
-if type(bases)~="table"then return false end
-local s=Str(rawName,""):gsub("^%d+%.%s*","")
-local base=(s:match("^(.-)%s*%-%s*")or s):match("^%s*(.-)%s*$")or""
-return bases[base]==true or bases[base:lower()]==true
+local function x(e)
+local b=a.SERVICES_BASES
+if q(b)~="table"then return false end
+local c=g(e,""):gsub("^%d+%.%s*","")
+local d=(c:match("^(.-)%s*%-%s*")or c):match("^%s*(.-)%s*$")or""
+return b[d]==true or b[d:lower()]==true
 end
-function Chat.TryWhisperBack(who,destKey)
-if OS.IsTestMode()then OS.Print("[Test Mode] Blocked auto-whisper back to "..Clean(who)..".");return false,"test_mode"end
-OS.EnsureDB()
-local dCfg=OS.db.driver or{}
-if not dCfg.whisperBack then return false,"disabled"end
-if not OS.Driver or OS.Driver.state~="open"then return false,"not_open"end
-if OS.Driver.ComputeSeats and OS.Driver.ComputeSeats()<=0 then return false,"full"end
-if OS.InCombat()or OS.IsRestricted()then return false,"combat"end
-if OS.PlayerIsDead and OS.PlayerIsDead()then return false,"dead"end
-if OS.PlayerInInstance and OS.PlayerInInstance()then return false,"instance"end
-if IsFn(IsInRaid)then local okR,inR=pcall(IsInRaid);if okR and not IsSec(inR)and inR then return false,"raid"end end
-local clean,key=Clean(who),Key(who)
-if clean==""or key==""or key==Key(OS.PlayerName())then return false,"self"end
-if OS.Driver.rosterKeys and OS.Driver.rosterKeys[key]then return false,"in_group"end
-local myDest,myKey=OS.Places.Normalize(dCfg.dest or"")
-if myKey==""or destKey~=myKey then return false,"dest_mismatch"end
-if hostRef and hostRef.HasStructuredDriver(key)then return false,"driver"end
-local nowE,kept=OS.Epoch(),{}
-for pk,ts in pairs(repliedAt)do if(nowE-ts)>=WHISPER_PLAYER_COOLDOWN then repliedAt[pk]=nil end end
-if repliedAt[key]and(nowE-repliedAt[key])<WHISPER_PLAYER_COOLDOWN then return false,"player_cd"end
-for i=1,#whisperSentTimes do if(nowE-whisperSentTimes[i])<WHISPER_PLAYER_COOLDOWN then kept[#kept+1]=whisperSentTimes[i]end end
-whisperSentTimes=kept
-if#whisperSentTimes>=WHISPER_HOURLY_MAX then return false,"hourly_cap"end
-if#whisperSentTimes>0 and(nowE-whisperSentTimes[#whisperSentTimes])<WHISPER_GLOBAL_GAP then return false,"gap"end
-local kw=San(dCfg.whisperKeyword or"summon",20)
-if kw==""then kw="summon"end
-local msg=myDest.." summon ("..OS.FormatMoney(dCfg.price or 0,dCfg.acceptQuickRides and"Free"or nil)..") - whisper \""..kw.."\" for an invite!"
-local ok,err=DispatchWhisper(clean,msg)
-if not ok then return false,err end
-repliedAt[key],whisperSentTimes[#whisperSentTimes+1]=nowE,nowE
-return true,msg
+function b.TryWhisperBack(n,C)
+if a.IsTestMode()then a.Print("[Test Mode] Blocked auto-whisper back to "..l(n)..".")return false,"test_mode"end
+a.EnsureDB()
+local c=a.db.driver or{}
+if not c.whisperBack then return false,"disabled"end
+if not a.Driver or a.Driver.state~="open"then return false,"not_open"end
+if a.Driver.ComputeSeats and a.Driver.ComputeSeats()<=0 then return false,"full"end
+if a.InCombat()or a.IsRestricted()then return false,"combat"end
+if a.PlayerIsDead and a.PlayerIsDead()then return false,"dead"end
+if a.PlayerInInstance and a.PlayerInInstance()then return false,"instance"end
+if f(IsInRaid)then local D,q=j(IsInRaid)if D and not e(q)and q then return false,"raid"end end
+local t,b=l(n),r(n)
+if t==""or b==""or b==r(a.PlayerName())then return false,"self"end
+if a.Driver.rosterKeys and a.Driver.rosterKeys[b]then return false,"in_group"end
+local E,u=a.Places.Normalize(c.dest or"")
+if u==""or C~=u then return false,"dest_mismatch"end
+if i and i.HasStructuredDriver(b)then return false,"driver"end
+local g,o=a.Epoch(),{}
+for q,D in z(m)do if(g-D)>=s then m[q]=nil end end
+if m[b]and(g-m[b])<s then return false,"player_cd"end
+for q=1,#d do if(g-d[q])<s then o[#o+1]=d[q]end end
+d=o
+if#d>=B then return false,"hourly_cap"end
+if#d>0 and(g-d[#d])<A then return false,"gap"end
+local p=k(c.whisperKeyword or"summon",20)
+if p==""then p="summon"end
+local v,x=a.DEFAULTS.driver.whisperBackText,k(c.whisperBackText,180)
+local y={dest=E,price=a.FormatMoney(c.price or 0,c.acceptQuickRides and"Free"or nil),kw=p,driver=a.PlayerName()}
+local h=a.FormatTemplate(x~=""and x or v,y,200)
+if h==""then h=a.FormatTemplate(v,y,200)end
+local F,G=w(t,h)
+if not F then return false,G end
+m[b],d[#d+1]=g,g
+return true,h
 end
-function Chat.ResetWhisperBackLimits()repliedAt,whisperSentTimes={},{}end
-function Chat.HandleChatEvent(event,text,sender,_,channelName,_,_,_,_,channelBaseName)
-if OS.IsTestMode()or not hostRef or not hostRef.IsEnabled(Chat.id)or Str(event,"")=="CHAT_MSG_WHISPER"then return end
-if IsSec(text)or IsSec(sender)then stats.dropped=stats.dropped+1;return end
-local parsed=Chat.ParseLine(text,sender)
-if not parsed then return end
-local isBuy=parsed.kind=="demand"
-if OS.Block and OS.Block.IsBlocked(sender,isBuy and"rider"or"driver")then return end
-stats.rx=stats.rx+1
-OS.EnsureDB()
-OS.db.stats.chatAdsSeen=(OS.db.stats.chatAdsSeen or 0)+1
-if Str(event,"")=="CHAT_MSG_CHANNEL"then
-local cr=(not IsSec(channelBaseName)and Str(channelBaseName,"")~="")and channelBaseName or channelName
-if not IsSec(cr)and IsServicesBaseName(cr)then
-if OS.NoteChanAct and not OS.IsSelf(sender)then OS.NoteChanAct(Chat.id,Chat.ActiveChannelName(),isBuy and"r"or"d",Key(sender))end
-if isBuy then Chat.TryWhisperBack(sender,parsed.destKey)end
+function b.ResetWhisperBackLimits()m,d={},{}end
+function b.HandleChatEvent(k,l,f,_,n,_,_,_,_,h)
+if a.IsTestMode()or not i or not i.IsEnabled(b.id)or g(k,"")=="CHAT_MSG_WHISPER"then return end
+if e(l)or e(f)then c.dropped=c.dropped+1;return end
+local d=b.ParseLine(l,f)
+if not d then return end
+local j=d.kind=="demand"
+if a.Block and a.Block.IsBlocked(f,j and"rider"or"driver")then return end
+c.rx=c.rx+1
+a.EnsureDB()
+a.db.stats.chatAdsSeen=(a.db.stats.chatAdsSeen or 0)+1
+if g(k,"")=="CHAT_MSG_CHANNEL"then
+local m=(not e(h)and g(h,"")~="")and h or n
+if not e(m)and x(m)then
+if a.NoteChanAct and not a.IsSelf(f)then a.NoteChanAct(b.id,b.ActiveChannelName(),j and"r"or"d",r(f))end
+if j then b.TryWhisperBack(f,d.destKey)end
 end
 end
-if parsed.kind=="driver"then
-hostRef.ReportDriver(Chat.id,{
-name=parsed.sender,rawName=OS.FullName(sender),dest=parsed.dest,price=parsed.price,
-state="open",seats=nil,queue=0,faction=OS.PlayerFaction(),note=parsed.note,readOnly=true,
+if d.kind=="driver"then
+i.ReportDriver(b.id,{
+name=d.sender,rawName=a.FullName(f),dest=d.dest,price=d.price,
+state="open",seats=nil,queue=0,faction=a.PlayerFaction(),note=d.note,readOnly=true
 })
 end
 end
-function Chat.OpenWhisper(name,dest)
-local clean=Clean(name)
-if clean==""then return false end
-local tgt=OS.CompactTarget(name)or clean
-if tgt==""then tgt=clean end
-local sTgt=OS.CompactTarget(name,true)or""
-if sTgt==""then sTgt=tgt end
-local dTxt=San(dest or"",40)
-local text="/w "..sTgt.." "..(dTxt~=""and("Hi, summon to "..dTxt.."?")or"Hi, summon available?")
-if OS.IsTestMode()then OS.Print("[Test Mode] Blocked OpenWhisper: "..text);return true,text end
-if IsFn(ChatFrame_SendTell)and pcall(ChatFrame_SendTell,tgt)then return true,text end
-if IsFn(ChatFrame_OpenChat)then pcall(ChatFrame_OpenChat,text)end
-return true,text
+function b.OpenWhisper(d,i)
+local e=l(d)
+if e==""then return false end
+local c=a.CompactTarget(d)or e
+if c==""then c=e end
+local g=a.CompactTarget(d,true)or""
+if g==""then g=c end
+local h=k(i or"",40)
+local b="/w "..g.." "..(h~=""and("Hi, summon to "..h.."?")or"Hi, summon available?")
+if a.IsTestMode()then a.Print("[Test Mode] Blocked OpenWhisper: "..b)return true,b end
+if f(ChatFrame_SendTell)and j(ChatFrame_SendTell,c)then return true,b end
+if f(ChatFrame_OpenChat)then j(ChatFrame_OpenChat,b)end
+return true,b
 end
-function Chat.ServicesCooldownRemaining()
-OS.EnsureDB()
-local cd=max(300,floor(Num(OS.db.driver and OS.db.driver.adCooldown,900)))
-local lastAt,nowE=floor(Num(OS.db.stats and OS.db.stats.lastServicesPostAt,0)),OS.Epoch()
-return(lastAt>0 and nowE>=lastAt and(nowE-lastAt)<cd)and(cd-(nowE-lastAt))or 0
+function b.ServicesCooldownRemaining()
+a.EnsureDB()
+local d=y(300,o(h(a.db.driver and a.db.driver.adCooldown,900)))
+local b,c=o(h(a.db.stats and a.db.stats.lastServicesPostAt,0)),a.Epoch()
+return(b>0 and c>=b and(c-b)<d)and(d-(c-b))or 0
 end
-function Chat.PostServicesAd(adText,channelIdOverride)
-if OS.IsTestMode()then OS.Print("[Test Mode] Blocked /Services ad post (no chat traffic sent).");return false,"test_mode"end
-OS.EnsureDB()
-local restricted,reason=OS.IsRestricted()
-if restricted then return false,reason or"restricted"end
-local dCfg=OS.db.driver or{}
-local tpl=(adText~=nil and Str(adText,"")~="")and adText or dCfg.adText or"WTS Summon to {dest} - {price} (OpenSummons)"
-local sh=(OS.Driver and IsFn(OS.Driver.GetShift))and OS.Driver.GetShift()or{}
-local sp=sh.price~=nil and sh.price or dCfg.price or 0
-local msg=OS.FormatTemplate(tpl,{
-dest=sh.dest or dCfg.dest or"",price=(sp==0 and dCfg.acceptQuickRides)and"Free"or sp,driver=OS.PlayerName(),
+function b.PostServicesAd(l,r)
+if a.IsTestMode()then a.Print("[Test Mode] Blocked /Services ad post (no chat traffic sent).")return false,"test_mode"end
+a.EnsureDB()
+local w,y=a.IsRestricted()
+if w then return false,y or"restricted"end
+local i=a.db.driver or{}
+local z=(l~=nil and g(l,"")~="")and l or i.adText or"WTS Summon to {dest} - {price} (OpenSummons)"
+local m=(a.Driver and f(a.Driver.GetShift))and a.Driver.GetShift()or{}
+local s=m.price~=nil and m.price or i.price or 0
+local n=k(i.whisperKeyword or"summon",20)
+if n==""then n="summon"end
+local o=a.FormatTemplate(z,{
+dest=m.dest or i.dest or"",price=(s==0 and i.acceptQuickRides)and"Free"or s,driver=a.PlayerName(),kw=n
 },200)
-if msg==""then return false,"empty"end
-local cid,cname=0,""
-if channelIdOverride~=nil then
-if IsFn(GetChannelName)then
-local ok,id,name=pcall(GetChannelName,channelIdOverride)
-if ok and not IsSec(id)and not IsSec(name)and Num(id,0)>0 then cid,cname=Num(id,0),Str(name,"")end
+if o==""then return false,"empty"end
+local d,p=0,""
+if r~=nil then
+if f(GetChannelName)then
+local A,q,t=j(GetChannelName,r)
+if A and not e(q)and not e(t)and h(q,0)>0 then d,p=h(q,0),g(t,"")end
 end
-else cid,cname=OS.GetChannelIdBySubstr("services")end
-if cid<=0 or not IsServicesBaseName(cname)then return false,"services_only"end
-local rem=Chat.ServicesCooldownRemaining()
-if rem>0 then return false,"cooldown",rem end
-if TrySendChat(msg,"CHANNEL",cid,true)then
-stats.tx=stats.tx+1
-OS.db.stats.servicesPosts=(OS.db.stats.servicesPosts or 0)+1
-OS.db.stats.lastServicesPostAt=OS.Epoch()
-return true,cid
+else d,p=a.GetChannelIdBySubstr("services")end
+if d<=0 or not x(p)then return false,"services_only"end
+local u=b.ServicesCooldownRemaining()
+if u>0 then return false,"cooldown",u end
+if v(o,"CHANNEL",d,true)then
+c.tx=c.tx+1
+a.db.stats.servicesPosts=(a.db.stats.servicesPosts or 0)+1
+a.db.stats.lastServicesPostAt=a.Epoch()
+return true,d
 end
-if IsFn(ChatFrame_OpenChat)and pcall(ChatFrame_OpenChat,"/"..tostring(cid).." "..msg)then return true,cid,"chatbox"end
+if f(ChatFrame_OpenChat)and j(ChatFrame_OpenChat,"/"..tostring(d).." "..o)then return true,d,"chatbox"end
 return false,"send_unavailable"
 end
-Chat.ExtractPrice=ExtractPrice
-OS.RegisterEvent("CHAT_MSG_CHANNEL",Chat.HandleChatEvent)
-OS.RegisterEvent("CHAT_MSG_SAY",Chat.HandleChatEvent)
-OS.RegisterEvent("CHAT_MSG_YELL",Chat.HandleChatEvent)
-OS.AdapterHost.Register(Chat)
+b.ExtractPrice=u
+a.RegisterEvent("CHAT_MSG_CHANNEL",b.HandleChatEvent)
+a.RegisterEvent("CHAT_MSG_SAY",b.HandleChatEvent)
+a.RegisterEvent("CHAT_MSG_YELL",b.HandleChatEvent)
+a.AdapterHost.Register(b)

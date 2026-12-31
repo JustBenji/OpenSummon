@@ -1,450 +1,450 @@
-local _,OS=...
-local st={rx=0,tx=0,dropped=0}
-local Su={id="sumunion",label="Summoners Union (SUMUNION)",prefix="SUMUNION",enabledDefault=true,readOnly=false,supportsQuickRide=false,stats=st}
-local floor,max,type,pcall,pairs,ipairs,tostring,trem,tins=math.floor,math.max,type,pcall,pairs,ipairs,tostring,table.remove,table.insert
-local Str,OptNum,Key,IsSec,Now,Fac,After,RegEv,Tm,Rs=OS.Str,OS.OptNum,OS.Key,OS.IsSecret,OS.Now,OS.PlayerFaction,OS.After,OS.RegisterEvent,OS.IsTestMode,OS.IsRestricted
-local CH,CHL="SummonersUnion","summonersunion"
-local REF={WRONG_PASSWORD=600,CHANNEL_PASSWORD_REQUEST=600,CHANNEL_FULL=600,BANNED=600,THROTTLED=30,NOT_ALLOWED_IN_CHANNEL=600,MUTED=300,NO_CHAT_PERMISSION=300,INVALID_NAME=600}
-local host,lFac,lst,lPay,lAdv,lTx,lSentPay,lSentAt,lSentN=nil,"",false,nil,-30,-10,nil,-999,0
-local txW,wQ,pSl,pLv,tP,tA={},{},nil,false,nil,nil
-local eAt,oAt,pJ,lDf,lSt,tLJ,tLS=0,0,false,false,false,nil,nil
-local rRsn,rTil,cap,man,tsuC=nil,0,false,false,false
-local reqW,lastReq,pendReq,okId,okTgt,rxRaw,rxAdv,rxReq,rxReqW,seenKeys={},{},{},{},{},{},{},{},{},{}
-local function Fn(v)return type(v)=="function"end
-local function Tbl(v)return type(v)=="table"end
-local function IsS(v)return type(v)=="string"end
-local function Safe(f,a)
-if not Fn(f)then return nil end
-local ok,v
-if a~=nil then ok,v=pcall(f,a)else ok,v=pcall(f)end
-return(ok and not IsSec(v))and v or nil
+local _,a=...
+local l={rx=0,tx=0,dropped=0}
+local b={id="sumunion",label="Summoners Union (SUMUNION)",prefix="SUMUNION",enabledDefault=true,readOnly=false,supportsQuickRide=false,stats=l}
+local T,as,M,aN,a0,aC,aO,at,aP=math.floor,math.max,type,pcall,pairs,ipairs,tostring,table.remove,table.insert
+local y,U,aQ,F,o,ag,au,q,f,z=a.Str,a.OptNum,a.Key,a.IsSecret,a.Now,a.PlayerFaction,a.After,a.RegisterEvent,a.IsTestMode,a.IsRestricted
+local r,ah="SummonersUnion","summonersunion"
+local a1={WRONG_PASSWORD=600,CHANNEL_PASSWORD_REQUEST=600,CHANNEL_FULL=600,BANNED=600,THROTTLED=30,NOT_ALLOWED_IN_CHANNEL=600,MUTED=300,NO_CHAT_PERMISSION=300,INVALID_NAME=600}
+local i,aD,m,G,A,av,aE,aw,ai=nil,"",false,nil,-30,-10,nil,-999,0
+local p,d,c,h,s,g={},{},nil,false,nil,nil
+local aj,ak,w,B,N,O,P=0,0,false,false,false,nil,nil
+local C,D,V,x,t=nil,0,false,false,false
+local al,aF,W,X,Y,aR,aS,ax,am,E={},{},{},{},{},{},{},{},{},{}
+local function H(a)return M(a)=="function"end
+local function Z(a)return M(a)=="table"end
+local function aa(a)return M(a)=="string"end
+local function ab(b,d)
+if not H(b)then return nil end
+local c,a
+if d~=nil then c,a=aN(b,d)else c,a=aN(b)end
+return(c and not F(a))and a or nil
 end
-local function On()return host and host.IsEnabled(Su.id)or false end
-local function Bcast()return OS.Driver and Fn(OS.Driver.IsBroadcasting)and OS.Driver.IsBroadcasting()or false end
-local function Drp()st.dropped=st.dropped+1 end
-local function EN()OS.Emit("NETWORKS_CHANGED")end
-local function ClrT(t)if t and Fn(t.Cancel)then t.Cancel()end return nil end
-local function Trim(s)return s:match("^%s*(.-)%s*$")or""end
-local function Cid()return OS.GetChannelIdByName(CH)end
-local function Blk(w,r)return OS.Block and OS.Block.IsBlocked(w,r or"any")or false end
-local function ClnCh(s)return Trim(Str(s,""):gsub("^%d+%.%s*","")):lower()end
-local function RKey(s)local k=Key(s);return k~=""and(k:gsub("%s+","-"):gsub("%-$",""))or""end
-local function ClnAsc(v,lim)
-local s=Str(v,"");if s==""then return""end
-s=Trim(s:gsub("\226\128[\152\153]","'"):gsub("\226\128[\147\148]","-"):gsub("[~|^]"," "):gsub("[^\32-\126]"," "):gsub("%s+"," "))
-return(lim and#s>lim)and Trim(s:sub(1,lim))or s
+local function j()return i and i.IsEnabled(b.id)or false end
+local function an()return a.Driver and H(a.Driver.IsBroadcasting)and a.Driver.IsBroadcasting()or false end
+local function e()l.dropped=l.dropped+1 end
+local function n()a.Emit("NETWORKS_CHANGED")end
+local function k(a)if a and H(a.Cancel)then a.Cancel()end return nil end
+local function aG(a)return a:match("^%s*(.-)%s*$")or""end
+local function u()return a.GetChannelIdByName(r)end
+local function ao(b,c)return a.Block and a.Block.IsBlocked(b,c or"any")or false end
+local function aH(a)return aG(y(a,""):gsub("^%d+%.%s*","")):lower()end
+local function ac(b)local a=aQ(b)return a~=""and(a:gsub("%s+","-"):gsub("%-$",""))or""end
+local function Q(c,b)
+local a=y(c,"")if a==""then return""end
+a=aG(a:gsub("\226\128[\152\153]","'"):gsub("\226\128[\147\148]","-"):gsub("[~|^]"," "):gsub("[^\32-\126]"," "):gsub("%s+"," "))
+return(b and#a>b)and aG(a:sub(1,b))or a
 end
-local function IsTSU()return Safe((Tbl(C_AddOns)and C_AddOns.IsAddOnLoaded)or IsAddOnLoaded,"TheSummonersUnion")==true end
-local function LeaveSafe()if not Tm()and not IsTSU()and Cid()>0 then OS.LeaveChan(CH)end end
-local function HideCh()OS.HideAddonChannel(CH)end
-local HidePw=OS.HidePwd
-local function PruneW(a,w,now)
-local k={};for i=1,#a do local t=a[i];if now>=t and(now-t)<w then k[#k+1]=t end end;return k
+local function ad()return ab((Z(C_AddOns)and C_AddOns.IsAddOnLoaded)or IsAddOnLoaded,"TheSummonersUnion")==true end
+local function ap()if not f()and not ad()and u()>0 then a.LeaveChan(r)end end
+local function ay()a.HideAddonChannel(r)end
+local aT=a.HidePwd
+local function ae(c,e,d)
+local a={}for f=1,#c do local b=c[f]if d>=b and(d-b)<e then a[#a+1]=b end end;return a
 end
-local capNMap={}
-local function ResetMap(t)capNMap[t]=nil;return{}end
-local function PutCap(t,k,v,ttl,now)
-if t[k]==nil then
-local n=(capNMap[t]or 0)+1
-if n>=250 then
-local c,ok,ot=0,nil,nil
-for ek,ev in pairs(t)do
-local ts=Tbl(ev)and ev.ts or ev
-if type(ts)~="number"or now<ts or(now-ts)>=ttl then t[ek]=nil
-else c=c+1;if not ot or ts<ot then ot,ok=ts,ek end end
+local aI={}
+local function aJ(a)aI[a]=nil;return{}end
+local function I(a,h,k,l,i)
+if a[h]==nil then
+local d=(aI[a]or 0)+1
+if d>=250 then
+local b,e,f=0,nil,nil
+for j,g in a0(a)do
+local c=Z(g)and g.ts or g
+if M(c)~="number"or i<c or(i-c)>=l then a[j]=nil
+else b=b+1;if not f or c<f then f,e=c,j end end
 end
-if c>=250 and ok then t[ok]=nil;c=c-1 end
-n=c+1
+if b>=250 and e then a[e]=nil;b=b-1 end
+d=b+1
 end
-capNMap[t]=n
+aI[a]=d
 end
-t[k]=v
+a[h]=k
 end
-local function WhTgt(t)
-local cl=OS.CleanName(t);if cl==""then return"",""end
-if cl:find("-",1,true)and Fn(OS.CompactTarget)then local ct=OS.CompactTarget(cl);if ct~=""then cl=ct end end
-return cl,RKey(t)
+local function aU(c)
+local b=a.CleanName(c)if b==""then return"",""end
+if b:find("-",1,true)and H(a.CompactTarget)then local d=a.CompactTarget(b)if d~=""then b=d end end
+return b,ac(c)
 end
-local function ClrLJ()pJ,lDf,tLJ,tLS=false,false,ClrT(tLJ),ClrT(tLS)end
-local function ClrRef()rRsn,rTil,cap,man=nil,0,false,false end
-Su.ClearRefusal,Su.ActiveChannelName=ClrRef,function()return CH end
-function Su.ResetReachProofs()eAt,oAt=0,0 end
-function Su.NeedsManualJoin()return man==true and Cid()<=0 end
-local function IsRef()
-if cap then return true,rRsn or"CHANNEL_FULL"end
-if rTil>0 then if Now()<rTil then return true,rRsn or"refused"end;rRsn,rTil=nil,0 end
+local function J()w,B,O,P=false,false,k(O),k(P)end
+local function R()C,D,V,x=nil,0,false,false end
+b.ClearRefusal,b.ActiveChannelName=R,function()return r end
+function b.ResetReachProofs()aj,ak=0,0 end
+function b.NeedsManualJoin()return x==true and u()<=0 end
+local function aV()
+if V then return true,C or"CHANNEL_FULL"end
+if D>0 then if o()<D then return true,C or"refused"end;C,D=nil,0 end
 return false,nil
 end
-local function IsLoginChanReady()
-if not Fn(GetChannelName)then return true end
-local id1,id2=Safe(GetChannelName,1),Safe(GetChannelName,2)
-return type(id1)=="number"and id1>0 and type(id2)=="number"and id2>0
+local function aW()
+if not H(GetChannelName)then return true end
+local a,b=ab(GetChannelName,1),ab(GetChannelName,2)
+return M(a)=="number"and a>0 and M(b)=="number"and b>0
 end
-local TryJoin,SyncAdv,Drain,RstFac
-local function FinLJ()if lDf then lDf,lSt,tLJ,tLS=false,true,ClrT(tLJ),ClrT(tLS);if TryJoin()>0 then EN()end end end
-local function MarkCap(clmp)cap,rRsn,rTil=true,"CHANNEL_FULL",Now()+600;if clmp then OS.NoteChannelCapHit()end;EN()end
-TryJoin=function()
-if Tm()or not On()then ClrLJ();return 0,"disabled"end
-local f=Fac();if f~="A"and f~="H"then pJ=true;return 0,"no_faction"end
-RstFac()
-local c=Cid();if c>0 then ClrLJ();ClrRef();lSt=true;HideCh();return c end
-if man then return 0,"manual_join"end
-local rf,rs=IsRef();if rf then return 0,rs end
-if lDf or(not lSt and not IsLoginChanReady())then
-pJ,lDf=true,true
-if not tLJ then tLJ=After(8,function()tLJ=nil;FinLJ()end)end
+local K,v,S,aq
+local function aX()if B then B,N,O,P=false,true,k(O),k(P)if K()>0 then n()end end end
+local function aK(b)V,C,D=true,"CHANNEL_FULL",o()+600;if b then a.NoteChannelCapHit()end;n()end
+K=function()
+if f()or not j()then J()return 0,"disabled"end
+local c=ag()if c~="A"and c~="H"then w=true;return 0,"no_faction"end
+aq()
+local d=u()if d>0 then J()R()N=true;ay()return d end
+if x then return 0,"manual_join"end
+local g,h=aV()if g then return 0,h end
+if B or(not N and not aW())then
+w,B=true,true
+if not O then O=au(8,function()O=nil;aX()end)end
 return 0,"login_deferred"
 end
-local inI,it=OS.PlayerInInstance()
-if Rs()or(inI and(it=="pvp"or it=="arena"))then pJ=true;return 0,"restricted"end
-local j,je=OS.JoinChan(CH)
-if j and j>0 then ClrLJ();ClrRef();lSt=true;HideCh();return j end
-if je=="channel_cap"then MarkCap(false);return 0,"channel_cap"end
-pJ=true;return 0
+local i,e=a.PlayerInInstance()
+if z()or(i and(e=="pvp"or e=="arena"))then w=true;return 0,"restricted"end
+local b,k=a.JoinChan(r)
+if b and b>0 then J()R()N=true;ay()return b end
+if k=="channel_cap"then aK(false)return 0,"channel_cap"end
+w=true;return 0
 end
-local function TxNow(m,d,tgt,now)
-if not IsS(m)or#m==0 or#m>255 or not(d=="CHANNEL"and(m=="1~S~off"or m:sub(1,7)=="1~S~on~")or(d=="WHISPER"and(m=="1~S~ok"or m:sub(1,8)=="1~S~req~")))then return false,"wire_blocked"end
-local ok,err=OS.SendAddonMsg(Su.prefix,m,d,tgt)
-if ok then lTx,txW[#txW+1],st.tx=now,now,st.tx+1 end
-return ok,err
+local function aL(c,d,g,e)
+if not aa(c)or#c==0 or#c>255 or not(d=="CHANNEL"and(c=="1~S~off"or c:sub(1,7)=="1~S~on~")or(d=="WHISPER"and(c=="1~S~ok"or c:sub(1,8)=="1~S~req~")))then return false,"wire_blocked"end
+local f,h=a.SendAddonMsg(b.prefix,c,d,g)
+if f then av,p[#p+1],l.tx=e,e,l.tx+1 end
+return f,h
 end
-local function TxLim()if IsTSU()then return 8,1.5 end;return 19,1.2 end
-local function SchedP(d)if not tP then local _,gap=TxLim();tP=After(max(0.05,OS.Num(d,gap)),function()tP=nil;Drain()end)end end
-local function EnqWh(k,m,tgt,rid)
-for i=1,#wQ do if wQ[i].k==k then wQ[i].m,wQ[i].t,wQ[i].tr,wQ[i].rid=m,tgt,0,rid;return true end end
-if#wQ>=12 then return false end
-wQ[#wQ+1]={k=k,m=m,t=tgt,tr=0,rid=rid};return true
+local function ar()if ad()then return 8,1.5 end;return 19,1.2 end
+local function L(b)if not s then local _,c=ar()s=au(as(0.05,a.Num(b,c)),function()s=nil;S()end)end end
+local function aY(b,c,e,f)
+for a=1,#d do if d[a].k==b then d[a].m,d[a].t,d[a].tr,d[a].rid=c,e,0,f;return true end end
+if#d>=12 then return false end
+d[#d+1]={k=b,m=c,t=e,tr=0,rid=f}return true
 end
-function Su.CancelPendingOk(a,b)
-local tk=RKey(a==Su and b or a);if tk==""then return false end
-local key,hit="ok:"..tk,false
-for i=#wQ,1,-1 do
-if wQ[i].k==key then
-local r=wQ[i].rid;if r and r~=""then okId[r]=nil end
-trem(wQ,i);hit=true
+function b.CancelPendingOk(g,h)
+local a=ac(g==b and h or g)if a==""then return false end
+local i,c="ok:"..a,false
+for e=#d,1,-1 do
+if d[e].k==i then
+local f=d[e].rid;if f and f~=""then X[f]=nil end
+at(d,e)c=true
 end
 end
-if hit then okTgt[tk]=nil end
-return hit
+if c then Y[a]=nil end
+return c
 end
-function Su.CancelPendingReq(a,b)
-local tk=RKey(a==Su and b or a);if tk==""then return false end
-local key,hit="req:"..tk,false
-for i=#wQ,1,-1 do if wQ[i].k==key then trem(wQ,i);hit=true end end
-pendReq[tk]=nil;if hit then lastReq[tk]=nil end;return hit
+function b.CancelPendingReq(e,g)
+local a=ac(e==b and g or e)if a==""then return false end
+local h,c="req:"..a,false
+for f=#d,1,-1 do if d[f].k==h then at(d,f)c=true end end
+W[a]=nil;if c then aF[a]=nil end;return c
 end
-Drain=function()
-tP=ClrT(tP)
-if Tm()then wQ,pSl,pLv={},nil,false;return 0 end
-if not On()then wQ={}end
-if pSl and pSl.on and(not On()or not Bcast())then pSl=nil end
-if#wQ==0 and not pSl then if pLv then pLv=false;LeaveSafe()end;return 0 end
-if Rs()then SchedP(1);return 0 end
-local now,capN,gap=Now(),TxLim();txW=PruneW(txW,60,now)
-if#txW>=capN then SchedP(max(0.5,(txW[1]+60)-now));return 0 end
-if(now-lTx)<gap then SchedP(gap-(now-lTx));return 0 end
-local isW,it=#wQ>0,nil
-if isW then it=trem(wQ,1)else it,pSl=pSl,nil end
-local d,tgt=isW and"WHISPER"or"CHANNEL",isW and it.t or Cid()
-if not isW and tgt<=0 then pLv=false;return 0 end
-local ok,err=TxNow(it.m,d,tgt,now)
-if ok then
-if not isW and it.on then lst,lPay,lAdv,lSentPay,lSentAt,lSentN=true,it.m,now,it.m,now,1 end
-if#wQ>0 or pSl then SchedP(gap)elseif pLv and(isW or not it.on)then pLv=false;LeaveSafe()end
+S=function()
+s=k(s)
+if f()then d,c,h={},nil,false;return 0 end
+if not j()then d={}end
+if c and c.on and(not j()or not an())then c=nil end
+if#d==0 and not c then if h then h=false;ap()end;return 0 end
+if z()then L(1)return 0 end
+local e,n,g=o(),ar()p=ae(p,60,e)
+if#p>=n then L(as(0.5,(p[1]+60)-e))return 0 end
+if(e-av)<g then L(g-(e-av))return 0 end
+local b,a=#d>0,nil
+if b then a=at(d,1)else a,c=c,nil end
+local q,i=b and"WHISPER"or"CHANNEL",b and a.t or u()
+if not b and i<=0 then h=false;return 0 end
+local r,l=aL(a.m,q,i,e)
+if r then
+if not b and a.on then m,G,A,aE,aw,ai=true,a.m,e,a.m,e,1 end
+if#d>0 or c then L(g)elseif h and(b or not a.on)then h=false;ap()end
 return 1
-elseif err=="throttle"then
-lTx=now+2
-if it.tr<2 then it.tr=it.tr+1;if isW then tins(wQ,1,it)elseif not pSl then pSl=it end end
-if#wQ>0 or pSl then SchedP(2+gap)elseif pLv then pLv=false;LeaveSafe()end
-elseif err=="restricted"then if isW then tins(wQ,1,it)elseif not pSl then pSl=it end;SchedP(1)
-elseif isW and(#wQ>0 or pSl)then SchedP(0.05)
-elseif not isW and not it.on and pLv then pLv=false;LeaveSafe()end
+elseif l=="throttle"then
+av=e+2
+if a.tr<2 then a.tr=a.tr+1;if b then aP(d,1,a)elseif not c then c=a end end
+if#d>0 or c then L(2+g)elseif h then h=false;ap()end
+elseif l=="restricted"then if b then aP(d,1,a)elseif not c then c=a end;L(1)
+elseif b and(#d>0 or c)then L(0.05)
+elseif not b and not a.on and h then h=false;ap()end
 return 0
 end
-local function SendOffOnce(isLo,lv)
-tA=ClrT(tA);local po=pSl~=nil and not pSl.on
-if not lst then
-if not po then pSl=nil end
-if lv then if po and not isLo then if not IsTSU()then pLv=true end;local _,gap=TxLim();SchedP(gap)else pLv=false;LeaveSafe()end end
+local function az(b,d)
+g=k(g)local e=c~=nil and not c.on
+if not m then
+if not e then c=nil end
+if d then if e and not b then if not ad()then h=true end;local _,j=ar()L(j)else h=false;ap()end end
 return false,"not_listed"
 end
-local now=Now();lst,lPay,lAdv,pSl=false,nil,now,nil
-if Tm()then pLv=false;return true,"test_mode"end
-local c=Cid();if c<=0 then pLv=false;return false,"no_channel"end
-if isLo then
-local capN=TxLim();txW=PruneW(txW,60,now)
-if Rs()or#txW>=capN then return false,Rs()and"restricted"or"tx_cap"end
-local ok,err=TxNow("1~S~off","CHANNEL",c,now);return ok,ok and 1 or err
+local a=o()m,G,A,c=false,nil,a,nil
+if f()then h=false;return true,"test_mode"end
+local i=u()if i<=0 then h=false;return false,"no_channel"end
+if b then
+local l=ar()p=ae(p,60,a)
+if z()or#p>=l then return false,z()and"restricted"or"tx_cap"end
+local j,n=aL("1~S~off","CHANNEL",i,a)return j,j and 1 or n
 end
-pSl={m="1~S~off",on=false,tr=0}
-if lv and not IsTSU()then pLv=true end
-return true,Drain()
+c={m="1~S~off",on=false,tr=0}
+if d and not ad()then h=true end
+return true,S()
 end
-RstFac=function()
-local f=Fac()
-if lFac~=f then
-local had=lFac~="";lFac=f
-if had then
-lst,lPay,lSentPay,lSentAt,lSentN,pSl,wQ,pLv,tsuC,tA,tP=false,nil,nil,-999,0,nil,{},false,false,ClrT(tA),ClrT(tP)
-pendReq,seenKeys=ResetMap(pendReq),ResetMap(seenKeys)
-Su.ResetReachProofs()
-if host and Fn(host.ClearAdapterSightings)then host.ClearAdapterSightings(Su.id)end
+aq=function()
+local a=ag()
+if aD~=a then
+local e=aD~=""aD=a
+if e then
+m,G,aE,aw,ai,c,d,h,t,g,s=false,nil,nil,-999,0,nil,{},false,false,k(g),k(s)
+W,E=aJ(W),aJ(E)
+b.ResetReachProofs()
+if i and H(i.ClearAdapterSightings)then i.ClearAdapterSightings(b.id)end
 end
 end
 end
-function Su.ClearPending()wQ,pSl,pLv,tP,tA={},nil,false,ClrT(tP),ClrT(tA);ClrLJ()end
-function Su:Init(h)host=h;OS.RegisterPrefix(Su.prefix)end
-function Su:SetEnabled(on)
-if on then
-OS.RegisterPrefix(Su.prefix);OS.CancelPendingLeave(CH)
-pLv,tsuC=false,false;if pSl and not pSl.on then pSl=nil end;ClrRef();TryJoin()
-if Bcast()and Cid()>0 then SyncAdv()end
-else ClrLJ();wQ,tsuC,seenKeys={},false,ResetMap(seenKeys);Su.ResetReachProofs();SendOffOnce(false,true)end
+function b.ClearPending()d,c,h,s,g={},nil,false,k(s),k(g)J()end
+function b:Init(c)i=c;a.RegisterPrefix(b.prefix)end
+function b:SetEnabled(e)
+if e then
+a.RegisterPrefix(b.prefix)a.CancelPendingLeave(r)
+h,t=false,false;if c and not c.on then c=nil end;R()K()
+if an()and u()>0 then v()end
+else J()d,t,E={},false,aJ(E)b.ResetReachProofs()az(false,true)end
 end
-local function ArmAdv(w)if not tA then tA=After(max(0.1,w),function()tA=nil;SyncAdv()end)end end
-function Su:BroadcastShift(sh)
-if not On()then return false,"disabled"end
-if Tm()then return true,"test_mode"end
-RstFac();if tsuC then return false,"tsu_conflict"end
-if not Tbl(sh)then return false,"invalid"end
-local f,cls,lvl=Fac(),OS.PlayerClassAndLevel()
-local rp=sh.price
-local pr=(not IsSec(rp)and(type(rp)=="number"or(IsS(rp)and rp:find("^%d+$")~=nil)))and OptNum(rp)or nil
-local bst,sn=Str(sh.state,""):lower(),OptNum(sh.seats)
-local rsn=(f~="A"and f~="H")and"no_faction"
-or(cls~="WARLOCK"or lvl<20 or lvl>100)and"ineligible"
-or(pr==nil or pr~=floor(pr)or pr<0 or pr>99990000)and"price_out_of_range"
-or(bst~="open")and"not_open"or(sn~=nil and floor(sn)<=0)and"full"
-or(OS.InCombat()or Rs()or OS.PlayerIsAFK()or OS.PlayerInInstance()or Safe(IsInRaid))and"paused"or nil
-local z=rsn==nil and ClnAsc(sh.dest,48)or""
-if rsn==nil and z==""then z=ClnAsc(Safe(GetRealZoneText),48)end
-if rsn==nil and z==""then rsn="no_zone"end
-local now=Now()
-if rsn~=nil then
-tA=ClrT(tA);if pSl and pSl.on then pSl=nil end
-if not lst then return false,rsn end
-if bst~="offline"and Rs()then return false,rsn end
-if bst=="offline"or(now-lAdv)>=30 then SendOffOnce(false,false)else ArmAdv(30-(now-lAdv))end
-return false,rsn
+local function aA(a)if not g then g=au(as(0.1,a),function()g=nil;v()end)end end
+function b:BroadcastShift(d)
+if not j()then return false,"disabled"end
+if f()then return true,"test_mode"end
+aq()if t then return false,"tsu_conflict"end
+if not Z(d)then return false,"invalid"end
+local r,u,n=ag(),a.PlayerClassAndLevel()
+local h=d.price
+local e=(not F(h)and(M(h)=="number"or(aa(h)and h:find("^%d+$")~=nil)))and U(h)or nil
+local p,s=y(d.state,""):lower(),U(d.seats)
+local b=(r~="A"and r~="H")and"no_faction"
+or(u~="WARLOCK"or n<20 or n>100)and"ineligible"
+or(e==nil or e~=T(e)or e<0 or e>99990000)and"price_out_of_range"
+or(p~="open")and"not_open"or(s~=nil and T(s)<=0)and"full"
+or(a.InCombat()or z()or a.PlayerIsAFK()or a.PlayerInInstance()or ab(IsInRaid))and"paused"or nil
+local l=b==nil and Q(d.dest,48)or""
+if b==nil and l==""then l=Q(ab(GetRealZoneText),48)end
+if b==nil and l==""then b="no_zone"end
+local i=o()
+if b~=nil then
+g=k(g)if c and c.on then c=nil end
+if not m then return false,b end
+if p~="offline"and z()then return false,b end
+if p=="offline"or(i-A)>=30 then az(false,false)else aA(30-(i-A))end
+return false,b
 end
-local c,je=TryJoin();if c<=0 then return false,je or"no_channel"end
-local pay="1~S~on~"..tostring(floor(pr+0)).."~"..tostring(lvl).."~"..z.."~"..ClnAsc(sh.note,40)
-if lst and pay==lPay and(now-lAdv)<300 then tA=ClrT(tA);return true,0 end
-if not lst and pSl and pSl.on and pSl.m==pay then return true,0 end
-if(now-lAdv)<30 then ArmAdv(30-(now-lAdv));return true,0 end
-tA,pSl=ClrT(tA),{m=pay,on=true,tr=0};return true,Drain()
+local v,w=K()if v<=0 then return false,w or"no_channel"end
+local q="1~S~on~"..aO(T(e+0)).."~"..aO(n).."~"..l.."~"..Q(d.note,40)
+if m and q==G and(i-A)<300 then g=k(g)return true,0 end
+if not m and c and c.on and c.m==q then return true,0 end
+if(i-A)<30 then aA(30-(i-A))return true,0 end
+g,c=k(g),{m=q,on=true,tr=0}return true,S()
 end
-SyncAdv=function()if not Tm()and On()and Bcast()and OS.Driver and Fn(OS.Driver.GetShift)then Su:BroadcastShift(OS.Driver.GetShift())end end
-function Su:CloseShift()
-for i=#wQ,1,-1 do local it=wQ[i];if it and it.k:sub(1,3)=="ok:"then if it.rid and it.rid~=""then okId[it.rid]=nil end;okTgt[it.k:sub(4)]=nil;trem(wQ,i)end end
-return SendOffOnce(false,false)
+v=function()if not f()and j()and an()and a.Driver and H(a.Driver.GetShift)then b:BroadcastShift(a.Driver.GetShift())end end
+function b:CloseShift()
+for b=#d,1,-1 do local a=d[b]if a and a.k:sub(1,3)=="ok:"then if a.rid and a.rid~=""then X[a.rid]=nil end;Y[a.k:sub(4)]=nil;at(d,b)end end
+return az(false,false)
 end
-function Su:BroadcastBounty()return false,"unsupported"end
-function Su:Ping()
-if Tm()then return false,"test_mode"end
-if not On()then return false,"disabled"end
-if not man and not Rs()then TryJoin()end
+function b:BroadcastBounty()return false,"unsupported"end
+function b:Ping()
+if f()then return false,"test_mode"end
+if not j()then return false,"disabled"end
+if not x and not z()then K()end
 return false,"passive"
 end
-function Su:SendRequest(target,req)
-if not On()then return false,"disabled"end
-if Tm()then return true,"test_mode"end
-if not Tbl(req)then return false,"invalid"end
-if req.isQuickRide then return false,"no_quickride"end
-local f=Fac();if f~="A"and f~="H"then return false,"no_faction"end
-local cl,tk=WhTgt(target);if cl==""or tk==""then return false,"target"end
-if OS.IsSelf(target)then return false,"self"end
-local now,prev=Now(),lastReq[tk]
-if prev and now>=prev.ts and(now-prev.ts)<120 then local same=req.id~=nil and prev.id==req.id;return same,same and"dedup_resend"or"cooldown"end
-reqW=PruneW(reqW,600,now);if#reqW>=5 then return false,"rate_limit"end
-local rz=(IsS(req.fromZone)and req.fromZone~="")and req.fromZone or Safe(GetRealZoneText)
-if not EnqWh("req:"..tk,"1~S~req~"..ClnAsc(rz,48),cl)then return false,"queue_full"end
-PutCap(lastReq,tk,{id=req.id,ts=now},120,now)
-PutCap(pendReq,tk,{id=req.id,price=OptNum(req.price),ts=now},600,now)
-reqW[#reqW+1]=now;return true,Drain()
+function b:SendRequest(g,b)
+if not j()then return false,"disabled"end
+if f()then return true,"test_mode"end
+if not Z(b)then return false,"invalid"end
+if b.isQuickRide then return false,"no_quickride"end
+local h=ag()if h~="A"and h~="H"then return false,"no_faction"end
+local i,d=aU(g)if i==""or d==""then return false,"target"end
+if a.IsSelf(g)then return false,"self"end
+local c,e=o(),aF[d]
+if e and c>=e.ts and(c-e.ts)<120 then local k=b.id~=nil and e.id==b.id;return k,k and"dedup_resend"or"cooldown"end
+al=ae(al,600,c)if#al>=5 then return false,"rate_limit"end
+local l=(aa(b.fromZone)and b.fromZone~="")and b.fromZone or ab(GetRealZoneText)
+if not aY("req:"..d,"1~S~req~"..Q(l,48),i)then return false,"queue_full"end
+I(aF,d,{id=b.id,ts=c},120,c)
+I(W,d,{id=b.id,price=U(b.price),ts=c},600,c)
+al[#al+1]=c;return true,S()
 end
-function Su:SendAccept(target,reqId)
-if not On()then return false,"disabled"end
-if Tm()then return true,"test_mode"end
-if tsuC then return false,"tsu_conflict"end
-local cl,tk=WhTgt(target);if cl==""or tk==""then return false,"target"end
-local now,rid=Now(),Str(reqId,"")
-if(rid~=""and okId[rid]and now>=okId[rid]and(now-okId[rid])<300)or(okTgt[tk]and now>=okTgt[tk]and(now-okTgt[tk])<5)then return true,"dedup_ok"end
-if not EnqWh("ok:"..tk,"1~S~ok",cl,rid)then return false,"queue_full"end
-if rid~=""then PutCap(okId,rid,now,300,now)end
-PutCap(okTgt,tk,now,60,now);return true,Drain()
+function b:SendAccept(e,g)
+if not j()then return false,"disabled"end
+if f()then return true,"test_mode"end
+if t then return false,"tsu_conflict"end
+local d,c=aU(e)if d==""or c==""then return false,"target"end
+local a,b=o(),y(g,"")
+if(b~=""and X[b]and a>=X[b]and(a-X[b])<300)or(Y[c]and a>=Y[c]and(a-Y[c])<5)then return true,"dedup_ok"end
+if not aY("ok:"..c,"1~S~ok",d,b)then return false,"queue_full"end
+if b~=""then I(X,b,a,300,a)end
+I(Y,c,a,60,a)return true,S()
 end
-local function Noop()return true,"noop"end
-Su.SendDecline,Su.SendCancel,Su.SendQueuePos,Su.SendStage,Su.SendLanded,Su.SendSummonAccepted=Noop,Noop,Noop,Noop,Noop,Noop
-function Su:Stats()return{rx=st.rx,tx=st.tx,dropped=st.dropped,seen=host and host.GetSightingCount(Su.id)or 0,channel=CH}end
-function Su.ReachFacts()
-local en,rf,rs=On(),IsRef()
-local jn=en and Cid()>0
-return{enabled=en,channel=CH,joined=jn,needsManualJoin=en and man and not jn,refusedReason=(en and rf)and rs or nil,refusedUntil=(en and rf)and rTil or 0,channelCapHit=en and cap,loginDeferred=en and lDf,loginSettled=lSt,tsuLoaded=IsTSU(),tsuConflict=en and tsuC,lastOwnEchoAt=eAt,lastOtherHeardAt=oAt}
+local function af()return true,"noop"end
+b.SendDecline,b.SendCancel,b.SendQueuePos,b.SendStage,b.SendLanded,b.SendSummonAccepted=af,af,af,af,af,af
+function b:Stats()return{rx=l.rx,tx=l.tx,dropped=l.dropped,seen=i and i.GetSightingCount(b.id)or 0,channel=r}end
+function b.ReachFacts()
+local a,b,d=j(),aV()
+local c=a and u()>0
+return{enabled=a,channel=r,joined=c,needsManualJoin=a and x and not c,refusedReason=(a and b)and d or nil,refusedUntil=(a and b)and D or 0,channelCapHit=a and V,loginDeferred=a and B,loginSettled=N,tsuLoaded=ad(),tsuConflict=a and t,lastOwnEchoAt=aj,lastOtherHeardAt=ak}
 end
-local function TouchR(isS,now)
-local prev=isS and eAt or oAt
-local stale=prev<=0 or(now-prev)>(isS and 600 or 300)
-if stale or(now-prev)>=10 then if isS then eAt=now else oAt=now end end
-if stale then EN()end
+local function aM(b,a)
+local c=b and aj or ak
+local d=c<=0 or(a-c)>(b and 600 or 300)
+if d or(a-c)>=10 then if b then aj=a else ak=a end end
+if d then n()end
 end
-local function HitRaw(sk,now)
-local e=rxRaw[sk]
-if e then
-if e.mu>0 then if now<e.mu then return true end;e.mu,e.st,e.n,e.ts=0,now,1,now;return false end
-if now<e.st or(now-e.st)>=60 then e.st,e.n,e.ts=now,1,now
-else e.n,e.ts=e.n+1,now;if e.n>60 then e.mu=now+300;return true end end
+local function a2(c,b)
+local a=aR[c]
+if a then
+if a.mu>0 then if b<a.mu then return true end;a.mu,a.st,a.n,a.ts=0,b,1,b;return false end
+if b<a.st or(b-a.st)>=60 then a.st,a.n,a.ts=b,1,b
+else a.n,a.ts=a.n+1,b;if a.n>60 then a.mu=b+300;return true end end
 return false
 end
-PutCap(rxRaw,sk,{st=now,n=1,mu=0,ts=now},300,now);return false
+I(aR,c,{st=b,n=1,mu=0,ts=b},300,b)return false
 end
-local function HitAdv(sk,isOn,now)
-local e=rxAdv[sk]
-if not e then PutCap(rxAdv,sk,{w={now},on=isOn and now or-999,off=isOn and-999 or now,ts=now},60,now);return true end
-local ps=isOn and e.on or e.off
-if ps>-900 and now>=ps and(now-ps)<5 then return false end
-e.w=PruneW(e.w,60,now);if#e.w>=4 then return false end
-e.w[#e.w+1],e.ts=now,now;if isOn then e.on=now else e.off=now end;return true
+local function aZ(e,c,a)
+local b=aS[e]
+if not b then I(aS,e,{w={a},on=c and a or-999,off=c and-999 or a,ts=a},60,a)return true end
+local d=c and b.on or b.off
+if d>-900 and a>=d and(a-d)<5 then return false end
+b.w=ae(b.w,60,a)if#b.w>=4 then return false end
+b.w[#b.w+1],b.ts=a,a;if c then b.on=a else b.off=a end;return true
 end
-function Su.HandleMessage(msg,dist,snd,chN)
-if Tm()or not On()then return end
-if IsSec(msg)or IsSec(dist)or IsSec(snd)or not IsS(msg)then return Drp()end
-if#msg==0 or#msg>255 then if#msg>0 then Drp()end;return end
-local myF=Fac();if myF~="A"and myF~="H"then return Drp()end
-RstFac()
-local rawS=OS.FullName(snd);local who,sk=OS.CleanName(rawS),RKey(rawS)
-if who==""or sk==""then return Drp()end
-local ch,isCh=Str(dist,""):upper(),false
-if ch=="CHANNEL"then if chN==nil or IsSec(chN)or ClnCh(chN)~=CHL then return Drp()end;isCh=true end
-local now=Now()
-if OS.IsSelf(rawS)then
-if isCh then TouchR(true,now)end
-if IsTSU()then
-if msg:sub(1,7)=="1~S~on~"then
-if isCh and lSentPay==msg and lSentN>0 and now>=lSentAt and(now-lSentAt)<=10 then lSentN=lSentN-1
+function b.HandleMessage(d,N,O,K)
+if f()or not j()then return end
+if F(d)or F(N)or F(O)or not aa(d)then return e()end
+if#d==0 or#d>255 then if#d>0 then e()end;return end
+local L=ag()if L~="A"and L~="H"then return e()end
+aq()
+local s=a.FullName(O)local q,p=a.CleanName(s),ac(s)
+if q==""or p==""then return e()end
+local B,w=y(N,""):upper(),false
+if B=="CHANNEL"then if K==nil or F(K)or aH(K)~=ah then return e()end;w=true end
+local h=o()
+if a.IsSelf(s)then
+if w then aM(true,h)end
+if ad()then
+if d:sub(1,7)=="1~S~on~"then
+if w and aE==d and ai>0 and h>=aw and(h-aw)<=10 then ai=ai-1
 else
-lst,lPay,tA=false,nil,ClrT(tA);if pSl and pSl.on then pSl=nil end;if not tsuC then tsuC=true;EN()end
+m,G,g=false,nil,k(g)if c and c.on then c=nil end;if not t then t=true;n()end
 end
-elseif msg=="1~S~off"then
-if tsuC and not lst then tsuC=false;if isCh then SyncAdv()else ArmAdv(4)end;EN()
-elseif isCh and lst then lst,lPay=false,nil;ArmAdv(max(1,30-(now-lAdv)))end
+elseif d=="1~S~off"then
+if t and not m then t=false;if w then v()else aA(4)end;n()
+elseif w and m then m,G=false,nil;aA(as(1,30-(h-A)))end
 end
 end
 return
 end
-if msg:sub(1,4)~="1~S~"then return end
-if not isCh and ch~="WHISPER"then return end
-local blkA=Blk(rawS,"any")
-if blkA then
-if isCh and msg=="1~S~off"then seenKeys[who]=nil;host.RemoveDriver(Su.id,who);return end
-if Blk(rawS,"driver")and Blk(rawS,"rider")then return Drp()end
-if Blk(rawS,"rider")and ch=="WHISPER"and(msg=="1~S~req"or msg:sub(1,8)=="1~S~req~")then return Drp()end
-if Blk(rawS,"driver")and(msg=="1~S~ok"or msg:sub(1,7)=="1~S~on~")then return Drp()end
+if d:sub(1,4)~="1~S~"then return end
+if not w and B~="WHISPER"then return end
+local P=ao(s,"any")
+if P then
+if w and d=="1~S~off"then E[q]=nil;i.RemoveDriver(b.id,q)return end
+if ao(s,"driver")and ao(s,"rider")then return e()end
+if ao(s,"rider")and B=="WHISPER"and(d=="1~S~req"or d:sub(1,8)=="1~S~req~")then return e()end
+if ao(s,"driver")and(d=="1~S~ok"or d:sub(1,7)=="1~S~on~")then return e()end
 end
-if HitRaw(sk,now)then return Drp()end
-local p=OS.Split(msg,"~");local v=p[3]
-if v=="on"then
-if not isCh then return Drp()end
-local rp,rl=p[4],p[5]
-if not IsS(rp)or#rp<1 or#rp>8 or not rp:find("^%d+$")or not IsS(rl)or#rl<2 or#rl>3 or not rl:find("^%d+$")then return Drp()end
-local pr,lv=OptNum(rp),OptNum(rl)
-if pr==nil or pr<0 or pr>99990000 or pr~=floor(pr)or lv==nil or lv<20 or lv>100 or lv~=floor(lv)then return Drp()end
-local z=ClnAsc(p[6],48);if z==""then return Drp()end
-if not blkA then TouchR(false,now)end
-if not HitAdv(sk,true,now)then return Drp()end
-st.rx=st.rx+1;PutCap(seenKeys,who,now,720,now)
-if OS.NoteChanAct then OS.NoteChanAct(Su.id,CH,"d",sk)end
-host.ReportDriver(Su.id,{name=who,rawName=rawS,dest=z,destWire=z,mapID=0,x=0,y=0,price=pr,state="open",seats=nil,queue=0,faction=myF,note=ClnAsc(p[7],40),quickRide=false,driverClass="WARLOCK",driverLevel=lv,readOnly=false})
-elseif v=="off"then
-if not isCh or msg~="1~S~off"then return Drp()end
-TouchR(false,now)
-if not HitAdv(sk,false,now)then return Drp()end
-st.rx=st.rx+1;seenKeys[who]=nil;host.RemoveDriver(Su.id,who)
-elseif v=="req"then
-if ch~="WHISPER"or tsuC or not Bcast()or OS.Driver.state~="open"then return Drp()end
-local cls,lv=OS.PlayerClassAndLevel()
-local dp=OptNum(Fn(OS.Driver.GetShift)and OS.Driver.GetShift().price or nil)
-if cls~="WARLOCK"or lv<20 or lv>100 or dp==nil or dp~=floor(dp)or dp<0 or dp>99990000 then return Drp()end
-local inQ,q=false,OS.Driver.queue
-if Tbl(q)then for i=1,#q do local e=q[i];if e and RKey(e.rawRider or e.rider or e.key)==sk then inQ=true;break end end end
-if rxReq[sk]and now>=rxReq[sk]and(now-rxReq[sk])<(inQ and 120 or 30)then return Drp()end
-rxReqW=PruneW(rxReqW,300,now);if#rxReqW>=6 then return Drp()end
-PutCap(rxReq,sk,now,300,now);rxReqW[#rxReqW+1]=now;st.rx=st.rx+1
-if OS.NoteChanAct then OS.NoteChanAct(Su.id,CH,"r",sk)end
-host.OnIncomingRequest(Su.id,{id=OS.NewId(),rider=who,rawRider=rawS,dest="",price=dp,note=ClnAsc(p[4],48),isQuickRide=false})
-elseif v=="ok"then
-if ch~="WHISPER"or msg~="1~S~ok"then return Drp()end
-local act=OS.Rider and OS.Rider.active
-if not Tbl(act)or act.adapterId~=Su.id or act.status~="requested"or act.isQuickRide or RKey(act.rawDriver or act.driver or act.driverKey)~=sk then return Drp()end
-local pr=pendReq[sk];pendReq[sk]=nil
-local fr=(Key(who)==act.driverKey)and who or(act.driver or who)
-st.rx=st.rx+1
-if pr and pr.id==act.id then host.OnRideEvent(Su.id,{kind="A",id=pr.id,from=fr,price=pr.price,eta=0})
-else host.OnRideEvent(Su.id,{kind="A",id=nil,from=fr,price=nil,eta=0})end
-else return Drp()end
+if a2(p,h)then return e()end
+local x=a.Split(d,"~")local J=x[3]
+if J=="on"then
+if not w then return e()end
+local C,D=x[4],x[5]
+if not aa(C)or#C<1 or#C>8 or not C:find("^%d+$")or not aa(D)or#D<2 or#D>3 or not D:find("^%d+$")then return e()end
+local u,z=U(C),U(D)
+if u==nil or u<0 or u>99990000 or u~=T(u)or z==nil or z<20 or z>100 or z~=T(z)then return e()end
+local M=Q(x[6],48)if M==""then return e()end
+if not P then aM(false,h)end
+if not aZ(p,true,h)then return e()end
+l.rx=l.rx+1;I(E,q,h,720,h)
+if a.NoteChanAct then a.NoteChanAct(b.id,r,"d",p)end
+i.ReportDriver(b.id,{name=q,rawName=s,dest=M,destWire=M,mapID=0,x=0,y=0,price=u,state="open",seats=nil,queue=0,faction=L,note=Q(x[7],40),quickRide=false,driverClass="WARLOCK",driverLevel=z,readOnly=false})
+elseif J=="off"then
+if not w or d~="1~S~off"then return e()end
+aM(false,h)
+if not aZ(p,false,h)then return e()end
+l.rx=l.rx+1;E[q]=nil;i.RemoveDriver(b.id,q)
+elseif J=="req"then
+if B~="WHISPER"or t or not an()or a.Driver.state~="open"then return e()end
+local R,D=a.PlayerClassAndLevel()
+local u=U(H(a.Driver.GetShift)and a.Driver.GetShift().price or nil)
+if R~="WARLOCK"or D<20 or D>100 or u==nil or u~=T(u)or u<0 or u>99990000 then return e()end
+local M,C=false,a.Driver.queue
+if Z(C)then for S=1,#C do local z=C[S]if z and ac(z.rawRider or z.rider or z.key)==p then M=true;break end end end
+if ax[p]and h>=ax[p]and(h-ax[p])<(M and 120 or 30)then return e()end
+am=ae(am,300,h)if#am>=6 then return e()end
+I(ax,p,h,300,h)am[#am+1]=h;l.rx=l.rx+1
+if a.NoteChanAct then a.NoteChanAct(b.id,r,"r",p)end
+i.OnIncomingRequest(b.id,{id=a.NewId(),rider=q,rawRider=s,dest="",price=u,note=Q(x[4],48),isQuickRide=false})
+elseif J=="ok"then
+if B~="WHISPER"or d~="1~S~ok"then return e()end
+local u=a.Rider and a.Rider.active
+if not Z(u)or u.adapterId~=b.id or u.status~="requested"or u.isQuickRide or ac(u.rawDriver or u.driver or u.driverKey)~=p then return e()end
+local z=W[p]W[p]=nil
+local C=(aQ(q)==u.driverKey)and q or(u.driver or q)
+l.rx=l.rx+1
+if z and z.id==u.id then i.OnRideEvent(b.id,{kind="A",id=z.id,from=C,price=z.price,eta=0})
+else i.OnRideEvent(b.id,{kind="A",id=nil,from=C,price=nil,eta=0})end
+else return e()end
 end
-RegEv("CHAT_MSG_ADDON",function(_,pfx,m,d,s,_,_,lid,chN)if not Tm()and Str(pfx,"")==Su.prefix then Su.HandleMessage(m,d,s,OS.ResolveAddonChan(lid,chN))end end)
-local function RetryJ()
-if Tm()or not On()or man then return false end
-if lDf then if IsLoginChanReady()and not tLS then tLS=After(2,function()tLS=nil;FinLJ()end)end;return false end
-if pJ and TryJoin()>0 then EN();return true end
+q("CHAT_MSG_ADDON",function(_,c,d,e,g,_,_,h,i)if not f()and y(c,"")==b.prefix then b.HandleMessage(d,e,g,a.ResolveAddonChan(h,i))end end)
+local function aB()
+if f()or not j()or x then return false end
+if B then if aW()and not P then P=au(2,function()P=nil;aX()end)end;return false end
+if w and K()>0 then n()return true end
 return false
 end
-RegEv("CHANNEL_PASSWORD_REQUEST",function(_,chN)if not Tm()and On()and ClnCh(chN)==CHL then HidePw();rRsn,rTil="CHANNEL_PASSWORD_REQUEST",Now()+600;EN()end end)
-RegEv("CHAT_MSG_CHANNEL_NOTICE",function(_,ntR,_,_,chS,_,_,_,_,chB)
-if Tm()or not On()then return end
-local nt=Str(ntR,""):upper();local rw=REF[nt]
-if not rw and nt~="YOU_JOINED"and nt~="YOU_CHANGED"and nt~="YOU_LEFT"then return end
-local cn=ClnCh(Str(chB,"")~=""and chB or chS)
-if nt=="YOU_LEFT"and cn~=CHL and cap and not man then ClrRef();pJ=true;if not RetryJ()then EN()end end
-if(nt=="YOU_JOINED"or nt=="YOU_CHANGED")and(lDf or pJ)and cn~=CHL then RetryJ()end
-if cn~=CHL then return end
-if rw then
-if nt=="WRONG_PASSWORD"or nt=="CHANNEL_PASSWORD_REQUEST"then HidePw()end
-if nt=="CHANNEL_FULL"then
-local cs=OS.GetChannelSlotStats()or nil
-if cs and cs.full then MarkCap(true)else rRsn,rTil=nt,Now()+rw;EN()end
-else rRsn,rTil=nt,Now()+rw;if nt=="THROTTLED"then pJ=true end;EN()end
+q("CHANNEL_PASSWORD_REQUEST",function(_,a)if not f()and j()and aH(a)==ah then aT()C,D="CHANNEL_PASSWORD_REQUEST",o()+600;n()end end)
+q("CHAT_MSG_CHANNEL_NOTICE",function(_,p,_,_,q,_,_,_,_,i)
+if f()or not j()then return end
+local d=y(p,""):upper()local e=a1[d]
+if not e and d~="YOU_JOINED"and d~="YOU_CHANGED"and d~="YOU_LEFT"then return end
+local h=aH(y(i,"")~=""and i or q)
+if d=="YOU_LEFT"and h~=ah and V and not x then R()w=true;if not aB()then n()end end
+if(d=="YOU_JOINED"or d=="YOU_CHANGED")and(B or w)and h~=ah then aB()end
+if h~=ah then return end
+if e then
+if d=="WRONG_PASSWORD"or d=="CHANNEL_PASSWORD_REQUEST"then aT()end
+if d=="CHANNEL_FULL"then
+local l=a.GetChannelSlotStats()or nil
+if l and l.full then aK(true)else C,D=d,o()+e;n()end
+else C,D=d,o()+e;if d=="THROTTLED"then w=true end;n()end
 return
 end
-if nt=="YOU_JOINED"or nt=="YOU_CHANGED"then ClrLJ();ClrRef();lSt=true;HideCh();if nt=="YOU_JOINED"then SyncAdv()end;EN()
-elseif nt=="YOU_LEFT"then
-if OS.WasRecentOwnLeave(CH,2)then
-if Cid()<=0 then lst,lPay,tA=false,nil,ClrT(tA);if pSl and pSl.on then pSl=nil end;Su.ResetReachProofs();TryJoin()end
-EN();return
+if d=="YOU_JOINED"or d=="YOU_CHANGED"then J()R()N=true;ay()if d=="YOU_JOINED"then v()end;n()
+elseif d=="YOU_LEFT"then
+if a.WasRecentOwnLeave(r,2)then
+if u()<=0 then m,G,g=false,nil,k(g)if c and c.on then c=nil end;b.ResetReachProofs()K()end
+n()return
 end
-ClrLJ();lst,lPay,tA=false,nil,ClrT(tA);if pSl and pSl.on then pSl=nil end;Su.ResetReachProofs();man=true;EN()
-end
-end)
-RegEv("CHANNEL_UI_UPDATE",function()
-if Tm()or not On()then return end
-if Cid()>0 then
-if lDf or pJ or man or rRsn or cap then ClrLJ();ClrRef();lSt=true;HideCh();SyncAdv();EN()end
-elseif lst or eAt>0 or oAt>0 then EN()end
-end)
-RegEv("CHAT_MSG_SYSTEM",function(_,msg)
-if Tm()or not On()or IsSec(msg)then return end
-local s=Str(msg,"");if s==""then return end
-if OS.IsChannelCapMessage(s)and not man and Cid()<=0 then MarkCap(true);return end
-local miss=OS.MatchPlayerNotFound(s)or nil
-if miss and miss~=""and host then seenKeys[OS.CleanName(miss)]=nil;host.RemoveDriver(Su.id,miss)end
-end)
-OS.On("DRIVER_UNREACHABLE",function(m)if On()and host then seenKeys[OS.CleanName(m)]=nil;host.RemoveDriver(Su.id,m)end end)
-local function OnRes()if not Tm()and not Rs()then RetryJ();SyncAdv();Drain()end end
-local function OnWld()RstFac();RetryJ();SyncAdv()end
-for _,ev in ipairs({"PLAYER_REGEN_ENABLED","ADDON_RESTRICTION_STATE_CHANGED"})do RegEv(ev,OnRes)end
-for _,ev in ipairs({"ZONE_CHANGED_NEW_AREA","PLAYER_ENTERING_WORLD"})do RegEv(ev,OnWld)end
-for _,ev in ipairs({"GROUP_ROSTER_UPDATE","PLAYER_REGEN_DISABLED","PLAYER_LEVEL_UP"})do RegEv(ev,SyncAdv)end
-RegEv("PLAYER_FLAGS_CHANGED",function(_,u)if u==nil or(not IsSec(u)and u=="player")then SyncAdv()end end)
-RegEv("PLAYER_LOGIN",function()if not Tm()and On()then TryJoin()end end)
-RegEv("PLAYER_LOGOUT",function()
-if Tm()then return end
-if lst then SendOffOnce(true,false)
-elseif pSl and not pSl.on then
-pSl,pLv,tP=nil,false,ClrT(tP);local c,now,capN=Cid(),Now(),TxLim()
-if c>0 and not Rs()then txW=PruneW(txW,60,now);if#txW<capN then TxNow("1~S~off","CHANNEL",c,now)end end
+J()m,G,g=false,nil,k(g)if c and c.on then c=nil end;b.ResetReachProofs()x=true;n()
 end
 end)
-OS.On("TESTMODE_CHANGED",function()if Tm()then Su.ClearPending()end end)
-OS.Every(30,function()if not Tm()and On()and lst and Bcast()and(Now()-lAdv)>=300 then SyncAdv()end end)
-OS.AdapterHost.Register(Su)
+q("CHANNEL_UI_UPDATE",function()
+if f()or not j()then return end
+if u()>0 then
+if B or w or x or C or V then J()R()N=true;ay()v()n()end
+elseif m or aj>0 or ak>0 then n()end
+end)
+q("CHAT_MSG_SYSTEM",function(_,e)
+if f()or not j()or F(e)then return end
+local d=y(e,"")if d==""then return end
+if a.IsChannelCapMessage(d)and not x and u()<=0 then aK(true)return end
+local c=a.MatchPlayerNotFound(d)or nil
+if c and c~=""and i then E[a.CleanName(c)]=nil;i.RemoveDriver(b.id,c)end
+end)
+a.On("DRIVER_UNREACHABLE",function(c)if j()and i then E[a.CleanName(c)]=nil;i.RemoveDriver(b.id,c)end end)
+local function a3()if not f()and not z()then aB()v()S()end end
+local function a4()aq()aB()v()end
+for _,a5 in aC({"PLAYER_REGEN_ENABLED","ADDON_RESTRICTION_STATE_CHANGED"})do q(a5,a3)end
+for _,a5 in aC({"ZONE_CHANGED_NEW_AREA","PLAYER_ENTERING_WORLD"})do q(a5,a4)end
+for _,a5 in aC({"GROUP_ROSTER_UPDATE","PLAYER_REGEN_DISABLED","PLAYER_LEVEL_UP"})do q(a5,v)end
+q("PLAYER_FLAGS_CHANGED",function(_,a)if a==nil or(not F(a)and a=="player")then v()end end)
+q("PLAYER_LOGIN",function()if not f()and j()then K()end end)
+q("PLAYER_LOGOUT",function()
+if f()then return end
+if m then az(true,false)
+elseif c and not c.on then
+c,h,s=nil,false,k(s)local a,b,d=u(),o(),ar()
+if a>0 and not z()then p=ae(p,60,b)if#p<d then aL("1~S~off","CHANNEL",a,b)end end
+end
+end)
+a.On("TESTMODE_CHANGED",function()if f()then b.ClearPending()end end)
+a.Every(30,function()if not f()and j()and m and an()and(o()-A)>=300 then v()end end)
+a.AdapterHost.Register(b)

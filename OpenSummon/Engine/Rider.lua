@@ -1,1236 +1,1108 @@
-local _,OS=...
-local _a={}
-OS.Rider=_a
-local _t,_m,FS,Str,Num,San,FM,Tr=OS.AdapterHost,OS.Places,OS.FairSort,OS.Str,OS.Num,OS.Sanitize,OS.FormatMoney,OS.TruncUtf8
-local Key,_ao,_aE,_P,_k,_B=OS.Key,OS.CleanName,OS.FullName,OS.IsSecret,OS.EnsureDB,OS.RegisterEvent
-local floor,max,min=math.floor,math.max,math.min
-local _O,_aw,_W,_X=600,8,40,150
-local _E,_L,_ax,_w=3,6,5,90
-local _U,_ac,_az=600,180,16
-local _af,_ag,_R=5000,500000,10000
-local _N,_ae,_J,_ai=1800,300,60,6
-local SR={queued=1,accepted=2,invited=3,ingroup=4,summoning=5,portal=6,summon_accepted=7,arrived=8,paid=9,done=10}
-_a.STAGE_RANK=SR
-_a.active,_a.pendingInviteFrom,_a.pendingSummon,_a.pendingSummonFrom=nil,nil,false,nil
-local _ah,_x,_av,_V,qb,_v,_u=nil,nil,nil,nil,nil,nil,nil
-local _S,_z=false,{}
-local tr={open=false,partner=nil,isPeer=false,wOver=false,wStr=false,offered=0,closedAt=0}
-local _ap={["aq20"]="aq",["aq40"]="aq",["molten core"]="brm",["blackwing lair"]="brm",["blackrock depths"]="brm",["blackrock spire"]="brm"}
-local function RDb()return OS.db and OS.db.rider end
-local function _j(f)return type(f)=="function"end
-local function _i(t)return type(t)=="table"end
-local function _aj(s)return type(s)=="string"end
-local function _b(s)OS.Print(s)end
-local function _T()return OS.IsRestricted()end
-local function _at()return OS.InCombat()end
-local function _Q()return OS.IsTestMode()end
-local function Now()return OS.Now()end
-local function _H()return OS.Epoch()end
-local function _l()OS.Emit("RIDER_CHANGED")end
-local function _Z()OS.Emit("DRIVERS_CHANGED")end
-local function _g(v,cap)
-local n=max(0,floor(Num(v,0)))
-return(cap and n>cap)and cap or n
-end
-local function _s(s)return SR[Str(s,""):lower()]or 0 end
-local function _aB(fn,...)
-if not _j(fn)then return false end
-local ok,r=pcall(fn,...)
-return(ok and not _P(r)and r)and true or false
-end
-local function _F()return _aB(IsInGroup)end
-local function _r()return _aB(IsInRaid)end
-local function _aD()
-if _j(GetRealZoneText)then local ok,z=pcall(GetRealZoneText);if ok then return Str(z,"")end end
-return""
-end
-local function _am()
-if _j(GetSubZoneText)then local ok,z=pcall(GetSubZoneText);if ok then return Str(z,"")end end
-return""
-end
-local function _aA()
-local n=40
-if _j(GetNumGroupMembers)then
-local ok,c=pcall(GetNumGroupMembers)
-if ok and not _P(c)and type(c)=="number"and c>0 and c<=40 then n=floor(c)end
-end
-return n
-end
-local function _ar(k)return(k:gsub("%-+$",""))end
-local function _an(k1,k2)
-if not k1 or not k2 or k1==""or k2==""then return false end
-if k1==k2 then return true end
-local a,b=_ar(k1),_ar(k2)
-if a==""or b==""then return false end
-if a==b then return true end
-if OS.PlayerRealm()==""or a:find(" ",1,true)or b:find(" ",1,true)then
-return a:gsub("%s+","-")==b:gsub("%s+","-")
-end
-return false
-end
-local function _as(pfx,cnt,key)
-for i=1,cnt do
-local tok=pfx..i
-local k=OS.UnitFullNameKey(tok)
-if k and _an(k,key)then return tok end
-end
-end
-local function _C(key)
-if not key or key==""then return nil end
-if _r()then local t=_as("raid",_aA(),key);if t then return t end end
-return _as("party",4,key)
-end
-local function _ad()
-local p,r=Key(OS.PlayerName()),OS.PlayerRealm():lower()
-return(p==""and"default"or p).."@"..r
-end
-local function _al()
-local fn=(_i(C_SummonInfo)and C_SummonInfo.GetSummonConfirmTimeLeft)or GetSummonConfirmTimeLeft
-if not _j(fn)then return nil end
-local ok,t=pcall(fn)
-return(ok and not _P(t)and type(t)=="number")and t or nil
-end
-local function _aq()
-local fn=(_i(C_SummonInfo)and C_SummonInfo.GetSummonConfirmSummoner)or GetSummonConfirmSummoner
-if not _j(fn)then return nil end
-local ok,nm=pcall(fn)
-return(ok and not _P(nm)and _aj(nm)and nm~="")and _ao(nm)or nil
-end
-local function _p()_a.pendingSummon,_a.pendingSummonFrom=false,nil end
-local function _Y()
-local a=_a.active
-if not a or a.stage=="done"or a.arrivalSent or(_s(a.stage)>=SR.summon_accepted and a.stage~="paid")then return false end
-local tl=_al()
-if tl and tl>0 then _a.pendingSummon,_a.pendingSummonFrom=true,_aq()or a.driver;return true end
-return false
-end
-local function _q(clrTr)
-_a.pendingInviteFrom=nil;_p()
-if clrTr then tr.isPeer,tr.offered=false,0 end
-end
-local function _ay(t)if t and _j(t.Cancel)then t.Cancel()end;return nil end
-local function _aa()_ah=_ay(_ah)end
-local function _n()_av=_ay(_av)end
-local function _A()_V=_ay(_V)end
-local function _e()_u=_ay(_u);_v=nil end
-local function _f()_aa();_A();_x=_ay(_x)end
-local _K,_y,_o,_D,_I,_d,_M,_c,_h
-local function _ab(t,k)local v=t[k];if v~=nil then return v end;local a=OS.AltRealmlessKey(k);return a and t[a]or nil end
-local function _aC(t,k)
-local c=false
-if t[k]~=nil then t[k],c=nil,true end
-local a=OS.AltRealmlessKey(k);if a and t[a]~=nil then t[a],c=nil,true end;return c
-end
-local function _ak(t)local su=_t and _t.Get("sumunion");return(su and _j(su.CancelPendingReq)and su.CancelPendingReq(t))and true or false end
-local function _au(nowE)
-_k()
-local tbl=RDb().freeCooldown
-if not _i(tbl)then tbl={};RDb().freeCooldown=tbl;return tbl,nil end
-local soon=nil
-for k,exp in pairs(tbl)do
-local e=_g(exp)
-if e<=nowE then tbl[k]=nil elseif not soon or e<soon then soon=e end
-end
-return tbl,soon
-end
-local function IsSu(a)return a~=nil and a.adapterId=="sumunion"end
-local function FreeLbl(a)return(a and(a.isQuickRide or a.adapterId=="sumunion"or a.adapterId=="wyft"or a.gifted))and"Free"or nil end
-_a.PriceZeroLabel=FreeLbl
-local function CanQr(d)
-if not d or d.quickRide~=true then return false end
-if d.adapterId=="native"then return true end
-if _i(d.sources)then for i=1,#d.sources do if d.sources[i]=="native"then return true end end end
-return false
-end
-local function IsFreeQr(a)return a~=nil and a.isQuickRide==true and _g(a.price)==0 end
-local function SetFreeCd(a)
-if not IsFreeQr(a)or not a.driverKey or a.driverKey==""then return end
-_k()
-if not _i(RDb().freeCooldown)then RDb().freeCooldown={}end
-RDb().freeCooldown[a.driverKey]=_H()+_U
-_D()
-end
-local function ClearFreeCd(a)
-if not a or not a.driverKey or a.driverKey==""then return end
-local t=OS.db and OS.db.rider and RDb().freeCooldown
-if _i(t)and _aC(t,a.driverKey)then _D()end
-end
-local function FreeExhausted(destOrKey)
-_D()
-local _,dk=_m.Normalize(destOrKey)
-if dk~=""then
-local list=_a.GetQuickBookLocations()
-for i=1,#list do
-local loc=list[i]
-if loc.key==dk then
-if loc.qrAvailable and not loc.qrIsFree and loc.qrPrice and loc.qrPrice>0 then
-_b("Free Quick Ride unavailable — paid Quick Ride is "..FM(loc.qrPrice).." (click again to book)")
-end
-break
-end
-end
-end
-_Z()
-end
-local function SendCancelRec(a)
-if not a or not a.id or not a.driverKey or IsSu(a)then return end
-local tgt=a.rawDriver or a.driver
-local ok=_t.SendCancel(a.adapterId,tgt,a.id)and true or false
-local now,cnt,oldId,oldTs=Now(),0,nil,nil
-for id,rc in pairs(_z)do
-if(now-rc.ts)>_ac then _z[id]=nil
-else cnt=cnt+1;if not oldTs or rc.ts<oldTs then oldId,oldTs=id,rc.ts end end
-end
-if cnt>=_az and oldId and not _z[a.id]then _z[oldId]=nil end
-_z[a.id]={id=a.id,adapterId=a.adapterId,target=tgt,driverKey=a.driverKey,sent=ok,retries=0,lastRetryAt=ok and now or 0,ts=now}
-end
-local function RetryCancel(rc,now)
-if _t.SendCancel(rc.adapterId,rc.target,rc.id)then rc.sent,rc.retries,rc.lastRetryAt=true,rc.retries+1,now end
-end
-local function FailActive(a,fo,wp,hs)
-local wf,dest=IsFreeQr(a),a.dest
-if IsSu(a)then _ak(a.rawDriver or a.driver)end
-SetFreeCd(a);_f();_n();_e()
-_a.active=nil;_q(true);_d()
-if wp then _M(wp,hs)end
-_l()
-if fo and qb then
-if wp and(_F()or _r())then
-if not _Q()and(OS.db and OS.db.rider and RDb().autoLeaveOnCancel)then
-_v={wasFree=wf,dest=dest}
-_u=OS.After(2,function()
-local pf=_v;_v,_u=nil,nil
-if not pf or _a.active or not qb then return end
-if not(_F()or _r())then _K()else qb=nil;if pf.wasFree then FreeExhausted(pf.dest)end end
-end)
-else qb=nil;if wf then FreeExhausted(dest)end end
-else _K()end
-else
-if not fo then qb=nil end
-if wf then FreeExhausted(dest)end
-end
-end
-local function CopyActive(a)
-local crew={}
-if _i(a.crewKeys)then for k,v in pairs(a.crewKeys)do if v then crew[k]=true end end end
-return{
-id=a.id,driver=a.driver,rawDriver=a.rawDriver or a.driver,driverKey=a.driverKey,adapterId=a.adapterId,
-dest=a.dest,destMapID=_g(a.destMapID),price=a.price,requestedPrice=a.requestedPrice or a.price,maxPrice=a.maxPrice,
-priceVerified=a.priceVerified and true or false,paid=a.paid and true or false,status=a.status,stage=a.stage,
-queuePos=a.queuePos or 0,eta=a.eta or 0,epochTs=a.epochTs or _H(),acceptedAt=OS.OptNum(a.acceptedAt),
-expiresAt=_H()+_O,resent=a.resent and true or false,arrivalSent=a.arrivalSent and true or false,
-_arrivedLocal=a._arrivedLocal and true or nil,_needLanded=a._needLanded and true or nil,
-_needSummonAcc=a._needSummonAcc and true or nil,_testMode=a._testMode and true or nil,
-fromZone=a.fromZone or"",fromSubZone=a.fromSubZone or"",payee=a.payee,thanked=a.thanked and true or false,
-isQuickRide=a.isQuickRide and true or false,freePromised=a.freePromised and true or false,
-gifted=a.gifted and true or false,startedInGroup=a.startedInGroup and true or false,_recorded=a._recorded and true or false,crewKeys=crew,
-}
-end
-_d=function()
-_k();if not _i(RDb().activeByChar)then RDb().activeByChar={}end
-local ck=_ad()
-if _a.active then _a.active.expiresAt=_H()+_O;RDb().activeByChar[ck]=CopyActive(_a.active)else RDb().activeByChar[ck]=nil end
-end
-function _a.RestoreActive()
-_k();if not _i(RDb().activeByChar)then RDb().activeByChar={};return nil end
-local nowE=_H()
-for k,e in pairs(RDb().activeByChar)do if not _i(e)or nowE>Num(e.expiresAt,0)or e.stage=="done"then RDb().activeByChar[k]=nil end end
-local sv=RDb().activeByChar[_ad()]
-if _i(sv)and sv.id and sv.driverKey then
-local lim=sv.isQuickRide and _L or(_g(sv.queuePos)>0 and _X or _W)
-local el,acc=max(0,nowE-Num(sv.epochTs,nowE)),(sv.priceVerified or _s(sv.stage)>=SR.ingroup)
-if sv.status=="requested"and not acc and el>lim then RDb().activeByChar[_ad()]=nil;return nil end
-local r=CopyActive(sv);r.expiresAt=Num(sv.expiresAt,nowE+_O)
-if r.status=="requested"and acc then r.status="accepted"end
-_f();_a.active=r;_h(r)
-if r.status=="requested"or(IsSu(r)and _s(r.stage)<SR.ingroup and not _c(r))then
-local accAt=IsSu(r)and r.status=="accepted"and OS.OptNum(r.acceptedAt)or nil
-local rem=IsSu(r)and r.status=="accepted"and(accAt and(65-max(0,nowE-accAt))or(65-el))or(lim-el)
-_y(r.id,max(1,rem),r.isQuickRide)
-end
-_Y()
-if IsFreeQr(r)and r.status=="accepted"and not r.arrivalSent and _s(r.stage)<SR.summon_accepted and not _a.pendingSummon then
-_o(r.id,max(1,_w-max(0,nowE-(OS.OptNum(r.acceptedAt)or Num(r.epochTs,nowE)))))
-end
-_l();return _a.active
-end
-return nil
-end
-local function QualifyDriverRealm(a,raw)
-local s=_aE(raw)
-if s==""or s:find("-",1,true)then return s end
-local rlm=a and _aE(a.rawDriver or""):match("^.-%-(.+)$")or nil
-return(rlm and rlm~="")and(s.."-"..rlm)or s
-end
-local function AddCrewKey(a,raw)
-if not a or not raw then return end
-local k=Key(QualifyDriverRealm(a,raw))
-if k==""or k==a.driverKey then return end
-if not _i(a.crewKeys)then a.crewKeys={}end
-if a.crewKeys[k]then return end
-local n=0;for _ in pairs(a.crewKeys)do n=n+1 end
-if n<6 then a.crewKeys[k]=true end
-end
-local function IsPeer(a,nm)
-if not a then return false end
-local k=Key(nm)
-if k==""then return false end
-if _an(k,a.driverKey)then return true end
-if _i(a.crewKeys)then
-if a.crewKeys[k]then return true end
-for ck,on in pairs(a.crewKeys)do if on and _an(k,ck)then return true end end
-end
-return false
-end
-local function ScanPeers(a,pfx,cnt)
-for i=1,cnt do
-local _,full=OS.UnitFullNameKey(pfx..i)
-if full and IsPeer(a,full)then return true end
-end
-return false
-end
-_c=function(a)
-if not a or not(_F()or _r())then return false end
-if _r()and ScanPeers(a,"raid",_aA())then return true end
-return ScanPeers(a,"party",4)
-end
-local function DoLeaveParty()
-if _Q()then
-if OS.TestMode and _j(OS.TestMode.SimulateLeave)then return OS.TestMode.SimulateLeave()end
-_b("[Test Mode] Simulated leaving party.");return true
-end
-if _T()then return false,"restricted"end
-if _i(C_PartyInfo)and _j(C_PartyInfo.LeaveParty)then return pcall(C_PartyInfo.LeaveParty)and true or false
-elseif _j(LeaveParty)then return pcall(LeaveParty)and true or false end
-return false,"unavailable"
-end
-_M=function(wasPeer,hadSummon)
-if _Q()or not wasPeer or not(OS.db and OS.db.rider and RDb().autoLeaveOnCancel)or not(_F()or _r())then return end
-if hadSummon then
-if not _at()and not _T()then
-local cfn=(_i(C_SummonInfo)and C_SummonInfo.CancelSummon)or CancelSummon
-if _j(cfn)then pcall(cfn)end
-if _j(StaticPopup_Hide)then pcall(StaticPopup_Hide,"CONFIRM_SUMMON")end
-end
-OS.After(0.2,function()
-if not _a.active and(_F()or _r())then
-local ok,err=DoLeaveParty();if not ok and err=="restricted"then _S=true end
-end
-end)
-return
-end
-local ok,err=DoLeaveParty();if not ok and err=="restricted"then _S=true end
-end
-local function CancelActive(autoLeave)
-_f();_n();_e()
-local a=_a.active
-if not a then return false end
-local wasPeer,hadSummon=autoLeave and _c(a)or false,_a.pendingSummon
-local wasFree=IsFreeQr(a)and not a.arrivalSent
-if wasFree then SetFreeCd(a)end
-if IsSu(a)then _ak(a.rawDriver or a.driver)end
-SendCancelRec(a);_a.active=nil;_q(true);_d()
-if autoLeave then _M(wasPeer,hadSummon)end
-_l()
-if autoLeave and wasFree then _Z()end
-return true
-end
-_y=function(reqId,delay,isQr)
-if _x and _j(_x.Cancel)then _x.Cancel()end
-_x=OS.After(delay,function()
-local a=_a.active
-if not a or a.id~=reqId then return end
-if a.status~="requested"and not(IsSu(a)and _s(a.stage)<SR.ingroup and not _c(a))then return end
-_b(isQr and(a.driver.." did not accept Quick Ride in time.")or(a.driver.." did not reply within "..floor(delay).."s."))
-SendCancelRec(a);FailActive(a,true)
-end)
-end
-_o=function(reqId,delay)
-_A()
-_V=OS.After(delay or _w,function()
-_V=nil
-local a=_a.active
-if not a or a.id~=reqId or not IsFreeQr(a)or a.arrivalSent or _s(a.stage)>=SR.summon_accepted or _a.pendingSummon then return end
-_b(a.driver.." did not summon within 90s.")
-local wp,hs=_c(a),_a.pendingSummon
-SendCancelRec(a);FailActive(a,true,wp,hs)
-end)
-end
-_h=function(a)
-if not a then return false end
-local rk=_s(a.stage)
-if(a.status=="requested"or rk<SR.ingroup or _a.pendingInviteFrom~=nil)and _c(a)then
-if a.status=="requested"and a.startedInGroup then return false end
-local ch,drop=false,not IsFreeQr(a)and(IsSu(a)or a.priceVerified)
-if a.status=="requested"then
-_f();if IsFreeQr(a)then _o(a.id)elseif drop then qb=nil end
-a.status,a.acceptedAt,ch="accepted",a.acceptedAt or _H(),true
-if IsSu(a)then a.priceVerified=true;if not IsFreeQr(a)then qb=nil end end
-elseif drop then _f();qb=nil end
-if _a.pendingInviteFrom~=nil then _a.pendingInviteFrom,ch=nil,true end
-if a.stage~="failed"and rk<SR.ingroup then a.stage,ch="ingroup",true;if not IsFreeQr(a)and(IsSu(a)or a.priceVerified)then qb=nil end end
-if ch then _d()end;return ch
-end
-return false
-end
-local function ArmTimers(reqId,ref,req)
-_f()
-local isQr=(req and req.isQuickRide)and true or false
-if not isQr and not IsSu(ref)then
-_ah=OS.After(_aw,function()
-local a=_a.active
-if not a or a.id~=reqId or a.status~="requested"or a.resent or IsSu(a)then return end
-a.resent=true;_d();_t.SendRequest(ref,req)
-end)
-end
-_y(reqId,isQr and _L or _W,isQr)
-end
-function _a.BookDriver(driver,internalFallback,opts)
-if not _i(driver)or not driver.name then return false,"invalid"end
-opts=_i(opts)and opts or{}
-if driver.readOnly then _b(driver.name.." is a [Chat] listing. Use Whisper to contact manually.");return false,"readonly"end
-if driver.state=="paused"then return false,"paused"end
-local raw=_aE(driver.rawName or driver.name)
-local dk,sk=Key(raw),Key(OS.PlayerName())
-if dk==""or(sk~=""and dk==sk)or OS.IsSelf(raw)then _b("You cannot book yourself.");return false,"self"end
-if OS.Block and OS.Block.IsBlocked(raw,"driver")then _b(_ao(raw).." is on your blocklist.");return false,"blocked"end
-if OS.PlayerIsDead()then _b("Cannot book a summon while dead or ghost.");return false,"dead"end
-if _at()or _T()then _b("Cannot book a summon while in combat or restricted.");return false,"combat"end
-local inGrp=_F()or _r()
-local startedInGrp=inGrp and(_C(dk)~=nil)
-if inGrp and not startedInGrp then _b("Leave your current group before booking a summon with another driver.");return false,"in_group"end
-local isQr=opts.isQuickRide and true or false
-local reqP=_g((isQr and opts.overridePrice~=nil)and opts.overridePrice or driver.price)
-if _j(_t.CanSendRequest)and not _t.CanSendRequest(driver,isQr)then return false,"no_adapter"end
-if not internalFallback then qb=nil;_e()end
-_S=false
-if _a.active then
-if _s(_a.active.stage)<SR.arrived then CancelActive(false)
-else _f();_n();_e();_a.active=nil;_q(true);_d()end
-end
-local fz,fsz=_aD(),_am()
-local req={id=OS.NewId(),dest=driver.dest or"",price=reqP,isQuickRide=isQr,fromZone=fz}
-local ok,adId,sendErr=_t.SendRequest(driver,req)
-if not ok then
-if sendErr=="cooldown"then _b("Please wait before messaging ".._ao(raw).." again.")
-elseif sendErr=="rate_limit"then _b("Summoners Union request limit reached (5 per 10m). Try again shortly.")end
-return false,sendErr or"send_failed"
-end
-local nowE=_H()
-local freePromised=(driver.quickRide==true and reqP==0)and true or false
-_a.active={
-id=req.id,driver=_ao(raw),rawDriver=raw,driverKey=dk,
-adapterId=adId or driver.adapterId or"native",dest=req.dest,destMapID=_g(driver.mapID),
-price=req.price,requestedPrice=req.price,maxPrice=opts.maxAcceptedPrice~=nil and _g(opts.maxAcceptedPrice)or nil,
-priceVerified=false,paid=false,isQuickRide=isQr,freePromised=freePromised,gifted=false,
-startedInGroup=startedInGrp,_testMode=_Q()and true or nil,
-status="requested",stage="queued",queuePos=0,eta=0,epochTs=nowE,expiresAt=nowE+_O,
-resent=false,arrivalSent=false,fromZone=fz,fromSubZone=fsz,crewKeys={},
-}
-_k()
-if _a.GetRideBounty()then _a.CancelRideBounty("booked")end
-_d()
-ArmTimers(req.id,{name=raw,rawName=raw,adapterId=_a.active.adapterId,sources=driver.sources},req)
-_l()
-if _Q()and OS.TestMode and _j(OS.TestMode.OnRiderBook)then pcall(OS.TestMode.OnRiderBook,driver,req.dest,req.price,isQr)end
-return true,_a.active
-end
-local function StartSeqBook(cands,opts)
-opts=_i(opts)and opts or{}
-local maxT,maxP,isQr,pool=opts.maxTries or _E,opts.maxAcceptedPrice,opts.isQuickRide and true or false,{}
-for i=1,#cands do
-local c=cands[i]
-local cp=isQr and Num(opts.overridePrice,c.price)or Num(c.price,0)
-if maxP==nil or(cp<=maxP and(isQr or maxP==0 or cp>0))then pool[#pool+1]=c end
-end
-if#pool==0 then qb=nil;return false,"none"end
-qb={cands=pool,idx=0,tries=0,maxT=maxT,opts=opts,destKey=opts.exactDestKey,maxP=maxP}
-for i=1,#pool do
-if qb.tries>=maxT then break end
-qb.idx=i
-local ok,res=_a.BookDriver(pool[i],true,opts)
-if ok then qb.tries=qb.tries+1;return true,res end
-if res=="dead"or res=="combat"or res=="in_group"then qb=nil;return false,res end
-end
-qb=nil;if opts.isFreeQr then FreeExhausted(opts.exactDestKey)end
-return false,"send_failed"
-end
-_K=function()
-if not qb or not _i(qb.cands)then return false end
-local opts,maxP,dk,maxT=qb.opts or{},qb.maxP,qb.destKey,qb.maxT or _E
-if(qb.tries or 0)>=maxT then qb=nil;if opts.isFreeQr then FreeExhausted(dk)end;return false,"exhausted"end
-local liveList,liveByKey=_t.GetDrivers("",false),{}
-for i=1,#liveList do local d=liveList[i];if d then local k=Key(d.key or d.name);if k~=""then liveByKey[k]=d end end end
-local nowE=_H()
-local freeCd=opts.isFreeQr and _au(nowE)or nil
-while qb.idx<#qb.cands and(qb.tries or 0)<maxT do
-qb.idx=qb.idx+1
-local c=qb.cands[qb.idx]
-local ck=Key(c.key or c.name)
-local lv=_ab(liveByKey,ck)
-if lv and not lv.readOnly and lv.state=="open"and(lv.seats==nil or Num(lv.seats,1)>0)then
-local lp=_g(lv.price)
-local qrOk=(not opts.isQuickRide)or(CanQr(lv)and Num(lv.queue,0)==0 and((opts.isFreeQr and lp==0 and((freeCd and _ab(freeCd,ck))or 0)<=nowE)or(not opts.isFreeQr and lp>0)))
-local cp=opts.isQuickRide and Num(opts.overridePrice,lp)or lp
-local lk=lv.destKey;if not lk or lk==""then _,lk=_m.Normalize(lv.dest)end
-if qrOk and(not dk or lk==dk)and(maxP==nil or(cp<=maxP and(opts.isQuickRide or maxP==0 or cp>0)))then
-local ok,res=_a.BookDriver(lv,true,opts)
-if ok then qb.tries=(qb.tries or 0)+1;_b("Trying next driver: "..lv.name..".");return true,res end
-if res=="dead"or res=="combat"or res=="in_group"then qb=nil;return false,res end
-end
-end
-end
-qb=nil;if opts.isFreeQr then FreeExhausted(dk)end
-return false,"exhausted"
-end
-local qbCache={entries={},count=0}
-local function ResetQbCache(v,h,sk,fac,ldE,cdE)
-qbCache.ver,qbCache.hour,qbCache.selfKey,qbCache.faction,qbCache.nextLdExp,qbCache.nextFreeCdExp=v,h,sk,fac,ldE,cdE
-qbCache.entries,qbCache.count={},0
-end
-_D=function()ResetQbCache(nil,nil,nil,nil,nil,nil)end
-for _,ev in ipairs({"DRIVERS_CHANGED","BLOCKLIST_CHANGED","TESTMODE_CHANGED","DB_READY"})do OS.On(ev,_D)end
-local function Shuffle(arr)for i=#arr,2,-1 do local j=math.random(1,i);arr[i],arr[j]=arr[j],arr[i]end end
-function _a.GetQuickBookLocations(opts)
-_k()
-opts=_i(opts)and opts or{}
-local sk,fac=Key(OS.PlayerName()),OS.PlayerFaction()
-local flt=Str(opts.filter,""):lower():match("^%s*(.-)%s*$")or""
-local nowE,hour=_H(),OS.CurrentHour()
-local ver=_j(_t.GetDriversVersion)and _t.GetDriversVersion()or nil
-if ver~=nil then
-if qbCache.ver~=ver or qbCache.hour~=hour or qbCache.selfKey~=sk or qbCache.faction~=fac
-or(qbCache.nextLdExp~=nil and nowE>=qbCache.nextLdExp)
-or(qbCache.nextFreeCdExp~=nil and nowE>=qbCache.nextFreeCdExp)then
-ResetQbCache(ver,hour,sk,fac,nil,nil)
-end
-local hit=qbCache.entries[flt];if hit then return hit.list,hit.meta end
-end
-local raw=_t.GetDrivers("",false)
-local ld,isLd,nextLd=(OS.db.rider and RDb().letDown)or{},FS.IsLetDownActive,nil
-for _,ts in pairs(ld)do
-if type(ts)=="number"and isLd(ts,nowE)then local e=floor(ts)+86401;if not nextLd or e<nextLd then nextLd=e end end
-end
-local freeCd,nextCd=_au(nowE)
-local buckets,keys={},{}
-for i=1,#raw do
-local d=raw[i]
-if sk==""or d.key~=sk then
-local dk,dn=d.destKey,d.dest
-if not dk or dk==""then dn,dk=_m.Normalize(d.dest)end
-if dk and dk~=""then
-local b=buckets[dk]
+local aB,b=...local a={}b.Rider=a
+local j,r,X,z,q,ak,A,Z=b.AdapterHost,b.Places,b.FairSort,b.Str,b.Num,b.Sanitize,b.FormatMoney,b.TruncUtf8
+local u,R,aw,E,y,v=b.Key,b.CleanName,b.FullName,b.IsSecret,b.EnsureDB,b.RegisterEvent
+local G,H,aA=math.floor,math.max,math.min
+local aj,a_,aO,aG=600,8,40,150
+local aS,aP,aY,aL=3,6,5,90
+local o,ar,F=600,180,16
+local aT,aU,aV=5000,500000,10000
+local ai,aW,aq,aX=1800,300,60,6
+local g={queued=1,accepted=2,invited=3,ingroup=4,summoning=5,portal=6,summon_accepted=7,arrived=8,paid=9,done=10}a.STAGE_RANK=g
+a.active,a.pendingInviteFrom,a.pendingSummon,a.pendingSummonFrom=nil,nil,false,nil
+local ay,_,ao,ap,e,af,ag=nil,nil,nil,nil,nil,nil,nil
+local ac,L=false,{}local h={open=false,partner=nil,isPeer=false,wOver=false,wStr=false,offered=0,closedAt=0}local aE={["aq20"]="aq",["aq40"]="aq",["molten core"]="brm",["blackwing lair"]="brm",["blackrock depths"]="brm",["blackrock spire"]="brm"}local function c()return b.db and b.db.rider end
+local function f(a)return type(a)=="function"end
+local function k(a)return type(a)=="table"end
+local function M(a)return type(a)=="string"end
+local function d(a)b.Print(a)end
+local function I()return b.IsRestricted()end
+local function V()return b.InCombat()end
+local function s()return b.IsTestMode()end
+local function O()return b.Now()end
+local function w()return b.Epoch()end
+local function l()b.Emit("RIDER_CHANGED")end
+local function K()b.Emit("DRIVERS_CHANGED")end
+local function m(b,a)local b=H(0,G(q(b,0)))return(a and b>a)and a or b end
+local function i(a)return g[z(a,""):lower()]or 0 end
+local function n(a,...)if not f(a)then
+return false end
+local b,a=pcall(a,...)return(b and not E(a)and a)and true or false end
+local function x()return n(IsInGroup)end
+local function t()return n(IsInRaid)end
+local function aC()if f(GetRealZoneText)then
+local a,b=pcall(GetRealZoneText)if a then
+return z(b,"")end end
+return""end
+local function aD()if f(GetSubZoneText)then
+local a,b=pcall(GetSubZoneText)if a then
+return z(b,"")end end
+return""end
+local function aR()local b=40
+if f(GetNumGroupMembers)then
+local c,a=pcall(GetNumGroupMembers)if c and not E(a)and type(a)=="number"and a>0 and a<=40 then
+b=G(a)end end
+return b end
+local function n(a)return(a:gsub("%-+$",""))end
+local function U(a,c)if not a or not c or a==""or c==""then
+return false end
+if a==c then
+return true end
+local a,c=n(a),n(c)if a==""or c==""then
+return false end
+if a==c then
+return true end
+if b.PlayerRealm()==""or a:find(" ",1,true)or c:find(" ",1,true)then
+return a:gsub("%s+","-")==c:gsub("%s+","-")end
+return false end
+local function n(a,d,c)for d=1,d do
+local a=a..d
+local b=b.UnitFullNameKey(a)if b and U(b,c)then
+return a end end end
+local function ad(a)if not a or a==""then
+return nil end
+if t()then
+local a=n("raid",aR(),a)if a then
+return a end end
+return n("party",4,a)end
+local function aa()local a,b=u(b.PlayerName()),b.PlayerRealm():lower()return(a==""and"default"or a).."@"..b end
+local function aQ()local a=(k(C_SummonInfo)and C_SummonInfo.GetSummonConfirmTimeLeft)or GetSummonConfirmTimeLeft
+if not f(a)then
+return nil end
+local b,a=pcall(a)return(b and not E(a)and type(a)=="number")and a or nil end
+local function aJ()local a=(k(C_SummonInfo)and C_SummonInfo.GetSummonConfirmSummoner)or GetSummonConfirmSummoner
+if not f(a)then
+return nil end
+local b,a=pcall(a)return(b and not E(a)and M(a)and a~="")and R(a)or nil end
+local function P()a.pendingSummon,a.pendingSummonFrom=false,nil end
+local function aH()local b=a.active
+if not b or b.stage=="done"or b.arrivalSent or(i(b.stage)>=g.summon_accepted and b.stage~="paid")then
+return false end
+local c=aQ()if c and c>0 then
+a.pendingSummon,a.pendingSummonFrom=true,aJ()or b.driver
+return true end
+return false end
+local function S(b)a.pendingInviteFrom=nil
+P()if b then
+h.isPeer,h.offered=false,0 end end
+local function n(a)if a and f(a.Cancel)then
+a.Cancel()end
+return nil end
+local function at()ay=n(ay)end
+local function J()ao=n(ao)end
+local function al()ap=n(ap)end
+local function N()ag=n(ag)af=nil end
+local function D()at()al()_=n(_)end
+local an,Y,ab,ah,am,p,ax,B,ae
+local function Q(a,c)local d=a[c]if d~=nil then
+return d end
+local b=b.AltRealmlessKey(c)return b and a[b]or nil end
+local function au(a,d)local c=false
+if a[d]~=nil then
+a[d],c=nil,true end
+local b=b.AltRealmlessKey(d)if b and a[b]~=nil then
+a[b],c=nil,true end
+return c end
+local function aN(b)local a=j and j.Get("sumunion")return(a and f(a.CancelPendingReq)and a.CancelPendingReq(b))and true or false end
+local function aF(d)y()local a=c().freeCooldown
+if not k(a)then
+a={}c().freeCooldown=a
+return a,nil end
+local b=nil
+for e,c in pairs(a)do
+local c=m(c)if c<=d then
+a[e]=nil elseif not b or c<b then
+b=c end end
+return a,b end
+local function n(a)return a~=nil and a.adapterId=="sumunion"end
+local function T(a)return(a and(a.isQuickRide or a.adapterId=="sumunion"or a.adapterId=="wyft"or a.gifted))and"Free"or nil end
+a.PriceZeroLabel=T
+local function az(a)if not a or a.quickRide~=true then
+return false end
+if a.adapterId=="native"then
+return true end
+if k(a.sources)then
+for b=1,#a.sources do
+if a.sources[b]=="native"then
+return true end end end
+return false end
+local function C(a)return a~=nil and a.isQuickRide==true and m(a.price)==0 end
+local function aM(a)if not C(a)or not a.driverKey or a.driverKey==""then
+return end
+y()if not k(c().freeCooldown)then
+c().freeCooldown={}end
+c().freeCooldown[a.driverKey]=w()+o
+ah()end
+local function aZ(a)if not a or not a.driverKey or a.driverKey==""then
+return end
+local b=b.db and b.db.rider and c().freeCooldown
+if k(b)and au(b,a.driverKey)then
+ah()end end
+local function o(b)ah()local c,b=r.Normalize(b)if b~=""then
+local a=a.GetQuickBookLocations()for c=1,#a do
+local a=a[c]if a.key==b then
+if a.qrAvailable and not a.qrIsFree and a.qrPrice and a.qrPrice>0 then
+d("Free Quick Ride unavailable — paid Quick Ride is "..A(a.qrPrice).." (click again to book)")end
+break end end end
+K()end
+local function W(a)if not a or not a.id or not a.driverKey or n(a)then
+return end
+local f=a.rawDriver or a.driver
+local g=j.SendCancel(a.adapterId,f,a.id)and true or false
+local d,e,b,c=O(),0,nil,nil
+for f,a in pairs(L)do
+if(d-a.ts)>ar then
+L[f]=nil else
+e=e+1
+if not c or a.ts<c then
+b,c=f,a.ts end end end
+if e>=F and b and not L[a.id]then
+L[b]=nil end
+L[a.id]={id=a.id,adapterId=a.adapterId,target=f,driverKey=a.driverKey,sent=g,retries=0,lastRetryAt=g and d or 0,ts=d}end
+local function aI(a,b)if j.SendCancel(a.adapterId,a.target,a.id)then
+a.sent,a.retries,a.lastRetryAt=true,a.retries+1,b end end
+local function F(d,i,f,j)local h,g=C(d),d.dest
+if n(d)then
+aN(d.rawDriver or d.driver)end
+aM(d)D()J()N()a.active=nil
+S(true)p()if f then
+ax(f,j)end
+l()if i and e then
+if f and(x()or t())then
+if not s()and(b.db and b.db.rider and c().autoLeaveOnCancel)then
+af={wasFree=h,dest=g}ag=b.After(2,function()local b=af
+af,ag=nil,nil
+if not b or a.active or not e then
+return end
+if not(x()or t())then
+an()else
+e=nil
+if b.wasFree then
+o(b.dest)end end end)else
+e=nil
+if h then
+o(g)end end else
+an()end else
+if not i then
+e=nil end
+if h then
+o(g)end end end
+local function ag(a)local c={}if k(a.crewKeys)then
+for a,b in pairs(a.crewKeys)do
+if b then
+c[a]=true end end end
+return{id=a.id,driver=a.driver,rawDriver=a.rawDriver or a.driver,driverKey=a.driverKey,adapterId=a.adapterId,dest=a.dest,destMapID=m(a.destMapID),price=a.price,requestedPrice=a.requestedPrice or a.price,maxPrice=a.maxPrice,priceVerified=a.priceVerified and true or false,paid=a.paid and true or false,status=a.status,stage=a.stage,queuePos=a.queuePos or 0,eta=a.eta or 0,epochTs=a.epochTs or w(),acceptedAt=b.OptNum(a.acceptedAt),expiresAt=w()+aj,resent=a.resent and true or false,arrivalSent=a.arrivalSent and true or false,_arrivedLocal=a._arrivedLocal and true or nil,_needLanded=a._needLanded and true or nil,_needSummonAcc=a._needSummonAcc and true or nil,_testMode=a._testMode and true or nil,fromZone=a.fromZone or"",fromSubZone=a.fromSubZone or"",payee=a.payee,thanked=a.thanked and true or false,isQuickRide=a.isQuickRide and true or false,freePromised=a.freePromised and true or false,gifted=a.gifted and true or false,startedInGroup=a.startedInGroup and true or false,_recorded=a._recorded and true or false,crewKeys=c}end
+p=function()y()if not k(c().activeByChar)then
+c().activeByChar={}end
+local b=aa()if a.active then
+a.active.expiresAt=w()+aj
+c().activeByChar[b]=ag(a.active)else
+c().activeByChar[b]=nil end end
+function a.RestoreActive()y()if not k(c().activeByChar)then
+c().activeByChar={}return nil end
+local e=w()for b,a in pairs(c().activeByChar)do
+if not k(a)or e>q(a.expiresAt,0)or a.stage=="done"then
+c().activeByChar[b]=nil end end
+local d=c().activeByChar[aa()]if k(d)and d.id and d.driverKey then
+local h=d.isQuickRide and aP or(m(d.queuePos)>0 and aG or aO)local f,j=H(0,e-q(d.epochTs,e)),(d.priceVerified or i(d.stage)>=g.ingroup)if d.status=="requested"and not j and f>h then
+c().activeByChar[aa()]=nil
+return nil end
+local c=ag(d)c.expiresAt=q(d.expiresAt,e+aj)if c.status=="requested"and j then
+c.status="accepted"end
+D()a.active=c
+ae(c)if c.status=="requested"or(n(c)and i(c.stage)<g.ingroup and not B(c))then
+local a=n(c)and c.status=="accepted"and b.OptNum(c.acceptedAt)or nil
+local a=n(c)and c.status=="accepted"and(a and(65-H(0,e-a))or(65-f))or(h-f)Y(c.id,H(1,a),c.isQuickRide)end
+aH()if C(c)and c.status=="accepted"and not c.arrivalSent and i(c.stage)<g.summon_accepted and not a.pendingSummon then
+ab(c.id,H(1,aL-H(0,e-(b.OptNum(c.acceptedAt)or q(c.epochTs,e)))))end
+l()return a.active end
+return nil end
+local function aK(b,a)local a=aw(a)if a==""or a:find("-",1,true)then
+return a end
+local b=b and aw(b.rawDriver or""):match("^.-%-(.+)$")or nil
+return(b and b~="")and(a.."-"..b)or a end
+local function av(a,b)if not a or not b then
+return end
+local b=u(aK(a,b))if b==""or b==a.driverKey then
+return end
+if not k(a.crewKeys)then
+a.crewKeys={}end
+if a.crewKeys[b]then
+return end
+local c=0
+for a in pairs(a.crewKeys)do
+c=c+1 end
+if c<6 then
+a.crewKeys[b]=true end end
+local function as(a,b)if not a then
+return false end
+local b=u(b)if b==""then
+return false end
+if U(b,a.driverKey)then
+return true end
+if k(a.crewKeys)then
+if a.crewKeys[b]then
+return true end
+for a,c in pairs(a.crewKeys)do
+if c and U(b,a)then
+return true end end end
+return false end
+local function ag(c,a,d)for d=1,d do
+local b,a=b.UnitFullNameKey(a..d)if a and as(c,a)then
+return true end end
+return false end
+B=function(a)if not a or not(x()or t())then
+return false end
+if t()and ag(a,"raid",aR())then
+return true end
+return ag(a,"party",4)end
+local function ag()if s()then
+if b.TestMode and f(b.TestMode.SimulateLeave)then
+return b.TestMode.SimulateLeave()end
+d("[Test Mode] Simulated leaving party.")return true end
+if I()then
+return false,"restricted"end
+if k(C_PartyInfo)and f(C_PartyInfo.LeaveParty)then
+return pcall(C_PartyInfo.LeaveParty)and true or false elseif f(LeaveParty)then
+return pcall(LeaveParty)and true or false end
+return false,"unavailable"end
+ax=function(e,d)if s()or not e or not(b.db and b.db.rider and c().autoLeaveOnCancel)or not(x()or t())then
+return end
+if d then
+if not V()and not I()then
+local a=(k(C_SummonInfo)and C_SummonInfo.CancelSummon)or CancelSummon
+if f(a)then
+pcall(a)end
+if f(StaticPopup_Hide)then
+pcall(StaticPopup_Hide,"CONFIRM_SUMMON")end end
+b.After(0.2,function()if not a.active and(x()or t())then
+local b,a=ag()if not b and a=="restricted"then
+ac=true end end end)return end
+local b,a=ag()if not b and a=="restricted"then
+ac=true end end
+local function aR(c)D()J()N()local b=a.active
 if not b then
-local p=_m.ByKey(dk)
-local ax,ay=_m.MiniMapPos(p or dk)
-b={key=dk,name=(p and p.name)or dn or dk,zone=(p and p.zone)or"",ax=ax,ay=ay,freeQr={},paidQr={},paidP={},norm={{},{},{},{},{}}}
-buckets[dk],keys[#keys+1]=b,dk
-end
-local seatsOk=(d.seats==nil)or(Num(d.seats,1)>0)
-if CanQr(d)and not d.readOnly and d.state=="open"and seatsOk and d.queue==0 then
-local dp=_g(d.price)
-if dp==0 then if(_ab(freeCd,d.key)or 0)<=nowE then b.freeQr[#b.freeQr+1]=d end
-else b.paidQr[#b.paidQr+1]=d;b.paidP[#b.paidP+1]=dp end
-end
-local t=d.readOnly and 4 or(d.state=="open"and seatsOk and(d.queue==0 and 1 or 2))or(((d.state=="open"and not seatsOk)or d.state=="busy")and 3)or 5
-local nt=b.norm[t];nt[#nt+1]=d
-end
-end
-end
-local list,qrHubs={},0
-for i=1,#keys do
-local b=buckets[keys[i]]
-local qrD,qrN,qrP,qrFree,qrAv,paidP={},0,nil,false,false,nil
-if#b.freeQr>0 then
-qrD,qrN,qrP,qrFree,qrAv=b.freeQr,#b.freeQr,0,true,true
-if#b.paidQr>0 then paidP=FS.QuickRidePrice(#b.paidQr,b.paidP)end
-elseif#b.paidQr>0 then
-qrD,qrN=b.paidQr,#b.paidQr
-qrP=FS.QuickRidePrice(qrN,b.paidP);qrAv=(qrP~=nil)
-end
-if qrN>1 then
-local lm,hm={},{}
-for j=1,qrN do local dk=qrD[j].key;lm[dk]=isLd(_ab(ld,dk),nowE);hm[dk]=FS.TieHash(dk,b.key,hour)end
-table.sort(qrD,function(x,y)
-local lx,ly=lm[x.key],lm[y.key];if lx~=ly then return not lx end
-local hx,hy=hm[x.key],hm[y.key];if hx~=hy then return hx<hy end
-return x.key<y.key
-end)
-end
-local nTier,nWin=nil,nil
-for t=1,5 do if#b.norm[t]>0 then nTier,nWin=t,b.norm[t];break end end
-if qrAv or nWin then
-if flt==""or b.name:lower():find(flt,1,true)or b.key:lower():find(flt,1,true)or b.zone:lower():find(flt,1,true)then
-local nTop=nWin and nWin[1]or nil
-local nBP,openB,minQ=nTop and nTop.price or 0,#b.norm[1]+#b.norm[2],0
-if openB>0 then
-minQ=999
-for t=1,2 do for j=1,#b.norm[t]do local qv=Num(b.norm[t][j].queue,0);if qv<minQ then minQ=qv end end end
-end
-local wl,allP=qrAv and qrD or nWin,true
-for j=1,#wl do if not isLd(_ab(ld,wl[j].key),nowE)then allP=false;break end end
-if qrAv then qrHubs=qrHubs+1 end
-list[#list+1]={
-key=b.key,name=b.name,ax=b.ax,ay=b.ay,availTier=qrAv and 1 or(nTier+1),
-qrAvailable=qrAv,qrCount=qrN,qrPrice=qrP,qrIsFree=qrFree,paidQrPrice=paidP,qrDrivers=qrD,
-normalWinTier=nTier,normalTopDriver=nTop,normalBookPrice=nBP,
-freeCount=qrAv and qrN or#b.norm[1],queuedCount=#b.norm[2],busyCount=#b.norm[3],chatCount=#b.norm[4],pausedCount=#b.norm[5],
-openBookableCount=openB,minQueue=minQ,displayPrice=qrAv and qrP or nBP,
-allPenalized=allP,canBookNormal=(nTier==1 or nTier==2),drivers=wl,
-}
-end
-end
-end
-local sorted,meta=FS.SortLocations(list),{totalLocations=#list,qrLocations=qrHubs}
-if ver~=nil then
-local pv=_t.GetDriversVersion()
-if pv~=nil then
-if qbCache.ver~=pv or qbCache.hour~=hour or qbCache.selfKey~=sk or qbCache.faction~=fac or qbCache.count>=16 then
-ResetQbCache(pv,hour,sk,fac,nextLd,nextCd)
-else qbCache.nextLdExp,qbCache.nextFreeCdExp=nextLd,nextCd end
-qbCache.entries[flt],qbCache.count={list=sorted,meta=meta},qbCache.count+1
-end
-end
-return sorted,meta
-end
-function _a.QuickRideLocation(destKey,shownQrPrice)
-local list,loc=_a.GetQuickBookLocations(),nil
-for i=1,#list do if list[i].key==destKey then loc=list[i];break end end
-if not loc or not loc.qrAvailable then
-_b("No Quick Ride available for "..Str(destKey,"location")..".");_Z();return false,"no_quickride"
-end
-if shownQrPrice~=nil and loc.qrPrice>shownQrPrice then
-_b("Quick Ride price changed to "..FM(loc.qrPrice,"Free").." — click again to confirm.")
-_Z();return false,"price_changed",loc.qrPrice
-end
-_k()
-local ld,isLd,nowE=(OS.db.rider and RDb().letDown)or{},FS.IsLetDownActive,_H()
-local cln,pen,src,pool={},{},loc.qrDrivers or{},{}
-for i=1,#src do local d=src[i];if isLd(_ab(ld,d.key),nowE)then pen[#pen+1]=d else cln[#cln+1]=d end end
-Shuffle(cln);Shuffle(pen)
-for i=1,#cln do pool[#pool+1]=cln[i]end
-for i=1,#pen do pool[#pool+1]=pen[i]end
-return StartSeqBook(pool,{exactDestKey=destKey,overridePrice=loc.qrPrice,maxAcceptedPrice=loc.qrPrice,isQuickRide=true,isFreeQr=loc.qrIsFree,maxTries=_ax})
-end
-function _a.QuickBookLocation(destKey,shownPrice)
-_k()
-local raw,sk,cands,qC=_t.GetDrivers("",false),Key(OS.PlayerName()),{},{}
-for i=1,#raw do
-local d=raw[i]
-local dk=d.destKey;if not dk or dk==""then _,dk=_m.Normalize(d.dest)end
-if dk==destKey and not d.readOnly and d.state=="open"and(d.seats==nil or Num(d.seats,1)>0)and d.key~=sk then
-if Num(d.queue,0)==0 then cands[#cands+1]=d else qC[#qC+1]=d end
-end
-end
-for i=1,#qC do cands[#cands+1]=qC[i]end
-if#cands==0 then _Z();return false,"none"end
-local top=cands[1]
-if shownPrice~=nil and top.price>shownPrice then
-_b("Price changed to "..FM(top.price).." — click again to confirm.")
-_Z();return false,"price_changed",top.price
-end
-return StartSeqBook(cands,{exactDestKey=destKey,maxAcceptedPrice=top.price,isQuickRide=false})
-end
-function _a.Cancel()qb=nil;_e();return CancelActive(true)end
-function _a.EndRide()
-local a=_a.active
-if not a then return false end
-if a._needLanded and not a.arrivalSent and not IsSu(a)and not _T()then
-if _t.SendLanded(a.adapterId,a.rawDriver or a.driver,a.id)then a.arrivalSent,a._needLanded=true,nil end
-end
-if _s(a.stage)<SR.arrived or(IsFreeQr(a)and not a.arrivalSent and not a._arrivedLocal)then return _a.Cancel()end
-qb=nil;_e();_f();_n();_a.active=nil;_q(true);_d();_l()
-return true
-end
-function _a.OpenTradeWithDriver()
-local a=_a.active
-if not a then return false,"no_active"end
-if _Q()then
-if OS.TestMode and _j(OS.TestMode.SimulateTrade)then return OS.TestMode.SimulateTrade(a.rawDriver or a.driver)end
-_b("[Test Mode] Simulated opening trade with "..Str(a.driver,"driver").." ("..FM(a.price,FreeLbl(a))..").");return true
-end
-if _at()or _T()then _b("Cannot open trade during combat.");return false,"combat"end
-local u=(a.payee and a.payee~="")and _C(Key(a.payee))or _C(a.driverKey)
-if not u and _i(a.crewKeys)then for k,on in pairs(a.crewKeys)do if on then u=_C(k);if u then break end end end end
-if not u then _b(a.driver.." is not in your party or raid.");return false,"not_in_group"end
-if _j(CheckInteractDistance)then
-local ok,near=pcall(CheckInteractDistance,u,2)
-if not ok or _P(near)or not near then _b(a.driver.." is too far away to trade.");return false,"out_of_range"end
-end
-if not _j(InitiateTrade)then return false,"unavailable"end
-if not pcall(InitiateTrade,u)then return false,"trade_failed"end
-return true
-end
-function _a.AcceptPendingInvite()
-if not _a.pendingInviteFrom then return false,"no_invite"end
-if _Q()then
-if OS.TestMode and _j(OS.TestMode.SimulateAccept)then OS.TestMode.SimulateAccept()
-else _b("[Test Mode] Simulated accepting invite from "..Str(_a.pendingInviteFrom,"driver")..".")end
-_a.pendingInviteFrom=nil;_l();return true
-end
-if _T()then return false,"restricted"end
-local fn=(_i(C_PartyInfo)and _j(C_PartyInfo.AcceptGroup)and C_PartyInfo.AcceptGroup)or(_j(AcceptGroup)and AcceptGroup)or nil
-if not fn then return false,"unavailable"end
-if not pcall(fn)then return false,"failed"end
-if _a.active then _a.active._acceptSentAt=Now()end
-if _j(StaticPopup_FindVisible)then
-for _,w in ipairs({"PARTY_INVITE","PARTY_INVITE_XREALM"})do
-local ok,dlg=pcall(StaticPopup_FindVisible,w)
-if ok and _i(dlg)then dlg.inviteAccepted=1 end
-end
-end
-if _j(StaticPopup_Hide)then pcall(StaticPopup_Hide,"PARTY_INVITE");pcall(StaticPopup_Hide,"PARTY_INVITE_XREALM")end
-_a.pendingInviteFrom=nil
-if _a.active and _s(_a.active.stage)<SR.invited then _a.active.stage="invited";_d()end
-_l();return true
-end
-local function OnSummonOk()
-local a=_a.active
-if not a or not _a.pendingSummon or _T()or OS.PlayerIsDead()then return end
-_p();_A();qb=nil
-a.fromMapID,a.fromX,a.fromY=_m.Coords()
-if IsSu(a)or _t.SendSummonAccepted(a.adapterId,a.rawDriver or a.driver,a.id)then a._needSummonAcc=nil else a._needSummonAcc=true end
-if _s(a.stage)<SR.summon_accepted then a.stage=a.paid and"paid"or"summon_accepted"end
-_d();_n()
-local rid=a.id
-_av=OS.After(3,function()
-_av=nil
-local c=_a.active
-if not c or c.id~=rid or c.arrivalSent or _s(c.stage)<SR.summon_accepted then return end
-local mv,cm,cx,cy=false,_m.Coords()
-if cm>0 and c.fromMapID and c.fromMapID>0 then
-local dx,dy=cx-Num(c.fromX,0),cy-Num(c.fromY,0)
-if cm~=c.fromMapID or(dx*dx+dy*dy)>=0.0004 then mv=true end
-end
-if not mv and _j(CheckInteractDistance)then
-local u=_C(c.driverKey)
-if u then local ok,nr=pcall(CheckInteractDistance,u,2);if ok and not _P(nr)and nr then mv=true end end
-end
-if mv then _I("INTRA_SUBZONE")end
-end)
-_l()
-end
-local function OnAcceptGrp()
-local a=_a.active
-if a then a._acceptSentAt=Now()end
-end
-local function OnDeclineGrp()
-if not _a.pendingInviteFrom then return end
-_a.pendingInviteFrom=nil
-local a=_a.active
-if a and IsSu(a)and not _F()and not _r()and not _c(a)then
-_b(a.driver.."'s invite was declined.");FailActive(a,true);return
-end
-_l()
-end
-if _j(hooksecurefunc)then
-if _i(C_SummonInfo)and _j(C_SummonInfo.ConfirmSummon)then pcall(hooksecurefunc,C_SummonInfo,"ConfirmSummon",OnSummonOk)end
-if _j(ConfirmSummon)then pcall(hooksecurefunc,"ConfirmSummon",OnSummonOk)end
-if _i(C_PartyInfo)and _j(C_PartyInfo.AcceptGroup)then pcall(hooksecurefunc,C_PartyInfo,"AcceptGroup",OnAcceptGrp)end
-if _j(AcceptGroup)then pcall(hooksecurefunc,"AcceptGroup",OnAcceptGrp)end
-if _i(C_PartyInfo)and _j(C_PartyInfo.DeclineGroup)then pcall(hooksecurefunc,C_PartyInfo,"DeclineGroup",OnDeclineGrp)end
-if _j(DeclineGroup)then pcall(hooksecurefunc,"DeclineGroup",OnDeclineGrp)end
-end
-function _a.AcceptPendingSummon()
-if not _a.pendingSummon then return false,"no_summon"end
-if _Q()then
-if OS.TestMode and _j(OS.TestMode.SimulateSummon)then OS.TestMode.SimulateSummon()
-else _b("[Test Mode] Simulated accepting summon to "..Str(_a.active and _a.active.dest,"destination")..".")end
-_p();if _a.active then _d()end;_l();return true
-end
-if _T()then return false,"restricted"end
-if OS.PlayerIsDead()then return false,"dead"end
-local tl=_al()
-if tl~=nil and tl<=0 then _p();_l();return false,"expired"end
-local fn=(_i(C_SummonInfo)and C_SummonInfo.ConfirmSummon)or ConfirmSummon
-if not _j(fn)then return false,"unavailable"end
-if not pcall(fn)then return false,"failed"end
-if _j(StaticPopup_Hide)then pcall(StaticPopup_Hide,"CONFIRM_SUMMON")end
-OnSummonOk();return true
-end
-function _a.ToggleFav(name)
-local k=Key(name);if k==""then return false end
-_k()
-local t=RDb().favs;if not _i(t)then t={};RDb().favs=t end
-if _ab(t,k)then _aC(t,k);_Z();return false end
-t[k]=true;_Z();return true
-end
-function _a.ClearLetDown(name)
-_k()
-local t=RDb().letDown;if not _i(t)then return false end
-if name==nil then RDb().letDown={};_Z();return true end
-local k=Key(name);if k~=""and _aC(t,k)then _Z();return true end
-return false
-end
-OS.On("DB_READY",function()_a.RestoreActive()end)
-OS.On("DRIVER_UNREACHABLE",function(rawName)
-local a=_a.active
-if not a or a.status~="requested"then return end
-local k=Key(rawName);if k==""or not _an(k,a.driverKey)then return end
-_b(a.driver.." is offline or unreachable.");FailActive(a,true)
-end)
-local function FlushPendingRiderMsgs()
-if _T()then return end
-local now=Now()
-for id,rc in pairs(_z)do
-if(now-rc.ts)>_ac then _z[id]=nil elseif not rc.sent and rc.retries<3 then RetryCancel(rc,now)end
-end
-if _S then
-if _a.active or not(_F()or _r())or DoLeaveParty()then _S=false end
-end
-local a=_a.active
-if a and not IsSu(a)then
-if a._needSummonAcc and not a.arrivalSent and not a._needLanded and _t.SendSummonAccepted(a.adapterId,a.rawDriver or a.driver,a.id)then a._needSummonAcc=nil;_d()end
-if a._needLanded and not a.arrivalSent and _t.SendLanded(a.adapterId,a.rawDriver or a.driver,a.id)then a.arrivalSent,a._needLanded=true,nil;_d();_l()end
-end
-end
-_B("PLAYER_REGEN_ENABLED",FlushPendingRiderMsgs)
-_B("ADDON_RESTRICTION_STATE_CHANGED",function()FlushPendingRiderMsgs();if _a.active then _l()end end)
-OS.Every(5,FlushPendingRiderMsgs)
-OS.On("BLOCKLIST_CHANGED",function()
-local a=_a.active
-if a and _s(a.stage)<SR.arrived and OS.Block and OS.Block.IsBlocked(a.rawDriver or a.driver,"driver")then
-_b("Cancelled ride with blocked driver "..a.driver..".");_a.Cancel()
-end
-end)
-_B("CHAT_MSG_SYSTEM",function(_,msg)
-local a=_a.active
-if not a or a.status~="requested"then return end
-local who=OS.MatchPlayerNotFound(msg)
-if who and _an(Key(who),a.driverKey)then _b(a.driver.." is offline or unreachable.");FailActive(a,true)end
-end)
-for _,ev in ipairs({"PLAYER_DEAD","PLAYER_ALIVE","PLAYER_UNGHOST"})do
-_B(ev,function(e)if e=="PLAYER_DEAD"then _p()end;if _a.active then _l()end end)
-end
-OS.On("RIDE_EVENT",function(evt)
-if not _i(evt)then return end
-if evt.from and OS.Block and OS.Block.IsBlocked(evt.from,"driver")then return end
-local a=_a.active
-local suA=a and IsSu(a)and a.status=="requested"and evt.adapterId=="sumunion"and evt.kind=="A"and evt.id==nil
-if not a or(not suA and evt.id~=a.id)then
-if(evt.kind=="A"or evt.kind=="P"or evt.kind=="S")and evt.id and _z[evt.id]then
-local rc,now=_z[evt.id],Now()
-if(now-rc.ts)>_ac then _z[evt.id]=nil
-elseif _an(Key(evt.from),rc.driverKey)and rc.retries<3 and(now-rc.lastRetryAt)>=5 then RetryCancel(rc,now)end
-end
-return
-end
-local fk=Key(evt.from)
-if fk==""or not _an(fk,a.driverKey)then return end
-if evt.kind=="A"then
-if a.priceVerified or a.status=="done"or _s(a.stage)>=SR.ingroup then return end
-local rawP=OS.OptNum(evt.price)
-local rp=_g(a.requestedPrice~=nil and a.requestedPrice or a.price)
-if a.isQuickRide and rp>0 and(rawP==nil or rawP<0)then return end
-local ap=(rawP and rawP>=0)and min(999999999,floor(rawP))or 0
-local cap=(a.maxPrice~=nil)and _g(a.maxPrice)or rp
-local overFree=(a.freePromised and ap>0)
-local isFr=a.isQuickRide or IsSu(a)or a.adapterId=="wyft";if overFree or((cap>0 or isFr)and ap>cap)or(cap==0 and not isFr and ap>500000)then
-_b("Warning: "..a.driver.." quoted "..FM(ap).." (higher than allowed). Request cancelled.")
-local wp,hs=_c(a),_a.pendingSummon
-SendCancelRec(a)
-if not _at()and _j(StaticPopup_Hide)then pcall(StaticPopup_Hide,"PARTY_INVITE");pcall(StaticPopup_Hide,"PARTY_INVITE_XREALM")end
-FailActive(a,true,wp,hs);return
-end
-local suWait=IsSu(a)and not _c(a)
-if suWait then _aa();_y(a.id,65,false)else _f()end
-a.status="accepted";a.priceVerified=true;a.acceptedAt=a.acceptedAt or _H()
-if _s(a.stage)<SR.accepted then a.stage=(IsSu(a)and _a.pendingInviteFrom)and"invited"or"accepted"end
-if a.startedInGroup and _c(a)and _s(a.stage)<SR.ingroup then a.stage="ingroup"end
-if IsSu(a)then a.price=rp
-elseif ap>0 or((a.isQuickRide or evt.free or(rawP~=nil and rawP==0))and ap==0)then a.price=ap end
-if IsFreeQr(a)then _o(a.id)elseif not suWait then qb=nil end
-a.eta=_g(evt.eta,3600);_d()
-_b(a.driver.." accepted your ride ("..FM(a.price,FreeLbl(a))..").")
-elseif evt.kind=="N"then
-local reason=San(evt.reason,32);if reason==""then reason="busy"end
-local rk=_s(a.stage)
-if reason=="kicked"then if rk>=SR.arrived then return end
-elseif rk>=SR.summoning then return end
-local wasReq=(a.status=="requested")
-if wasReq and reason=="closed"and _j(_t.List)then
-local ads=_t.List()
-for i=1,#ads do local ad=ads[i];if ad and _t.IsEnabled(ad.id)and not ad.readOnly then _t.RemoveDriver(ad.id,a.rawDriver or a.driver)end end
-end
-_b(a.driver.." declined: "..reason..".")
-FailActive(a,wasReq and reason~="kicked",_c(a),_a.pendingSummon);return
-elseif evt.kind=="C"then
-if _s(a.stage)>=SR.arrived then return end
-_b(a.driver.." cancelled the ride.");OS.PlayAlert("cancel")
-FailActive(a,a.status=="requested",_c(a),_a.pendingSummon);return
-elseif evt.kind=="P"then
-if a.status=="requested"then _aa();if not a.isQuickRide then _y(a.id,_X,false)end end
-a.queuePos,a.eta=_g(evt.pos,99),_g(evt.eta,3600);_d()
-elseif evt.kind=="S"then
-local ns=Str(evt.stage,""):lower()
-if ns=="gift"or evt.free then
-a.price=0
-if ns=="gift"then a.gifted=true;_d();_b(a.driver.." gifted your ride (Free)!");_l();return end
-end
-if evt.payee and evt.payee~=""and evt.payee~="g"then
-local qp=QualifyDriverRealm(a,evt.payee)
-a.payee=_ao(qp);AddCrewKey(a,qp)
-end
-if _i(evt.crew)then for i=1,#evt.crew do AddCrewKey(a,evt.crew[i])end
-elseif _aj(evt.crew)and evt.crew~=""then AddCrewKey(a,evt.crew)end
-if ns=="done"then
-if _s(a.stage)<SR.accepted then return end
-_f();_n();qb=nil
-if _s(a.stage)>=SR.arrived and not a._recorded and OS.RecordRide then a._recorded=true;OS.RecordRide()end
-a.stage,a.status="done","done";_q(true)
-_b("Summon completed with "..a.driver.." — click Finish.");_d()
-elseif ns=="failed"then
-if a.stage=="done"or a.arrivalSent or(_s(a.stage)>=SR.arrived and a.stage~="paid")then return end
-a.stage="failed";_n();_p();_d();_b("Summon failed with "..a.driver..".")
-elseif ns~=""then
-if ns=="arrived"and IsFreeQr(a)and not a.arrivalSent then return end
-local nr=_s(ns)
-if nr>0 then
-if nr>=SR.accepted then
-if a.status=="requested"and(a.priceVerified or nr>=SR.ingroup)then
-_f();a.status="accepted";a.acceptedAt=a.acceptedAt or _H()
-if IsFreeQr(a)then _o(a.id)elseif IsSu(a)or a.priceVerified then qb=nil end
-end
-if nr>=SR.ingroup and not IsFreeQr(a)and(IsSu(a)or a.priceVerified)then qb=nil end
-end
-local cr=_s(a.stage)
-if nr>=cr or cr==0 or((ns=="summoning"or ns=="portal")and cr<SR.summon_accepted)then
-a.stage=(a.paid and(ns=="summon_accepted"or ns=="arrived"))and"paid"or ns
-end
-_d()
-end
-end
-end
-_l()
-end)
-_B("PARTY_INVITE_REQUEST",function(_,sender)
-if _P(sender)then return end
-if OS.Block and OS.Block.IsBlocked(sender,"driver")then return end
-local cln,a=_ao(sender),_a.active
-if a and a.stage~="done"and IsPeer(a,sender)then
-if IsSu(a)and _s(a.stage)<SR.ingroup then _y(a.id,65,false)end
-_a.pendingInviteFrom=cln;OS.PlayAlert("invite");_k()
-if(OS.db.rider and RDb().autoAcceptInvite~=false)and not _F()and not _r()and not _at()and not _T()and not OS.PlayerIsDead()
-and _a.AcceptPendingInvite()then _b("Auto-accepted invite from "..cln..".");return end
-_b("Invite received from "..cln..". Click Accept Invite in OpenSummons.");_l()
-end
-end)
-_B("PARTY_INVITE_CANCEL",function()
-local hadInv,a=_a.pendingInviteFrom~=nil,_a.active
-if hadInv then _a.pendingInviteFrom=nil end
-if a and IsSu(a)and not _F()and not _r()and not _c(a)and(hadInv or a.stage=="invited")then
-local now=Now()
-if a._acceptSentAt and now>=a._acceptSentAt and(now-a._acceptSentAt)<=2 then
-local rid=a.id
-OS.After(1,function()
-local c=_a.active
-if not c or c.id~=rid or not IsSu(c)then return end
-if _F()or _r()or _c(c)or _s(c.stage)>=SR.ingroup then return end
-_b(c.driver.."'s invite was closed.");FailActive(c,true)
-end)
-if hadInv then _l()end
-return
-end
-_b(a.driver.."'s invite was closed.");FailActive(a,true);return
-end
-if hadInv then _l()end
-end)
-_B("GROUP_ROSTER_UPDATE",function()
-if not _a.active and _v and not _F()and not _r()then
-_e()
-if qb then _K()end
-return
-end
-local a=_a.active
+return false end
+local f,e=c and B(b)or false,a.pendingSummon
+local d=C(b)and not b.arrivalSent
+if d then
+aM(b)end
+if n(b)then
+aN(b.rawDriver or b.driver)end
+W(b)a.active=nil
+S(true)p()if c then
+ax(f,e)end
+l()if c and d then
+K()end
+return true end
+Y=function(e,c,h)if _ and f(_.Cancel)then
+_.Cancel()end
+_=b.After(c,function()local a=a.active
+if not a or a.id~=e then
+return end
+if a.status~="requested"and not(n(a)and i(a.stage)<g.ingroup and not B(a))then
+return end
+d(h and(a.driver.." did not accept Quick Ride in time.")or(a.driver.." did not reply within "..G(c).."s."))W(a)F(a,true)end)end
+ab=function(c,e)al()ap=b.After(e or aL,function()ap=nil
+local b=a.active
+if not b or b.id~=c or not C(b)or b.arrivalSent or i(b.stage)>=g.summon_accepted or a.pendingSummon then
+return end
+d(b.driver.." did not summon within 90s.")local a,c=B(b),a.pendingSummon
+W(b)F(b,true,a,c)end)end
+ae=function(b)if not b then
+return false end
+local d=i(b.stage)if(b.status=="requested"or d<g.ingroup or a.pendingInviteFrom~=nil)and B(b)then
+if b.status=="requested"and b.startedInGroup then
+return false end
+local c,f=false,not C(b)and(n(b)or b.priceVerified)if b.status=="requested"then
+D()if C(b)then
+ab(b.id)elseif f then
+e=nil end
+b.status,b.acceptedAt,c="accepted",b.acceptedAt or w(),true
+if n(b)then
+b.priceVerified=true
+if not C(b)then
+e=nil end end elseif f then
+D()e=nil end
+if a.pendingInviteFrom~=nil then
+a.pendingInviteFrom,c=nil,true end
+if b.stage~="failed"and d<g.ingroup then
+b.stage,c="ingroup",true
+if not C(b)and(n(b)or b.priceVerified)then
+e=nil end end
+if c then
+p()end
+return c end
+return false end
+local function _(e,f,c)D()local d=(c and c.isQuickRide)and true or false
+if not d and not n(f)then
+ay=b.After(a_,function()local a=a.active
+if not a or a.id~=e or a.status~="requested"or a.resent or n(a)then
+return end
+a.resent=true
+p()j.SendRequest(f,c)end)end
+Y(e,d and aP or aO,d)end
+function a.BookDriver(c,v,n)if not k(c)or not c.name then
+return false,"invalid"end
+n=k(n)and n or{}if c.readOnly then
+d(c.name.." is a [Chat] listing. Use Whisper to contact manually.")return false,"readonly"end
+if c.state=="paused"then
+return false,"paused"end
+local h=aw(c.rawName or c.name)local o,k=u(h),u(b.PlayerName())if o==""or(k~=""and o==k)or b.IsSelf(h)then
+d("You cannot book yourself.")return false,"self"end
+if b.Block and b.Block.IsBlocked(h,"driver")then
+d(R(h).." is on your blocklist.")return false,"blocked"end
+if b.PlayerIsDead()then
+d("Cannot book a summon while dead or ghost.")return false,"dead"end
+if V()or I()then
+d("Cannot book a summon while in combat or restricted.")return false,"combat"end
+local k=x()or t()local q=k and(ad(o)~=nil)if k and not q then
+d("Leave your current group before booking a summon with another driver.")return false,"in_group"end
+local k=n.isQuickRide and true or false
+local r=m((k and n.overridePrice~=nil)and n.overridePrice or c.price)if f(j.CanSendRequest)and not j.CanSendRequest(c,k)then
+return false,"no_adapter"end
+if not v then
+e=nil
+N()end
+ac=false
+if a.active then
+if i(a.active.stage)<g.arrived then
+aR(false)else
+D()J()N()a.active=nil
+S(true)p()end end
+local i,t=aC(),aD()local e={id=b.NewId(),dest=c.dest or"",price=r,isQuickRide=k,fromZone=i}local u,j,g=j.SendRequest(c,e)if not u then
+if g=="cooldown"then
+d("Please wait before messaging "..R(h).." again.")elseif g=="rate_limit"then
+d("Summoners Union request limit reached (5 per 10m). Try again shortly.")end
+return false,g or"send_failed"end
+local d=w()local g=(c.quickRide==true and r==0)and true or false
+a.active={id=e.id,driver=R(h),rawDriver=h,driverKey=o,adapterId=j or c.adapterId or"native",dest=e.dest,destMapID=m(c.mapID),price=e.price,requestedPrice=e.price,maxPrice=n.maxAcceptedPrice~=nil and m(n.maxAcceptedPrice)or nil,priceVerified=false,paid=false,isQuickRide=k,freePromised=g,gifted=false,startedInGroup=q,_testMode=s()and true or nil,status="requested",stage="queued",queuePos=0,eta=0,epochTs=d,expiresAt=d+aj,resent=false,arrivalSent=false,fromZone=i,fromSubZone=t,crewKeys={}}y()if a.GetRideBounty()then
+a.CancelRideBounty("booked")end
+p()_(e.id,{name=h,rawName=h,adapterId=a.active.adapterId,sources=c.sources},e)l()if s()and b.TestMode and f(b.TestMode.OnRiderBook)then
+pcall(b.TestMode.OnRiderBook,c,e.dest,e.price,k)end
+return true,a.active end
+local function aj(f,b)b=k(b)and b or{}local h,d,g,c=b.maxTries or aS,b.maxAcceptedPrice,b.isQuickRide and true or false,{}for a=1,#f do
+local a=f[a]local b=g and q(b.overridePrice,a.price)or q(a.price,0)if d==nil or(b<=d and(g or d==0 or b>0))then
+c[#c+1]=a end end
+if#c==0 then
+e=nil
+return false,"none"end
+e={cands=c,idx=0,tries=0,maxT=h,opts=b,destKey=b.exactDestKey,maxP=d}for d=1,#c do
+if e.tries>=h then
+break end
+e.idx=d
+local b,a=a.BookDriver(c[d],true,b)if b then
+e.tries=e.tries+1
+return true,a end
+if a=="dead"or a=="combat"or a=="in_group"then
+e=nil
+return false,a end end
+e=nil
+if b.isFreeQr then
+o(b.exactDestKey)end
+return false,"send_failed"end
+an=function()if not e or not k(e.cands)then
+return false end
+local c,h,f,g=e.opts or{},e.maxP,e.destKey,e.maxT or aS
+if(e.tries or 0)>=g then
+e=nil
+if c.isFreeQr then
+o(f)end
+return false,"exhausted"end
+local i,b=j.GetDrivers("",false),{}for a=1,#i do
+local a=i[a]if a then
+local c=u(a.key or a.name)if c~=""then
+b[c]=a end end end
+local i=w()local j=c.isFreeQr and aF(i)or nil
+while e.idx<#e.cands and(e.tries or 0)<g do
+e.idx=e.idx+1
+local g=e.cands[e.idx]local k=u(g.key or g.name)local b=Q(b,k)if b and not b.readOnly and b.state=="open"and(b.seats==nil or q(b.seats,1)>0)then
+local g=m(b.price)local j=(not c.isQuickRide)or(az(b)and q(b.queue,0)==0 and((c.isFreeQr and g==0 and((j and Q(j,k))or 0)<=i)or(not c.isFreeQr and g>0)))local i=c.isQuickRide and q(c.overridePrice,g)or g
+local g=b.destKey
+if not g or g==""then
+aB,g=r.Normalize(b.dest)end
+if j and(not f or g==f)and(h==nil or(i<=h and(c.isQuickRide or h==0 or i>0)))then
+local c,a=a.BookDriver(b,true,c)if c then
+e.tries=(e.tries or 0)+1
+d("Trying next driver: "..b.name..".")return true,a end
+if a=="dead"or a=="combat"or a=="in_group"then
+e=nil
+return false,a end end end end
+e=nil
+if c.isFreeQr then
+o(f)end
+return false,"exhausted"end
+local o={entries={},count=0}local function _(e,f,d,a,b,c)o.ver,o.hour,o.selfKey,o.faction,o.nextLdExp,o.nextFreeCdExp=e,f,d,a,b,c
+o.entries,o.count={},0 end
+ah=function()_(nil,nil,nil,nil,nil,nil)end
+for c,a in ipairs({"DRIVERS_CHANGED","BLOCKLIST_CHANGED","TESTMODE_CHANGED","DB_READY"})do
+b.On(a,ah)end
+local function ah(a)for b=#a,2,-1 do
+local c=math.random(1,b)a[b],a[c]=a[c],a[b]end end
+function a.GetQuickBookLocations(a)y()a=k(a)and a or{}local g,i=u(b.PlayerName()),b.PlayerFaction()local e=z(a.filter,""):lower():match("^%s*(.-)%s*$")or""local d,h=w(),b.CurrentHour()local l=f(j.GetDriversVersion)and j.GetDriversVersion()or nil
+if l~=nil then
+if o.ver~=l or o.hour~=h or o.selfKey~=g or o.faction~=i or(o.nextLdExp~=nil and d>=o.nextLdExp)or(o.nextFreeCdExp~=nil and d>=o.nextFreeCdExp)then
+_(l,h,g,i,nil,nil)end
+local a=o.entries[e]if a then
+return a.list,a.meta end end
+local k=j.GetDrivers("",false)local p,n,a=(b.db.rider and c().letDown)or{},X.IsLetDownActive,nil
+for c,b in pairs(p)do
+if type(b)=="number"and n(b,d)then
+local b=G(b)+86401
+if not a or b<a then
+a=b end end end
+local t,c=aF(d)local s,f={},{}for a=1,#k do
+local a=k[a]if g==""or a.key~=g then
+local b,e=a.destKey,a.dest
+if not b or b==""then
+e,b=r.Normalize(a.dest)end
+if b and b~=""then
+local c=s[b]if not c then
+local a=r.ByKey(b)local d,g=r.MiniMapPos(a or b)c={key=b,name=(a and a.name)or e or b,zone=(a and a.zone)or"",ax=d,ay=g,freeQr={},paidQr={},paidP={},norm={{},{},{},{},{}}}s[b],f[#f+1]=c,b end
+local b=(a.seats==nil)or(q(a.seats,1)>0)if az(a)and not a.readOnly and a.state=="open"and b and a.queue==0 then
+local b=m(a.price)if b==0 then
+if(Q(t,a.key)or 0)<=d then
+c.freeQr[#c.freeQr+1]=a end else
+c.paidQr[#c.paidQr+1]=a
+c.paidP[#c.paidP+1]=b end end
+local b=a.readOnly and 4 or(a.state=="open"and b and(a.queue==0 and 1 or 2))or(((a.state=="open"and not b)or a.state=="busy")and 3)or 5
+local b=c.norm[b]b[#b+1]=a end end end
+local k,m={},0
+for a=1,#f do
+local a=s[f[a]]local f,c,g,l,b,o={},0,nil,false,false,nil
+if#a.freeQr>0 then
+f,c,g,l,b=a.freeQr,#a.freeQr,0,true,true
+if#a.paidQr>0 then
+o=X.QuickRidePrice(#a.paidQr,a.paidP)end elseif#a.paidQr>0 then
+f,c=a.paidQr,#a.paidQr
+g=X.QuickRidePrice(c,a.paidP)b=(g~=nil)end
+if c>1 then
+local g,e={},{}for b=1,c do
+local b=f[b].key
+g[b]=n(Q(p,b),d)e[b]=X.TieHash(b,a.key,h)end
+table.sort(f,function(a,b)local c,d=g[a.key],g[b.key]if c~=d then
+return not c end
+local c,d=e[a.key],e[b.key]if c~=d then
+return c<d end
+return a.key<b.key end)end
+local h,i=nil,nil
+for b=1,5 do
+if#a.norm[b]>0 then
+h,i=b,a.norm[b]break end end
+if b or i then
+if e==""or a.name:lower():find(e,1,true)or a.key:lower():find(e,1,true)or a.zone:lower():find(e,1,true)then
+local j=i and i[1]or nil
+local s,r,e=j and j.price or 0,#a.norm[1]+#a.norm[2],0
+if r>0 then
+e=999
+for b=1,2 do
+for c=1,#a.norm[b]do
+local a=q(a.norm[b][c].queue,0)if a<e then
+e=a end end end end
+local i,q=b and f or i,true
+for a=1,#i do
+if not n(Q(p,i[a].key),d)then
+q=false
+break end end
+if b then
+m=m+1 end
+k[#k+1]={key=a.key,name=a.name,ax=a.ax,ay=a.ay,availTier=b and 1 or(h+1),qrAvailable=b,qrCount=c,qrPrice=g,qrIsFree=l,paidQrPrice=o,qrDrivers=f,normalWinTier=h,normalTopDriver=j,normalBookPrice=s,freeCount=b and c or#a.norm[1],queuedCount=#a.norm[2],busyCount=#a.norm[3],chatCount=#a.norm[4],pausedCount=#a.norm[5],openBookableCount=r,minQueue=e,displayPrice=b and g or s,allPenalized=q,canBookNormal=(h==1 or h==2),drivers=i}end end end
+local d,f=X.SortLocations(k),{totalLocations=#k,qrLocations=m}if l~=nil then
+local b=j.GetDriversVersion()if b~=nil then
+if o.ver~=b or o.hour~=h or o.selfKey~=g or o.faction~=i or o.count>=16 then
+_(b,h,g,i,a,c)else
+o.nextLdExp,o.nextFreeCdExp=a,c end
+o.entries[e],o.count={list=d,meta=f},o.count+1 end end
+return d,f end
+function a.QuickRideLocation(e,g)local f,a=a.GetQuickBookLocations(),nil
+for b=1,#f do
+if f[b].key==e then
+a=f[b]break end end
+if not a or not a.qrAvailable then
+d("No Quick Ride available for "..z(e,"location")..".")K()return false,"no_quickride"end
+if g~=nil and a.qrPrice>g then
+d("Quick Ride price changed to "..A(a.qrPrice,"Free").." — click again to confirm.")K()return false,"price_changed",a.qrPrice end
+y()local i,g,h=(b.db.rider and c().letDown)or{},X.IsLetDownActive,w()local b,c,f,d={},{},a.qrDrivers or{},{}for a=1,#f do
+local a=f[a]if g(Q(i,a.key),h)then
+c[#c+1]=a else
+b[#b+1]=a end end
+ah(b)ah(c)for a=1,#b do
+d[#d+1]=b[a]end
+for a=1,#c do
+d[#d+1]=c[a]end
+return aj(d,{exactDestKey=e,overridePrice=a.qrPrice,maxAcceptedPrice=a.qrPrice,isQuickRide=true,isFreeQr=a.qrIsFree,maxTries=aY})end
+function a.QuickBookLocation(e,f)y()local a,g,b,c=j.GetDrivers("",false),u(b.PlayerName()),{},{}for d=1,#a do
+local a=a[d]local d=a.destKey
+if not d or d==""then
+aB,d=r.Normalize(a.dest)end
+if d==e and not a.readOnly and a.state=="open"and(a.seats==nil or q(a.seats,1)>0)and a.key~=g then
+if q(a.queue,0)==0 then
+b[#b+1]=a else
+c[#c+1]=a end end end
+for a=1,#c do
+b[#b+1]=c[a]end
+if#b==0 then
+K()return false,"none"end
+local a=b[1]if f~=nil and a.price>f then
+d("Price changed to "..A(a.price).." — click again to confirm.")K()return false,"price_changed",a.price end
+return aj(b,{exactDestKey=e,maxAcceptedPrice=a.price,isQuickRide=false})end
+function a.Cancel()e=nil
+N()return aR(true)end
+function a.EndRide()local b=a.active
+if not b then
+return false end
+if b._needLanded and not b.arrivalSent and not n(b)and not I()then
+if j.SendLanded(b.adapterId,b.rawDriver or b.driver,b.id)then
+b.arrivalSent,b._needLanded=true,nil end end
+if i(b.stage)<g.arrived or(C(b)and not b.arrivalSent and not b._arrivedLocal)then
+return a.Cancel()end
+e=nil
+N()D()J()a.active=nil
+S(true)p()l()return true end
+function a.OpenTradeWithDriver()local a=a.active
+if not a then
+return false,"no_active"end
+if s()then
+if b.TestMode and f(b.TestMode.SimulateTrade)then
+return b.TestMode.SimulateTrade(a.rawDriver or a.driver)end
+d("[Test Mode] Simulated opening trade with "..z(a.driver,"driver").." ("..A(a.price,T(a))..").")return true end
+if V()or I()then
+d("Cannot open trade during combat.")return false,"combat"end
+local b=(a.payee and a.payee~="")and ad(u(a.payee))or ad(a.driverKey)if not b and k(a.crewKeys)then
+for c,a in pairs(a.crewKeys)do
 if a then
-if _h(a)then _l();return end
-local rk=_s(a.stage)
-if(rk>=SR.ingroup or a.stage=="failed")and rk<SR.summon_accepted and not _F()and not _r()then SendCancelRec(a);FailActive(a,false);return end
-end
-if _a.pendingInviteFrom and(_F()or _r())then _a.pendingInviteFrom=nil;_l()end
-end)
-_B("UNIT_NAME_UPDATE",function(_,u)
-local a=_a.active
-if not a or _P(u)or not _aj(u)then return end
-if(u:match("^party%d+$")or u:match("^raid%d+$"))and _h(a)then _l()end
-end)
-_B("CONFIRM_SUMMON",function()
-local a=_a.active
-if not a or a.stage=="done"or a.arrivalSent or(_s(a.stage)>=SR.arrived and a.stage~="paid")then return end
-_a.pendingSummon,_a.pendingSummonFrom=true,_aq()or a.driver
-OS.PlayAlert("summon")
-_b("Summon ready from ".._a.pendingSummonFrom.."! Click Accept Summon to port to "..a.dest..".")
-_l()
-end)
-_B("CANCEL_SUMMON",function()
-if not _a.pendingSummon then return end
-_p()
-if _a.active and _a.active.stage=="portal"then _a.active.stage="ingroup";_d()end
-_l()
-end)
-local function NormZone(s)
-local t=Str(s,""):gsub("\226\128\153","'"):lower():gsub("['`]",""):gsub("[%c%p]"," "):gsub("%s+"," "):match("^%s*(.-)%s*$")or""
-return(t:gsub("^the%s+",""))
-end
-_I=function(ev)
-local a=_a.active
-if not a or a.arrivalSent or a._needLanded or _s(a.stage)<SR.summon_accepted then return end
-local cz,csz,zn,dest=_aD(),_am(),_m.Current(),Str(a.dest,"")
-if dest==""then return end
-local ok=(zn~=""and(_m.GoesTo(zn,dest)or _m.GoesTo(dest,zn)))
-or(csz~=""and(_m.GoesTo(csz,dest)or _m.GoesTo(dest,csz)))
-if not ok then
-local dp,sm=_m.Match(dest),csz~=""and _m.Match(csz)or nil
-local dc,sc=dp and _ap[dp.key]or nil,sm and _ap[sm.key]or nil
-local sameC=(dc~=nil and dc==sc)
-local clash=(sm~=nil and dp~=nil and sm.key~=dp.key and not sameC)
-if sameC then ok=true
-elseif not clash then
-if cz~=""then
-if _m.GoesTo(cz,dest)or _m.GoesTo(dest,cz)then ok=true
-elseif dp and(dp.kind=="dungeon"or dp.kind=="raid")then
-local nz=NormZone(cz)
-if(dp._zoneStrip~=""and nz==dp._zoneStrip)or(dc=="brm"and(nz=="blackrock mountain"or nz=="searing gorge"))then ok=true end
-end
-end
-if not ok and a.destMapID and a.destMapID>0 then local cm=_m.Coords();if cm>0 and cm==a.destMapID then ok=true end end
-end
-end
-if not ok then return end
-if ev~="PLAYER_ENTERING_WORLD"and ev~="INTRA_SUBZONE"and a.fromZone and a.fromZone~=""and cz==a.fromZone and csz==(a.fromSubZone or"")then return end
-local firstArr=_s(a.stage)<SR.arrived
-_n();_A();_p();qb=nil;ClearFreeCd(a)
-a._arrivedLocal=true
-if a.paid and _s(a.stage)<SR.paid then a.stage="paid"elseif firstArr then a.stage="arrived"end
-if(_g(a.price)<=0 or a.stage=="paid")and not a._recorded and OS.RecordRide then a._recorded=true;OS.RecordRide()end
-if IsSu(a)or _t.SendLanded(a.adapterId,a.rawDriver or a.driver,a.id)then a.arrivalSent,a._needLanded=true,nil else a.arrivalSent,a._needLanded=false,true end
-_d()
-if firstArr then
-OS.PlayAlert("arrived")
-if _g(a.price)<=0 then
-_b("Arrived at "..a.dest.."! "..(FreeLbl(a)and"Free ride — click Thank & Leave when ready."or"Click Thank & Leave when ready."))
-else
-_b("Arrived at "..a.dest.."! Remember to pay "..FM(a.price).." manually via trade.")
-end
-end
-_l()
-end
-for _,ev in ipairs({"ZONE_CHANGED_NEW_AREA","ZONE_CHANGED","ZONE_CHANGED_INDOORS"})do _B(ev,_I)end
-_B("PLAYER_ENTERING_WORLD",function()
-local a=_a.active
-if a and _h(a)then _l()end
-_I("PLAYER_ENTERING_WORLD")
-local w=_a.pendingSummon;if _Y()and not w then _l()end
-if _a.active then
-local rid=_a.active.id
-OS.After(2.5,function()
-local c=_a.active
-if c and c.id==rid and not _F()and not _r()then
-local rk=_s(c.stage)
-if(rk>=SR.ingroup or c.stage=="failed")and rk<SR.summon_accepted then SendCancelRec(c);FailActive(c,false)end
-end
-end)
-end
-end)
-local function ResetTrade()tr.open,tr.partner,tr.isPeer,tr.wOver,tr.wStr,tr.offered,tr.closedAt=false,nil,false,false,false,0,0 end
-local function IsUnkNpc(nm)
-if not nm or nm==""then return true end
-local u=OS.Plain(_G.UNKNOWNOBJECT)
-return(_aj(u)and u~=""and nm==u)or nm=="Unknown"
-end
-local function ResolveTrade()
-local a=_a.active
-if not a or not tr.open or tr.partner~=nil then return end
-local _,full=OS.UnitFullNameKey("NPC")
-if IsUnkNpc(full)then
-full=nil
-local tf=_G.TradeFrameRecipientNameText
-if _i(tf)and _j(tf.GetText)then
-local ok,txt=pcall(tf.GetText,tf)
-local cl=(ok and not _P(txt)and _aj(txt))and txt:gsub("%s*%(%*%)$","")or nil
-if cl and not IsUnkNpc(cl)then full=cl end
-end
-end
-if not full then return end
-local cln,key=_ao(full),Key(full)
-if key==""then return end
-local peer=IsPeer(a,full)
-tr.partner,tr.isPeer=cln,peer
-if not peer then
-if not tr.wStr then tr.wStr=true;_b("Warning: Trading "..cln..", who is NOT your driver ("..a.driver..") or listed crew!")end
-else
-_b("Trade opened with "..cln..". Agreed price: "..FM(a.price,FreeLbl(a))..((FreeLbl(a)and _g(a.price)==0)and"."or" (pay manually)."))
-end
-end
-local function ReadTradeMoney()
-if not _j(GetPlayerTradeMoney)then return nil end
-local ok,c=pcall(GetPlayerTradeMoney)
-return(ok and not _P(c))and _g(c)or nil
-end
-local function CheckOverpay()
-if not tr.open or not _a.active then return end
-ResolveTrade()
-if not tr.isPeer then return end
-local c=ReadTradeMoney();if c~=nil then tr.offered=c end
-if tr.wOver or c==nil then return end
-local p=_g(_a.active.price,999999999)
-if p>0 and c>=p*3 then
-tr.wOver=true
-_b("Warning: You are offering "..FM(c).." — 3x or more above the agreed "..FM(p).."!")
-end
-end
-_B("TRADE_SHOW",function()ResetTrade();if _a.active then tr.open=true;ResolveTrade()end end)
-for _,ev in ipairs({"TRADE_MONEY_CHANGED","PLAYER_TRADE_MONEY","TRADE_ACCEPT_UPDATE","TRADE_TARGET_ITEM_CHANGED"})do _B(ev,CheckOverpay)end
-_B("TRADE_CLOSED",function()if tr.open then local c=ReadTradeMoney();if c and c>0 then tr.offered=c end end;tr.open,tr.closedAt=false,Now()end)
-_B("TRADE_REQUEST_CANCEL",ResetTrade)
-_B("UI_INFO_MESSAGE",function(_,a1,a2)
-local cm=OS.Plain(_G.ERR_TRADE_COMPLETE);if not _aj(cm)or cm==""then cm="Trade complete."end
-local txt=(_aj(a2)and not _P(a2))and a2 or((_aj(a1)and not _P(a1))and a1 or nil)
-if txt~=cm or not _a.active then return end
-if tr.open then ResolveTrade();local c=ReadTradeMoney();if c~=nil then tr.offered=c end end
-if not tr.isPeer or not(tr.open or(tr.closedAt>0 and(Now()-tr.closedAt)<=5))then return end
-local a=_a.active
-local due,off,prt=_g(a.price,999999999),_g(tr.offered),tr.partner or a.driver
-tr.isPeer,tr.offered,tr.closedAt=false,0,0
-if due<=0 or off>=due then
+b=ad(c)if b then
+break end end end end
+if not b then
+d(a.driver.." is not in your party or raid.")return false,"not_in_group"end
+if f(CheckInteractDistance)then
+local c,b=pcall(CheckInteractDistance,b,2)if not c or E(b)or not b then
+d(a.driver.." is too far away to trade.")return false,"out_of_range"end end
+if not f(InitiateTrade)then
+return false,"unavailable"end
+if not pcall(InitiateTrade,b)then
+return false,"trade_failed"end
+return true end
+function a.AcceptPendingInvite()if not a.pendingInviteFrom then
+return false,"no_invite"end
+if s()then
+if b.TestMode and f(b.TestMode.SimulateAccept)then
+b.TestMode.SimulateAccept()else
+d("[Test Mode] Simulated accepting invite from "..z(a.pendingInviteFrom,"driver")..".")end
+a.pendingInviteFrom=nil
+l()return true end
+if I()then
+return false,"restricted"end
+local b=(k(C_PartyInfo)and f(C_PartyInfo.AcceptGroup)and C_PartyInfo.AcceptGroup)or(f(AcceptGroup)and AcceptGroup)or nil
+if not b then
+return false,"unavailable"end
+if not pcall(b)then
+return false,"failed"end
+if a.active then
+a.active._acceptSentAt=O()end
+if f(StaticPopup_FindVisible)then
+for b,a in ipairs({"PARTY_INVITE","PARTY_INVITE_XREALM"})do
+local b,a=pcall(StaticPopup_FindVisible,a)if b and k(a)then
+a.inviteAccepted=1 end end end
+if f(StaticPopup_Hide)then
+pcall(StaticPopup_Hide,"PARTY_INVITE")pcall(StaticPopup_Hide,"PARTY_INVITE_XREALM")end
+a.pendingInviteFrom=nil
+if a.active and i(a.active.stage)<g.invited then
+a.active.stage="invited"p()end
+l()return true end
+local function o()local c=a.active
+if not c or not a.pendingSummon or I()or b.PlayerIsDead()then
+return end
+P()al()e=nil
+c.fromMapID,c.fromX,c.fromY=r.Coords()if n(c)or j.SendSummonAccepted(c.adapterId,c.rawDriver or c.driver,c.id)then
+c._needSummonAcc=nil else
+c._needSummonAcc=true end
+if i(c.stage)<g.summon_accepted then
+c.stage=c.paid and"paid"or"summon_accepted"end
+p()J()local c=c.id
+ao=b.After(3,function()ao=nil
+local a=a.active
+if not a or a.id~=c or a.arrivalSent or i(a.stage)<g.summon_accepted then
+return end
+local b,c,d,e=false,r.Coords()if c>0 and a.fromMapID and a.fromMapID>0 then
+local d,e=d-q(a.fromX,0),e-q(a.fromY,0)if c~=a.fromMapID or(d*d+e*e)>=0.0004 then
+b=true end end
+if not b and f(CheckInteractDistance)then
+local a=ad(a.driverKey)if a then
+local c,a=pcall(CheckInteractDistance,a,2)if c and not E(a)and a then
+b=true end end end
+if b then
+am("INTRA_SUBZONE")end end)l()end
+local function _()local a=a.active
+if a then
+a._acceptSentAt=O()end end
+local function X()if not a.pendingInviteFrom then
+return end
+a.pendingInviteFrom=nil
+local a=a.active
+if a and n(a)and not x()and not t()and not B(a)then
+d(a.driver.."'s invite was declined.")F(a,true)return end
+l()end
+if f(hooksecurefunc)then
+if k(C_SummonInfo)and f(C_SummonInfo.ConfirmSummon)then
+pcall(hooksecurefunc,C_SummonInfo,"ConfirmSummon",o)end
+if f(ConfirmSummon)then
+pcall(hooksecurefunc,"ConfirmSummon",o)end
+if k(C_PartyInfo)and f(C_PartyInfo.AcceptGroup)then
+pcall(hooksecurefunc,C_PartyInfo,"AcceptGroup",_)end
+if f(AcceptGroup)then
+pcall(hooksecurefunc,"AcceptGroup",_)end
+if k(C_PartyInfo)and f(C_PartyInfo.DeclineGroup)then
+pcall(hooksecurefunc,C_PartyInfo,"DeclineGroup",X)end
+if f(DeclineGroup)then
+pcall(hooksecurefunc,"DeclineGroup",X)end end
+function a.AcceptPendingSummon()if not a.pendingSummon then
+return false,"no_summon"end
+if s()then
+if b.TestMode and f(b.TestMode.SimulateSummon)then
+b.TestMode.SimulateSummon()else
+d("[Test Mode] Simulated accepting summon to "..z(a.active and a.active.dest,"destination")..".")end
+P()if a.active then
+p()end
+l()return true end
+if I()then
+return false,"restricted"end
+if b.PlayerIsDead()then
+return false,"dead"end
+local a=aQ()if a~=nil and a<=0 then
+P()l()return false,"expired"end
+local a=(k(C_SummonInfo)and C_SummonInfo.ConfirmSummon)or ConfirmSummon
+if not f(a)then
+return false,"unavailable"end
+if not pcall(a)then
+return false,"failed"end
+if f(StaticPopup_Hide)then
+pcall(StaticPopup_Hide,"CONFIRM_SUMMON")end
+o()return true end
+function a.ToggleFav(a)local b=u(a)if b==""then
+return false end
+y()local a=c().favs
+if not k(a)then
+a={}c().favs=a end
+if Q(a,b)then
+au(a,b)K()return false end
+a[b]=true
+K()return true end
+function a.ClearLetDown(a)y()local b=c().letDown
+if not k(b)then
+return false end
+if a==nil then
+c().letDown={}K()return true end
+local a=u(a)if a~=""and au(b,a)then
+K()return true end
+return false end
+b.On("DB_READY",function()a.RestoreActive()end)b.On("DRIVER_UNREACHABLE",function(b)local a=a.active
+if not a or a.status~="requested"then
+return end
+local b=u(b)if b==""or not U(b,a.driverKey)then
+return end
+d(a.driver.." is offline or unreachable.")F(a,true)end)local function o()if I()then
+return end
+local b=O()for c,a in pairs(L)do
+if(b-a.ts)>ar then
+L[c]=nil elseif not a.sent and a.retries<3 then
+aI(a,b)end end
+if ac then
+if a.active or not(x()or t())or ag()then
+ac=false end end
+local a=a.active
+if a and not n(a)then
+if a._needSummonAcc and not a.arrivalSent and not a._needLanded and j.SendSummonAccepted(a.adapterId,a.rawDriver or a.driver,a.id)then
+a._needSummonAcc=nil
+p()end
+if a._needLanded and not a.arrivalSent and j.SendLanded(a.adapterId,a.rawDriver or a.driver,a.id)then
+a.arrivalSent,a._needLanded=true,nil
+p()l()end end end
+v("PLAYER_REGEN_ENABLED",o)v("ADDON_RESTRICTION_STATE_CHANGED",function()o()if a.active then
+l()end end)b.Every(5,o)b.On("BLOCKLIST_CHANGED",function()local c=a.active
+if c and i(c.stage)<g.arrived and b.Block and b.Block.IsBlocked(c.rawDriver or c.driver,"driver")then
+d("Cancelled ride with blocked driver "..c.driver..".")a.Cancel()end end)v("CHAT_MSG_SYSTEM",function(e,c)local a=a.active
+if not a or a.status~="requested"then
+return end
+local b=b.MatchPlayerNotFound(c)if b and U(u(b),a.driverKey)then
+d(a.driver.." is offline or unreachable.")F(a,true)end end)for c,b in ipairs({"PLAYER_DEAD","PLAYER_ALIVE","PLAYER_UNGHOST"})do
+v(b,function(b)if b=="PLAYER_DEAD"then
+P()end
+if a.active then
+l()end end)end
+b.On("RIDE_EVENT",function(h)if not k(h)then
+return end
+if h.from and b.Block and b.Block.IsBlocked(h.from,"driver")then
+return end
+local c=a.active
+local o=c and n(c)and c.status=="requested"and h.adapterId=="sumunion"and h.kind=="A"and h.id==nil
+if not c or(not o and h.id~=c.id)then
+if(h.kind=="A"or h.kind=="P"or h.kind=="S")and h.id and L[h.id]then
+local a,b=L[h.id],O()if(b-a.ts)>ar then
+L[h.id]=nil elseif U(u(h.from),a.driverKey)and a.retries<3 and(b-a.lastRetryAt)>=5 then
+aI(a,b)end end
+return end
+local o=u(h.from)if o==""or not U(o,c.driverKey)then
+return end
+if h.kind=="A"then
+if c.priceVerified or c.status=="done"or i(c.stage)>=g.ingroup then
+return end
+local b=b.OptNum(h.price)local k=m(c.requestedPrice~=nil and c.requestedPrice or c.price)if c.isQuickRide and k>0 and(b==nil or b<0)then
+return end
+local j=(b and b>=0)and aA(999999999,G(b))or 0
+local l=(c.maxPrice~=nil)and m(c.maxPrice)or k
+local q=(c.freePromised and j>0)local o=c.isQuickRide or n(c)or c.adapterId=="wyft"if q or((l>0 or o)and j>l)or(l==0 and not o and j>500000)then
+d("Warning: "..c.driver.." quoted "..A(j).." (higher than allowed). Request cancelled.")local a,b=B(c),a.pendingSummon
+W(c)if not V()and f(StaticPopup_Hide)then
+pcall(StaticPopup_Hide,"PARTY_INVITE")pcall(StaticPopup_Hide,"PARTY_INVITE_XREALM")end
+F(c,true,a,b)return end
+local f=n(c)and not B(c)if f then
+at()Y(c.id,65,false)else
+D()end
+c.status="accepted"c.priceVerified=true
+c.acceptedAt=c.acceptedAt or w()if i(c.stage)<g.accepted then
+c.stage=(n(c)and a.pendingInviteFrom)and"invited"or"accepted"end
+if c.startedInGroup and B(c)and i(c.stage)<g.ingroup then
+c.stage="ingroup"end
+if n(c)then
+c.price=k elseif j>0 or((c.isQuickRide or h.free or(b~=nil and b==0))and j==0)then
+c.price=j end
+if C(c)then
+ab(c.id)elseif not f then
+e=nil end
+c.eta=m(h.eta,3600)p()d(c.driver.." accepted your ride ("..A(c.price,T(c))..").")elseif h.kind=="N"then
+local b=ak(h.reason,32)if b==""then
+b="busy"end
+local e=i(c.stage)if b=="kicked"then
+if e>=g.arrived then
+return end elseif e>=g.summoning then
+return end
+local e=(c.status=="requested")if e and b=="closed"and f(j.List)then
+local a=j.List()for b=1,#a do
+local a=a[b]if a and j.IsEnabled(a.id)and not a.readOnly then
+j.RemoveDriver(a.id,c.rawDriver or c.driver)end end end
+d(c.driver.." declined: "..b..".")F(c,e and b~="kicked",B(c),a.pendingSummon)return elseif h.kind=="C"then
+if i(c.stage)>=g.arrived then
+return end
+d(c.driver.." cancelled the ride.")b.PlayAlert("cancel")F(c,c.status=="requested",B(c),a.pendingSummon)return elseif h.kind=="P"then
+if c.status=="requested"then
+at()if not c.isQuickRide then
+Y(c.id,aG,false)end end
+c.queuePos,c.eta=m(h.pos,99),m(h.eta,3600)p()elseif h.kind=="S"then
+local a=z(h.stage,""):lower()if a=="gift"or h.free then
+c.price=0
+if a=="gift"then
+c.gifted=true
+p()d(c.driver.." gifted your ride (Free)!")l()return end end
+if h.payee and h.payee~=""and h.payee~="g"then
+local a=aK(c,h.payee)c.payee=R(a)av(c,a)end
+if k(h.crew)then
+for a=1,#h.crew do
+av(c,h.crew[a])end elseif M(h.crew)and h.crew~=""then
+av(c,h.crew)end
+if a=="done"then
+if i(c.stage)<g.accepted then
+return end
+D()J()e=nil
+if i(c.stage)>=g.arrived and not c._recorded and b.RecordRide then
+c._recorded=true
+b.RecordRide()end
+c.stage,c.status="done","done"S(true)d("Summon completed with "..c.driver.." — click Finish.")p()elseif a=="failed"then
+if c.stage=="done"or c.arrivalSent or(i(c.stage)>=g.arrived and c.stage~="paid")then
+return end
+c.stage="failed"J()P()p()d("Summon failed with "..c.driver..".")elseif a~=""then
+if a=="arrived"and C(c)and not c.arrivalSent then
+return end
+local b=i(a)if b>0 then
+if b>=g.accepted then
+if c.status=="requested"and(c.priceVerified or b>=g.ingroup)then
+D()c.status="accepted"c.acceptedAt=c.acceptedAt or w()if C(c)then
+ab(c.id)elseif n(c)or c.priceVerified then
+e=nil end end
+if b>=g.ingroup and not C(c)and(n(c)or c.priceVerified)then
+e=nil end end
+local d=i(c.stage)if b>=d or d==0 or((a=="summoning"or a=="portal")and d<g.summon_accepted)then
+c.stage=(c.paid and(a=="summon_accepted"or a=="arrived"))and"paid"or a end
+p()end end end
+l()end)v("PARTY_INVITE_REQUEST",function(e,f)if E(f)then
+return end
+if b.Block and b.Block.IsBlocked(f,"driver")then
+return end
+local h,e=R(f),a.active
+if e and e.stage~="done"and as(e,f)then
+if n(e)and i(e.stage)<g.ingroup then
+Y(e.id,65,false)end
+a.pendingInviteFrom=h
+b.PlayAlert("invite")y()if(b.db.rider and c().autoAcceptInvite~=false)and not x()and not t()and not V()and not I()and not b.PlayerIsDead()and a.AcceptPendingInvite()then
+d("Auto-accepted invite from "..h..".")return end
+d("Invite received from "..h..". Click Accept Invite in OpenSummons.")l()end end)v("PARTY_INVITE_CANCEL",function()local e,c=a.pendingInviteFrom~=nil,a.active
+if e then
+a.pendingInviteFrom=nil end
+if c and n(c)and not x()and not t()and not B(c)and(e or c.stage=="invited")then
+local f=O()if c._acceptSentAt and f>=c._acceptSentAt and(f-c._acceptSentAt)<=2 then
+local c=c.id
+b.After(1,function()local a=a.active
+if not a or a.id~=c or not n(a)then
+return end
+if x()or t()or B(a)or i(a.stage)>=g.ingroup then
+return end
+d(a.driver.."'s invite was closed.")F(a,true)end)if e then
+l()end
+return end
+d(c.driver.."'s invite was closed.")F(c,true)return end
+if e then
+l()end end)v("GROUP_ROSTER_UPDATE",function()if not a.active and af and not x()and not t()then
+N()if e then
+an()end
+return end
+local b=a.active
+if b then
+if ae(b)then
+l()return end
+local a=i(b.stage)if(a>=g.ingroup or b.stage=="failed")and a<g.summon_accepted and not x()and not t()then
+W(b)F(b,false)return end end
+if a.pendingInviteFrom and(x()or t())then
+a.pendingInviteFrom=nil
+l()end end)v("UNIT_NAME_UPDATE",function(c,b)local a=a.active
+if not a or E(b)or not M(b)then
+return end
+if(b:match("^party%d+$")or b:match("^raid%d+$"))and ae(a)then
+l()end end)v("CONFIRM_SUMMON",function()local c=a.active
+if not c or c.stage=="done"or c.arrivalSent or(i(c.stage)>=g.arrived and c.stage~="paid")then
+return end
+a.pendingSummon,a.pendingSummonFrom=true,aJ()or c.driver
+b.PlayAlert("summon")d("Summon ready from "..a.pendingSummonFrom.."! Click Accept Summon to port to "..c.dest..".")l()end)v("CANCEL_SUMMON",function()if not a.pendingSummon then
+return end
+P()if a.active and a.active.stage=="portal"then
+a.active.stage="ingroup"p()end
+l()end)local function B(a)local a=z(a,""):gsub("\226\128\153","'"):lower():gsub("['`]",""):gsub("[%c%p]"," "):gsub("%s+"," "):match("^%s*(.-)%s*$")or""return(a:gsub("^the%s+",""))end
+am=function(o)local a=a.active
+if not a or a.arrivalSent or a._needLanded or i(a.stage)<g.summon_accepted then
+return end
+local k,h,f,c=aC(),aD(),r.Current(),z(a.dest,"")if c==""then
+return end
+local f=(f~=""and(r.GoesTo(f,c)or r.GoesTo(c,f)))or(h~=""and(r.GoesTo(h,c)or r.GoesTo(c,h)))if not f then
+local b,d=r.Match(c),h~=""and r.Match(h)or nil
+local e,g=b and aE[b.key]or nil,d and aE[d.key]or nil
+local g=(e~=nil and e==g)local d=(d~=nil and b~=nil and d.key~=b.key and not g)if g then
+f=true elseif not d then
+if k~=""then
+if r.GoesTo(k,c)or r.GoesTo(c,k)then
+f=true elseif b and(b.kind=="dungeon"or b.kind=="raid")then
+local a=B(k)if(b._zoneStrip~=""and a==b._zoneStrip)or(e=="brm"and(a=="blackrock mountain"or a=="searing gorge"))then
+f=true end end end
+if not f and a.destMapID and a.destMapID>0 then
+local b=r.Coords()if b>0 and b==a.destMapID then
+f=true end end end end
+if not f then
+return end
+if o~="PLAYER_ENTERING_WORLD"and o~="INTRA_SUBZONE"and a.fromZone and a.fromZone~=""and k==a.fromZone and h==(a.fromSubZone or"")then
+return end
+local c=i(a.stage)<g.arrived
+J()al()P()e=nil
+aZ(a)a._arrivedLocal=true
+if a.paid and i(a.stage)<g.paid then
+a.stage="paid"elseif c then
+a.stage="arrived"end
+if(m(a.price)<=0 or a.stage=="paid")and not a._recorded and b.RecordRide then
+a._recorded=true
+b.RecordRide()end
+if n(a)or j.SendLanded(a.adapterId,a.rawDriver or a.driver,a.id)then
+a.arrivalSent,a._needLanded=true,nil else
+a.arrivalSent,a._needLanded=false,true end
+p()if c then
+b.PlayAlert("arrived")if m(a.price)<=0 then
+d("Arrived at "..a.dest.."! "..(T(a)and"Free ride — click Thank & Leave when ready."or"Click Thank & Leave when ready."))else
+d("Arrived at "..a.dest.."! Remember to pay "..A(a.price).." manually via trade.")end end
+l()end
+for b,a in ipairs({"ZONE_CHANGED_NEW_AREA","ZONE_CHANGED","ZONE_CHANGED_INDOORS"})do
+v(a,am)end
+v("PLAYER_ENTERING_WORLD",function()local c=a.active
+if c and ae(c)then
+l()end
+am("PLAYER_ENTERING_WORLD")local c=a.pendingSummon
+if aH()and not c then
+l()end
+if a.active then
+local c=a.active.id
+b.After(2.5,function()local a=a.active
+if a and a.id==c and not x()and not t()then
+local b=i(a.stage)if(b>=g.ingroup or a.stage=="failed")and b<g.summon_accepted then
+W(a)F(a,false)end end end)end end)local function B()h.open,h.partner,h.isPeer,h.wOver,h.wStr,h.offered,h.closedAt=false,nil,false,false,false,0,0 end
+local function o(a)if not a or a==""then
+return true end
+local b=b.Plain(_G.UNKNOWNOBJECT)return(M(b)and b~=""and a==b)or a=="Unknown"end
+local function n()local c=a.active
+if not c or not h.open or h.partner~=nil then
+return end
+local b,a=b.UnitFullNameKey("NPC")if o(a)then
+a=nil
+local b=_G.TradeFrameRecipientNameText
+if k(b)and f(b.GetText)then
+local c,b=pcall(b.GetText,b)local b=(c and not E(b)and M(b))and b:gsub("%s*%(%*%)$","")or nil
+if b and not o(b)then
+a=b end end end
+if not a then
+return end
+local b,e=R(a),u(a)if e==""then
+return end
+local a=as(c,a)h.partner,h.isPeer=b,a
+if not a then
+if not h.wStr then
+h.wStr=true
+d("Warning: Trading "..b..", who is NOT your driver ("..c.driver..") or listed crew!")end else
+d("Trade opened with "..b..". Agreed price: "..A(c.price,T(c))..((T(c)and m(c.price)==0)and"."or" (pay manually)."))end end
+local function o()if not f(GetPlayerTradeMoney)then
+return nil end
+local b,a=pcall(GetPlayerTradeMoney)return(b and not E(a))and m(a)or nil end
+local function u()if not h.open or not a.active then
+return end
+n()if not h.isPeer then
+return end
+local b=o()if b~=nil then
+h.offered=b end
+if h.wOver or b==nil then
+return end
+local a=m(a.active.price,999999999)if a>0 and b>=a*3 then
+h.wOver=true
+d("Warning: You are offering "..A(b).." — 3x or more above the agreed "..A(a).."!")end end
+v("TRADE_SHOW",function()B()if a.active then
+h.open=true
+n()end end)for b,a in ipairs({"TRADE_MONEY_CHANGED","PLAYER_TRADE_MONEY","TRADE_ACCEPT_UPDATE","TRADE_TARGET_ITEM_CHANGED"})do
+v(a,u)end
+v("TRADE_CLOSED",function()if h.open then
+local a=o()if a and a>0 then
+h.offered=a end end
+h.open,h.closedAt=false,O()end)v("TRADE_REQUEST_CANCEL",B)v("UI_INFO_MESSAGE",function(c,e,f)local c=b.Plain(_G.ERR_TRADE_COMPLETE)if not M(c)or c==""then
+c="Trade complete."end
+local e=(M(f)and not E(f))and f or((M(e)and not E(e))and e or nil)if e~=c or not a.active then
+return end
+if h.open then
+n()local a=o()if a~=nil then
+h.offered=a end end
+if not h.isPeer or not(h.open or(h.closedAt>0 and(O()-h.closedAt)<=5))then
+return end
+local a=a.active
+local c,e,f=m(a.price,999999999),m(h.offered),h.partner or a.driver
+h.isPeer,h.offered,h.closedAt=false,0,0
+if c<=0 or e>=c then
 a.paid=true
-if _s(a.stage)>=SR.summon_accepted then
-if _s(a.stage)<SR.paid then
-a.stage="paid"
-if not a._recorded and OS.RecordRide then a._recorded=true;OS.RecordRide()end
-_d();_b("Payment trade completed with "..prt..".");_l()
-end
-else _d();_l()end
-end
-end)
-function _a.ThankAndLeave()
-local a=_a.active
-if not a then return false end
-_k()
-if RDb().autoThank~=false and not a.thanked then
-local chat=_t.Get("chat")
-if chat and chat.SendWhisperSafe then
-local t=San(RDb().thanksText,180)
-local msg=OS.FormatTemplate(t~=""and t or OS.DEFAULTS.rider.thanksText,{driver=a.driver,dest=a.dest,price=FreeLbl(a)and FM(a.price,"Free")or a.price},180)
-if msg==""then msg=OS.DEFAULTS.rider.thanksText end
-if msg~=""and chat.SendWhisperSafe(a.rawDriver or a.driver,msg)then a.thanked=true end
-end
-end
-if _Q()then DoLeaveParty()
-elseif _F()or _r()then
-local ok,err=DoLeaveParty()
-if not ok and err=="restricted"then _b("Finish combat before leaving party.");_d();_l();return false,"restricted"end
-end
-if _s(a.stage)>=SR.arrived and not a._recorded and OS.RecordRide then a._recorded=true;OS.RecordRide()end
-_a.EndRide();return true
-end
-local function HasOpenDriver(pk)return _j(_t.HasOpenDriverFor)and _t.HasOpenDriverFor(pk)and true or false end
-function _a.GetRideBounty()
-_k()
-local b=OS.db.rider and RDb().bounty
-if not _i(b)or Str(b.place,"")==""then return nil end
-if(b.charKey and b.charKey~=_ad())or(b.faction and b.faction~=OS.PlayerFaction())then return nil end
-local nowE,at=_H(),floor(Num(b.at,0))
-local el=max(0,nowE-at)
-if at<=0 or el>=_N then RDb().bounty=nil;OS.Emit("DEMAND_CHANGED");return nil end
-b.minsLeft=max(1,math.ceil((_N-el)/60))
-return b
-end
-function _a.CancelRideBounty(reason)
-_k()
-local b=_a.GetRideBounty()
-if not b then
-local rb=OS.db.rider and RDb().bounty
-if rb~=nil and(not _i(rb)or Str(rb.place,"")=="")then RDb().bounty=nil end
-return false
-end
-local place,ps=San(b.place,32),_g(b.sends)
-if ps>0 and not _Q()and not b._testMode then
-local pl=_g(b.lastAt);if pl>_g(RDb().lastBountySentAt)then RDb().lastBountySentAt=pl end
-end
-RDb().bounty=nil
-if ps>0 then
-if _Q()then _b("[Test Mode] Cancelled ride request for "..place..".")
-elseif _j(_t.BroadcastBounty)then _t.BroadcastBounty(place,0,1)end
-end
-if reason=="driver_available"then _b("An open driver is now available for "..place.." — ride request cancelled.")end
-OS.Emit("DEMAND_CHANGED");return true
-end
-function _a.RequestRideBounty(place,copper)
-if OS.PlayerIsDead()then _b("Cannot request a ride while dead or ghost.");return false,"dead"end
-_k()
-local p=(_j(_m.Match)and _m.Match(place))or(_j(_m.ByKey)and _m.ByKey(place))or nil
-if not p then _b("Choose a known destination to request a ride.");return false,"invalid_place"end
-local pname,pkey=San(p.name,32),p.key
-if pname==""then return false,"invalid_place"end
-if not _Q()and HasOpenDriver(pkey)then _b("An open driver is already available for "..pname..".");return false,"driver_available"end
-local rc,amt=OS.OptNum(copper),_R
-if rc~=nil and rc>0 then amt=max(_af,min(_ag,floor(rc)))end
-local nowE,prev=_H(),_a.GetRideBounty()
-local lastAt=(prev and Num(prev.sends,0)>0)and _g(prev.lastAt)or 0
-if not _Q()then local pl=_g(RDb().lastBountySentAt);if pl>lastAt then lastAt=pl end end
-if lastAt>0 then
-local gap=nowE-lastAt
-if gap>=0 and gap<_J then
-local w=_J-gap;_b("Please wait "..w.."s before sending another ride request.");return false,"cooldown",w
-end
-end
-if prev and Num(prev.sends,0)>0 and prev.placeKey~=pkey and not _Q()and _j(_t.BroadcastBounty)then _t.BroadcastBounty(prev.place,0,1)end
-local ml=floor(_N/60)
-local b={place=pname,placeKey=pkey,copper=amt,at=nowE,sends=0,lastAt=0,minsLeft=ml,charKey=_ad(),faction=OS.PlayerFaction(),_testMode=_Q()or nil}
-RDb().bounty=b
-if _Q()then
-b.sends,b.lastAt=1,nowE
-_b("[Test Mode] Ride request saved locally: "..pname.." for "..FM(amt)..".")
-elseif _j(_t.BroadcastBounty)then
-local sent=_t.BroadcastBounty(pname,amt,ml)
-if sent and sent>0 then b.sends,b.lastAt,RDb().lastBountySentAt=1,nowE,nowE end
-_b("Requested a ride to "..pname.." ("..FM(amt)..").")
-end
-OS.Emit("DEMAND_CHANGED");return true,b
-end
-OS.On("DRIVERS_CHANGED",function()
-if _Q()or not(OS.db and OS.db.rider and RDb().bounty)then return end
-local b=_a.GetRideBounty()
-if b and HasOpenDriver(b.placeKey or b.place)then _a.CancelRideBounty("driver_available")end
-end)
-function _a.ResetTestState()
-_f();_n();_e();qb=nil;_q(true);_a.active=nil
-end
-OS.Every(30,function()
-local a=_a.active
-if a and _H()>Num(a.expiresAt,0)then _f();_n();qb=nil;_q(true);_a.active=nil;_d();_l()end
-end)
-OS.Every(60,function()
-if _Q()or OS.PlayerIsDead()then return end
-local b=_a.GetRideBounty();if not b then return end
-if HasOpenDriver(b.placeKey or b.place)then _a.CancelRideBounty("driver_available");return end
-local s=_g(b.sends);if s>=_ai then return end
-local nowE=_H()
-if(nowE-_g(b.lastAt))>=((s==0)and _J or _ae)and _j(_t.BroadcastBounty)then
-local ml=max(1,math.ceil((_N-max(0,nowE-floor(Num(b.at,nowE))))/60))
-local sent=_t.BroadcastBounty(b.place,b.copper,ml)
-if sent and sent>0 then b.sends,b.lastAt,b.minsLeft,RDb().lastBountySentAt=s+1,nowE,ml,nowE;OS.Emit("DEMAND_CHANGED")end
-end
-end)
-function _a.NextButtonPlan()
-local okBtn,a=not(_at()or _T()or OS.PlayerIsDead()),_a.active
-if a then
-local rk,p=_s(a.stage),floor(Num(a.price,0))
-if _a.pendingSummon then return{kind="summon",title="Accept Summon to "..Tr(a.dest,22),sub="Click to teleport now",enabled=okBtn}end
-if _a.pendingInviteFrom then return{kind="invite",title="Accept Invite from "..Tr(a.driver,22),sub="Click to join summoning group",enabled=okBtn}end
-if a.stage=="arrived"and p>0 then
-local py=(a.payee and a.payee~="")and a.payee or a.driver
-return{kind="trade",title="Open Trade with "..Tr(py,18).." ("..FM(a.price)..")",sub="Click to open trade & pay manually",enabled=okBtn}
-end
-if rk>=SR.paid or(a.stage=="arrived"and p<=0)then
-return{kind="thanks",title=a.thanked and"Finish Ride"or("Thank "..Tr(a.driver,18).." & Leave"),sub="Click to thank & leave group",enabled=okBtn}
-end
-if a.stage=="summon_accepted"then return{kind="wait",title="Teleporting to "..Tr(a.dest,22),sub="Arriving shortly",enabled=false}end
-if a.stage=="failed"then return{kind="wait",title="Summon failed - waiting retry",sub=Str(a.driver,"Driver").." will retry or cancel",enabled=false}end
-if a.stage=="ingroup"or rk>=SR.summoning then return{kind="wait",title="In group - waiting for portal...",sub=Str(a.driver,"Driver").." is preparing your summon",enabled=false}end
-local qTxt=Num(a.queuePos,0)>0 and("Q#"..floor(a.queuePos).." - ")or""
-return{kind="wait",title="Waiting for "..Tr(a.driver,20).."'s invite...",sub=qTxt.."waiting for invite",enabled=false}
-end
-return{kind="quickride_menu",title="Quick Ride Summons",sub="Select bookings with fair drivers",enabled=okBtn}
-end
+if i(a.stage)>=g.summon_accepted then
+if i(a.stage)<g.paid then
+a.stage="paid"if not a._recorded and b.RecordRide then
+a._recorded=true
+b.RecordRide()end
+p()d("Payment trade completed with "..f..".")l()end else
+p()l()end end end)function a.ThankAndLeave()local e=a.active
+if not e then
+return false end
+y()if c().autoThank~=false and not e.thanked then
+local d=j.Get("chat")if d and d.SendWhisperSafe then
+local a=ak(c().thanksText,180)local a=b.FormatTemplate(a~=""and a or b.DEFAULTS.rider.thanksText,{driver=e.driver,dest=e.dest,price=T(e)and A(e.price,"Free")or e.price},180)if a==""then
+a=b.DEFAULTS.rider.thanksText end
+if a~=""and d.SendWhisperSafe(e.rawDriver or e.driver,a)then
+e.thanked=true end end end
+if s()then
+ag()elseif x()or t()then
+local b,a=ag()if not b and a=="restricted"then
+d("Finish combat before leaving party.")p()l()return false,"restricted"end end
+if i(e.stage)>=g.arrived and not e._recorded and b.RecordRide then
+e._recorded=true
+b.RecordRide()end
+a.EndRide()return true end
+local function h(a)return f(j.HasOpenDriverFor)and j.HasOpenDriverFor(a)and true or false end
+function a.GetRideBounty()y()local a=b.db.rider and c().bounty
+if not k(a)or z(a.place,"")==""then
+return nil end
+if(a.charKey and a.charKey~=aa())or(a.faction and a.faction~=b.PlayerFaction())then
+return nil end
+local e,d=w(),G(q(a.at,0))local e=H(0,e-d)if d<=0 or e>=ai then
+c().bounty=nil
+b.Emit("DEMAND_CHANGED")return nil end
+a.minsLeft=H(1,math.ceil((ai-e)/60))return a end
+function a.CancelRideBounty(h)y()local a=a.GetRideBounty()if not a then
+local a=b.db.rider and c().bounty
+if a~=nil and(not k(a)or z(a.place,"")=="")then
+c().bounty=nil end
+return false end
+local e,g=ak(a.place,32),m(a.sends)if g>0 and not s()and not a._testMode then
+local a=m(a.lastAt)if a>m(c().lastBountySentAt)then
+c().lastBountySentAt=a end end
+c().bounty=nil
+if g>0 then
+if s()then
+d("[Test Mode] Cancelled ride request for "..e..".")elseif f(j.BroadcastBounty)then
+j.BroadcastBounty(e,0,1)end end
+if h=="driver_available"then
+d("An open driver is now available for "..e.." — ride request cancelled.")end
+b.Emit("DEMAND_CHANGED")return true end
+function a.RequestRideBounty(e,g)if b.PlayerIsDead()then
+d("Cannot request a ride while dead or ghost.")return false,"dead"end
+y()local e=(f(r.Match)and r.Match(e))or(f(r.ByKey)and r.ByKey(e))or nil
+if not e then
+d("Choose a known destination to request a ride.")return false,"invalid_place"end
+local e,k=ak(e.name,32),e.key
+if e==""then
+return false,"invalid_place"end
+if not s()and h(k)then
+d("An open driver is already available for "..e..".")return false,"driver_available"end
+local h,g=b.OptNum(g),aV
+if h~=nil and h>0 then
+g=H(aT,aA(aU,G(h)))end
+local h,a=w(),a.GetRideBounty()local i=(a and q(a.sends,0)>0)and m(a.lastAt)or 0
+if not s()then
+local a=m(c().lastBountySentAt)if a>i then
+i=a end end
+if i>0 then
+local a=h-i
+if a>=0 and a<aq then
+local a=aq-a
+d("Please wait "..a.."s before sending another ride request.")return false,"cooldown",a end end
+if a and q(a.sends,0)>0 and a.placeKey~=k and not s()and f(j.BroadcastBounty)then
+j.BroadcastBounty(a.place,0,1)end
+local i=G(ai/60)local a={place=e,placeKey=k,copper=g,at=h,sends=0,lastAt=0,minsLeft=i,charKey=aa(),faction=b.PlayerFaction(),_testMode=s()or nil}c().bounty=a
+if s()then
+a.sends,a.lastAt=1,h
+d("[Test Mode] Ride request saved locally: "..e.." for "..A(g)..".")elseif f(j.BroadcastBounty)then
+local b=j.BroadcastBounty(e,g,i)if b and b>0 then
+a.sends,a.lastAt,c().lastBountySentAt=1,h,h end
+d("Requested a ride to "..e.." ("..A(g)..").")end
+b.Emit("DEMAND_CHANGED")return true,a end
+b.On("DRIVERS_CHANGED",function()if s()or not(b.db and b.db.rider and c().bounty)then
+return end
+local b=a.GetRideBounty()if b and h(b.placeKey or b.place)then
+a.CancelRideBounty("driver_available")end end)function a.ResetTestState()D()J()N()e=nil
+S(true)a.active=nil end
+b.Every(30,function()local b=a.active
+if b and w()>q(b.expiresAt,0)then
+D()J()e=nil
+S(true)a.active=nil
+p()l()end end)b.Every(60,function()if s()or b.PlayerIsDead()then
+return end
+local d=a.GetRideBounty()if not d then
+return end
+if h(d.placeKey or d.place)then
+a.CancelRideBounty("driver_available")return end
+local e=m(d.sends)if e>=aX then
+return end
+local a=w()if(a-m(d.lastAt))>=((e==0)and aq or aW)and f(j.BroadcastBounty)then
+local f=H(1,math.ceil((ai-H(0,a-G(q(d.at,a))))/60))local g=j.BroadcastBounty(d.place,d.copper,f)if g and g>0 then
+d.sends,d.lastAt,d.minsLeft,c().lastBountySentAt=e+1,a,f,a
+b.Emit("DEMAND_CHANGED")end end end)function a.NextButtonPlan()local c,b=not(V()or I()or b.PlayerIsDead()),a.active
+if b then
+local d,e=i(b.stage),G(q(b.price,0))if a.pendingSummon then
+return{kind="summon",title="Accept Summon to "..Z(b.dest,22),sub="Click to teleport now",enabled=c}end
+if a.pendingInviteFrom then
+return{kind="invite",title="Accept Invite from "..Z(b.driver,22),sub="Click to join summoning group",enabled=c}end
+if b.stage=="arrived"and e>0 then
+local a=(b.payee and b.payee~="")and b.payee or b.driver
+return{kind="trade",title="Open Trade with "..Z(a,18).." ("..A(b.price)..")",sub="Click to open trade & pay manually",enabled=c}end
+if d>=g.paid or(b.stage=="arrived"and e<=0)then
+return{kind="thanks",title=b.thanked and"Finish Ride"or("Thank "..Z(b.driver,18).." & Leave"),sub="Click to thank & leave group",enabled=c}end
+if b.stage=="summon_accepted"then
+return{kind="wait",title="Teleporting to "..Z(b.dest,22),sub="Arriving shortly",enabled=false}end
+if b.stage=="failed"then
+return{kind="wait",title="Summon failed - waiting retry",sub=z(b.driver,"Driver").." will retry or cancel",enabled=false}end
+if b.stage=="ingroup"or d>=g.summoning then
+return{kind="wait",title="In group - waiting for portal...",sub=z(b.driver,"Driver").." is preparing your summon",enabled=false}end
+local a=q(b.queuePos,0)>0 and("Q#"..G(b.queuePos).." - ")or""return{kind="wait",title="Waiting for "..Z(b.driver,20).."'s invite...",sub=a.."waiting for invite",enabled=false}end
+return{kind="quickride_menu",title="Quick Ride Summons",sub="Select bookings with fair drivers",enabled=c}end

@@ -121,6 +121,12 @@ function createLuaState(initOverridesLua = "") {
       mapArtTextures = nil,
       worldPosFn = nil,
       mapPosFn = nil,
+      cursorX = 100,
+      cursorY = 100,
+      mouseDown = false,
+      uiEffectiveScale = 1,
+      debugStack = nil,
+      secureHooks = {},
       frames = {},
       textures = {},
     }
@@ -154,6 +160,24 @@ function createLuaState(initOverridesLua = "") {
     function GetTime() return MockState.time end
     function time() return MockState.epoch end
     function GetServerTime() return MockState.epoch end
+    function date(fmt, t)
+      if os and type(os.date) == "function" then
+        return os.date(fmt, t or MockState.epoch)
+      end
+      return ""
+    end
+    function debugstack(start, count1, count2)
+      if MockState.debugStack ~= nil then
+        if type(MockState.debugStack) == "function" then
+          return MockState.debugStack(start, count1, count2)
+        end
+        return MockState.debugStack
+      end
+      if type(debug) == "table" and type(debug.traceback) == "function" then
+        return debug.traceback("", (tonumber(start) or 1) + 1)
+      end
+      return ""
+    end
     function hooksecurefunc(tblOrName, nameOrFn, maybeFn)
       local tbl, key, fn
       if type(tblOrName) == "table" then
@@ -162,6 +186,7 @@ function createLuaState(initOverridesLua = "") {
         tbl, key, fn = _G, tblOrName, nameOrFn
       end
       if tbl and key and type(fn) == "function" and type(tbl[key]) == "function" then
+        MockState.secureHooks[#MockState.secureHooks + 1] = { tbl = tbl, key = key }
         local orig = tbl[key]
         tbl[key] = function(...)
           local res = _pack(orig(...))
@@ -242,7 +267,16 @@ function createLuaState(initOverridesLua = "") {
     function GetTargetTradeMoney() return MockState.targetTradeMoney end
     function PlaySound(id, ch) MockState.soundsPlayed[#MockState.soundsPlayed + 1] = id end
     function FlashClientIcon() MockState.flashedIcon = MockState.flashedIcon + 1 end
-    function GetCursorPosition() return 100, 100 end
+    function GetCursorPosition() return MockState.cursorX or 100, MockState.cursorY or 100 end
+    function IsMouseButtonDown(btn)
+      local md = MockState.mouseDown
+      if type(md) == "table" then
+        if btn ~= nil then return md[btn] == true end
+        for _, v in pairs(md) do if v then return true end end
+        return false
+      end
+      return md == true
+    end
 
     C_Item = {
       GetItemCount = function(id) if id == 6265 then return MockState.shards end return 0 end
@@ -503,32 +537,45 @@ function createLuaState(initOverridesLua = "") {
       return x, y
     end
 
-    local function ComputeBounds(w, depth)
+    local function ScaleRelUIParent(w)
+      if not w or w == UIParent then return 1 end
+      local us = (UIParent and type(UIParent.GetEffectiveScale) == "function") and UIParent:GetEffectiveScale() or 1
+      if type(us) ~= "number" or us <= 0 then us = 1 end
+      local ws = (type(w.GetEffectiveScale) == "function") and w:GetEffectiveScale() or (w._scale or 1)
+      if type(ws) ~= "number" or ws <= 0 then ws = 1 end
+      return ws / us
+    end
+
+    local function ComputeScreenBounds(w, depth)
       if not w then return 0, 0, 1024, 768 end
+      if w == UIParent and w._left == nil and w._right == nil and w._top == nil and w._bottom == nil then
+        return 0, 0, w._w or 1024, w._h or 768
+      end
+      local rs = ScaleRelUIParent(w)
       if w._left ~= nil or w._right ~= nil or w._top ~= nil or w._bottom ~= nil then
         local l = w._left or 100
         local t = w._top or 500
         local r = w._right or (l + (w._w or 0))
         local b = w._bottom or (t - (w._h or 0))
-        return l, b, r, t
+        return l * rs, b * rs, r * rs, t * rs
       end
       local pts = w._points
       if not pts or #pts == 0 or (depth or 0) > 8 then
-        local l, t = 100, 500
-        return l, t - (w._h or 0), l + (w._w or 0), t
+        local l, t = 100 * rs, 500 * rs
+        return l, t - (w._h or 0) * rs, l + (w._w or 0) * rs, t
       end
       local l, b, r, t
-      local ww, wh = w._w or 0, w._h or 0
+      local ww, wh = (w._w or 0) * rs, (w._h or 0) * rs
       for i = 1, #pts do
         local p = pts[i]
         local pt = tostring(p[1] or "CENTER"):upper()
         local rel = p[2]
         if type(rel) == "string" then rel = _G[rel] end
         if type(rel) ~= "table" or rel == w then rel = UIParent end
-        local rl, rb, rr, rt = ComputeBounds(rel, (depth or 0) + 1)
+        local rl, rb, rr, rt = ComputeScreenBounds(rel, (depth or 0) + 1)
         local rx, ry = AnchorXY(p[3] or pt, rl, rb, rr, rt)
-        local ax = rx + (tonumber(p[4]) or 0)
-        local ay = ry + (tonumber(p[5]) or 0)
+        local ax = rx + (tonumber(p[4]) or 0) * rs
+        local ay = ry + (tonumber(p[5]) or 0) * rs
         if pt:find("LEFT", 1, true) then
           l = ax
           if r == nil then r = ax + ww end
@@ -550,7 +597,14 @@ function createLuaState(initOverridesLua = "") {
           t = ay + wh * 0.5
         end
       end
-      return l or 100, b or (500 - wh), r or (100 + ww), t or 500
+      return l or (100 * rs), b or (500 * rs - wh), r or (100 * rs + ww), t or (500 * rs)
+    end
+
+    local function ComputeBounds(w, depth)
+      local l, b, r, t = ComputeScreenBounds(w, depth)
+      local rs = ScaleRelUIParent(w)
+      if rs <= 0 then rs = 1 end
+      return l / rs, b / rs, r / rs, t / rs
     end
 
     local function FireShowCascade(w)
@@ -653,7 +707,10 @@ function createLuaState(initOverridesLua = "") {
         return pt[1], pt[2], pt[3], pt[4], pt[5]
       end
       function w:GetNumPoints() return #self._points end
-      function w:SetScale(s) self._scale = s end
+      function w:SetScale(s)
+        self._setScaleCalls = (self._setScaleCalls or 0) + 1
+        self._scale = s
+      end
       function w:GetScale() return self._scale or 1 end
       function w:SetAllPoints(rel)
         local r = rel or self._parent or UIParent
@@ -735,6 +792,12 @@ function createLuaState(initOverridesLua = "") {
       function w:SetText(t) self._text = tostring(t or "") end
       function w:GetText() return self._text end
       function w:SetAutoFocus(b) end
+      function w:SetMultiLine(b) self._multiLine = b and true or false end
+      function w:SetScrollChild(c) self._scrollChild = c end
+      function w:HighlightText(a, b) self._highlighted = { a or 0, b or -1 } end
+      function w:SetNormalTexture(p) self._normalTex = p end
+      function w:SetHighlightTexture(p) self._highlightTex = p end
+      function w:SetPushedTexture(p) self._pushedTex = p end
       function w:SetFontObject(f) end
       function w:SetTextColor(...) self._textColor = { ... } end
       function w:SetTextInsets(...) end
@@ -788,7 +851,17 @@ function createLuaState(initOverridesLua = "") {
         local l, b, r, t = ComputeBounds(self)
         return (l + r) * 0.5, (b + t) * 0.5
       end
-      function w:GetEffectiveScale() return 1 end
+      function w:GetEffectiveScale()
+        local s = self._scale or 1
+        if self == UIParent then
+          return (MockState.uiEffectiveScale or 1) * s
+        end
+        local p = self._parent
+        if p and type(p.GetEffectiveScale) == "function" then
+          return p:GetEffectiveScale() * s
+        end
+        return (MockState.uiEffectiveScale or 1) * s
+      end
       function w:CreateFontString(fsName, layer, fontObj)
         local fs = NewMockWidget("FontString", fsName, self)
         fs._layer = layer
@@ -805,7 +878,6 @@ function createLuaState(initOverridesLua = "") {
 
     UIParent = NewMockWidget("Frame", "UIParent")
     UIParent._w, UIParent._h = 1024, 768
-    UIParent._left, UIParent._bottom, UIParent._right, UIParent._top = 0, 0, 1024, 768
     Minimap = NewMockWidget("Frame", "Minimap")
     GameTooltip = NewMockWidget("GameTooltip", "GameTooltip")
     GameTooltip._lines = {}
@@ -1821,7 +1893,7 @@ const suites = [
         OS.FireWowEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Ritual of Summoning", 698)
         OS.Driver.queue[1].stage = "arrived"
         local pArr = OS.Driver.NextButtonPlan(OS.MainWindow.BuildSummonMacro)
-        assert(pArr.sub:find("Rider will trade you", 1, true), "Arrived stage must tell driver rider will trade")
+        assert(pArr.mode == "trade" and pArr.title:find("Open Trade:", 1, true) and pArr.sub:find("open trade", 1, true), "Arrived stage must offer Open Trade button (Issue #3)")
 
         MockState.npcName = "Whisper Rider"
         OS.FireWowEvent("TRADE_SHOW")
@@ -3848,7 +3920,7 @@ const suites = [
         OS.MainWindow.Create()
 
         -- 1. Version bump & default ruleset == ""
-        assert(OS.VERSION == "0.4.4", "v0.4.4 OS.VERSION must be 0.4.4, got " .. tostring(OS.VERSION))
+        assert(OS.VERSION == "0.4.5", "v0.4.5 OS.VERSION must be 0.4.5, got " .. tostring(OS.VERSION))
         assert(OS.DEFAULTS.driver.ruleset == "", "OS.DEFAULTS.driver.ruleset must default to empty string, got " .. tostring(OS.DEFAULTS.driver.ruleset))
 
         -- 2. ERR_DECLINE_GROUP_S sends N~declined and removes queue entry
@@ -8174,7 +8246,7 @@ const suites = [
           OS.MainWindow.Create()
           OS.MainWindow.frame:Hide()
 
-          -- B:Ping() sends f[7]="2.6.5" + 4-char f[8]; D f[11] & R f[6] stay OS.VERSION ("0.4.4")
+          -- B:Ping() sends f[7]="2.6.5" + 4-char f[8]; D f[11] & R f[6] stay OS.VERSION ("0.4.5")
           OS.ChannelOutbox.Reset(); MockState.sentAddon = {}
           wb:Ping()
           local qn, qm = CntSent("WUBER", "CHANNEL", "WuberRideH", "Q~1~")
@@ -8186,15 +8258,15 @@ const suites = [
           MockState.sentAddon = {}
           OS.Driver.Open("Orgrimmar", 25000, 3, "VerCheck")
           local dn, dm = CntSent("WUBER", "CHANNEL", "WuberRideH", "D~1~")
-          assert(dn >= 1 and OS.Split(dm.msg, "~")[13] == "0.4.4" and OS.Split(dm.msg, "~")[13] == OS.VERSION,
-            "Outbound D f[11] must stay OS.VERSION ('0.4.4'), got " .. tostring(dm and OS.Split(dm.msg, "~")[13]))
+          assert(dn >= 1 and OS.Split(dm.msg, "~")[13] == "0.4.5" and OS.Split(dm.msg, "~")[13] == OS.VERSION,
+            "Outbound D f[11] must stay OS.VERSION ('0.4.5'), got " .. tostring(dm and OS.Split(dm.msg, "~")[13]))
           OS.Driver.Close()
 
           MockState.sentAddon = {}
           wb:SendRequest("SomeReqDrv", { id = "AbCdEf", dest = "Orgrimmar", price = 25000 })
           local rn, rm = CntSent("WUBER", "WHISPER", "SomeReqDrv", "R~1~")
-          assert(rn == 1 and OS.Split(rm.msg, "~")[8] == "0.4.4" and OS.Split(rm.msg, "~")[8] == OS.VERSION,
-            "Outbound R f[6] must stay OS.VERSION ('0.4.4')")
+          assert(rn == 1 and OS.Split(rm.msg, "~")[8] == "0.4.5" and OS.Split(rm.msg, "~")[8] == OS.VERSION,
+            "Outbound R f[6] must stay OS.VERSION ('0.4.5')")
 
           MockState.sentAddon = {}
           OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~PlainWhisTarget", "WHISPER", "KPeer")
@@ -9503,6 +9575,8 @@ const suites = [
           assert(card ~= nil and card:GetWidth() == 464 and card:GetHeight() == 436,
             "Settings card 'a' must be 464x436, got " .. tostring(card and card:GetWidth()) .. "x" .. tostring(card and card:GetHeight()))
           assert(sp.suGuildBtn == nil, "Deleted sp.suGuildBtn must remain nil")
+          assert(sp.adTextBox == nil and sp.partyTextBox == nil and sp.riderThanksBox == nil and sp.driverThanksBox == nil,
+            "Moved inline template EditBoxes must no longer exist on Settings panel")
 
           -- Verify all required named Settings widgets exist with expected sizes
           local namedChecks = {
@@ -9514,10 +9588,8 @@ const suites = [
             { "minShardsBox", sp.minShardsBox, 38, 20 },
             { "adCooldownBox", sp.adCooldownBox, 52, 20 },
             { "kwBox", sp.kwBox, 134, 20 },
-            { "adTextBox", sp.adTextBox, 440, 22 },
-            { "partyTextBox", sp.partyTextBox, 440, 22 },
-            { "riderThanksBox", sp.riderThanksBox, 440, 22 },
-            { "driverThanksBox", sp.driverThanksBox, 440, 22 },
+            { "customMsgsBtn", sp.customMsgsBtn, 134, 22 },
+            { "resizeHudsBtn", sp.resizeHudsBtn, 134, 22 },
             { "saveBtn", sp.saveBtn, 112, 24 },
             { "testModeBtn", sp.testModeBtn, 78, 20 },
           }
@@ -9527,7 +9599,7 @@ const suites = [
               "Settings widget " .. c[1] .. " must be " .. c[3] .. "x" .. c[4] .. ", got " .. tostring(c[2] and c[2]:GetWidth()) .. "x" .. tostring(c[2] and c[2]:GetHeight()))
           end
 
-          -- Full geometry check across ALL 45 direct children of card 'a' (incl. Keybindings)
+          -- Full geometry check across ALL 41 direct children of card 'a' (incl. Resize HUDs & Keybindings)
           local aL, aT = card:GetLeft(), card:GetTop()
           local rects, foundKeybindings, maxY = {}, false, 0
           for i = 1, #card._children do
@@ -9551,7 +9623,7 @@ const suites = [
             if y2 > maxY then maxY = y2 end
             rects[#rects + 1] = { idx = i, kind = ch._type, txt = ch:GetText(), x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
           end
-          assert(#rects == 45, "Settings card 'a' must contain all 45 widgets, got " .. #rects)
+          assert(#rects == 41, "Settings card 'a' must contain all 41 widgets, got " .. #rects)
           assert(foundKeybindings, "Keybindings FontString must be present inside Settings card 'a'")
           assert(maxY <= 436, "Settings card maxY must be <= 436, got " .. tostring(maxY))
           for i = 1, #rects do
@@ -9563,81 +9635,86 @@ const suites = [
             end
           end
 
+          -- Open Custom Messages modal via p.customMsgsBtn and verify thank-you EditBoxes
+          sp.customMsgsBtn._scripts["OnClick"](sp.customMsgsBtn)
+          local mm = OS.MainWindow.messagesModal
+          assert(mm ~= nil and mm:IsShown(), "p.customMsgsBtn must open UI.messagesModal")
+
           -- Initial defaults shown in both EditBoxes
           assert(OS.DEFAULTS.rider.thanksText == "Thanks for the summon!")
           assert(OS.DEFAULTS.driver.thanksText == "Thanks for riding with OpenSummons! Safe travels.")
-          assert(sp.riderThanksBox:GetText() == OS.DEFAULTS.rider.thanksText, "riderThanksBox must initialize to default")
-          assert(sp.driverThanksBox:GetText() == OS.DEFAULTS.driver.thanksText, "driverThanksBox must initialize to default")
+          assert(mm.riderThanksBox:GetText() == OS.DEFAULTS.rider.thanksText, "riderThanksBox must initialize to default")
+          assert(mm.driverThanksBox:GetText() == OS.DEFAULTS.driver.thanksText, "driverThanksBox must initialize to default")
 
           -- Save via OnEnterPressed (strips pipes, tildes, control chars, collapses whitespace)
-          sp.riderThanksBox:SetFocus()
-          sp.riderThanksBox:SetText("  Ty   {driver} for {dest} ({price})!|cffff0000~\\n\\t  ")
-          sp.riderThanksBox._scripts["OnEnterPressed"](sp.riderThanksBox)
-          assert(not sp.riderThanksBox:HasFocus(), "OnEnterPressed must clear focus")
+          mm.riderThanksBox:SetFocus()
+          mm.riderThanksBox:SetText("  Ty   {driver} for {dest} ({price})!|cffff0000~\\n\\t  ")
+          mm.riderThanksBox._scripts["OnEnterPressed"](mm.riderThanksBox)
+          assert(not mm.riderThanksBox:HasFocus(), "OnEnterPressed must clear focus")
           assert(OS.db.rider.thanksText == "Ty {driver} for {dest} ({price})! cffff0000",
             "Rider thanks Enter save/sanitize mismatch: " .. tostring(OS.db.rider.thanksText))
-          assert(sp.riderThanksBox:GetText() == OS.db.rider.thanksText)
+          assert(mm.riderThanksBox:GetText() == OS.db.rider.thanksText)
 
           -- Save via Focus-Loss (ClearFocus -> OnEditFocusLost)
-          sp.driverThanksBox:SetFocus()
-          sp.driverThanksBox:SetText("  Cheers   {rider} from {driver} at {dest} ({price})!~|  ")
-          sp.driverThanksBox:ClearFocus()
+          mm.driverThanksBox:SetFocus()
+          mm.driverThanksBox:SetText("  Cheers   {rider} from {driver} at {dest} ({price})!~|  ")
+          mm.driverThanksBox:ClearFocus()
           assert(OS.db.driver.thanksText == "Cheers {rider} from {driver} at {dest} ({price})!",
             "Driver thanks focus-loss save/sanitize mismatch: " .. tostring(OS.db.driver.thanksText))
-          assert(sp.driverThanksBox:GetText() == OS.db.driver.thanksText)
+          assert(mm.driverThanksBox:GetText() == OS.db.driver.thanksText)
 
-          -- Save via p.saveBtn + <=180 char truncation
-          sp.riderThanksBox:SetText(string.rep("R", 220))
-          sp.driverThanksBox:SetText(string.rep("D", 220))
-          sp.saveBtn._scripts["OnClick"](sp.saveBtn)
+          -- Save via mm.saveBtn + <=180 char truncation
+          mm.riderThanksBox:SetText(string.rep("R", 220))
+          mm.driverThanksBox:SetText(string.rep("D", 220))
+          mm.saveBtn._scripts["OnClick"](mm.saveBtn)
           assert(#OS.db.rider.thanksText == 180 and OS.db.rider.thanksText == string.rep("R", 180),
-            "saveBtn must clamp riderThanksBox to <=180 chars, got " .. #OS.db.rider.thanksText)
+            "mm.saveBtn must clamp riderThanksBox to <=180 chars, got " .. #OS.db.rider.thanksText)
           assert(#OS.db.driver.thanksText == 180 and OS.db.driver.thanksText == string.rep("D", 180),
-            "saveBtn must clamp driverThanksBox to <=180 chars, got " .. #OS.db.driver.thanksText)
-          assert(sp.riderThanksBox:GetText() == OS.db.rider.thanksText and sp.driverThanksBox:GetText() == OS.db.driver.thanksText)
+            "mm.saveBtn must clamp driverThanksBox to <=180 chars, got " .. #OS.db.driver.thanksText)
+          assert(mm.riderThanksBox:GetText() == OS.db.rider.thanksText and mm.driverThanksBox:GetText() == OS.db.driver.thanksText)
 
-          -- UI.RefreshSettings() syncs unfocused boxes AND preserves in-focus drafts
+          -- UI.RefreshSettings() syncs unfocused modal boxes AND preserves in-focus drafts
           OS.db.rider.thanksText = "Synced Rider Msg"
           OS.db.driver.thanksText = "Synced Driver Msg"
           OS.MainWindow.RefreshSettings()
-          assert(sp.riderThanksBox:GetText() == "Synced Rider Msg" and sp.driverThanksBox:GetText() == "Synced Driver Msg",
-            "RefreshSettings must sync unfocused thank-you boxes")
+          assert(mm.riderThanksBox:GetText() == "Synced Rider Msg" and mm.driverThanksBox:GetText() == "Synced Driver Msg",
+            "RefreshSettings must sync unfocused thank-you boxes in shown modal")
 
-          sp.riderThanksBox:SetFocus()
-          sp.riderThanksBox:SetText("In-focus rider draft")
-          sp.driverThanksBox:SetFocus()
-          sp.driverThanksBox:SetText("In-focus driver draft")
+          mm.riderThanksBox:SetFocus()
+          mm.riderThanksBox:SetText("In-focus rider draft")
+          mm.driverThanksBox:SetFocus()
+          mm.driverThanksBox:SetText("In-focus driver draft")
           OS.db.rider.thanksText = "External Rider Overwrite"
           OS.db.driver.thanksText = "External Driver Overwrite"
           OS.MainWindow.RefreshSettings()
-          assert(sp.riderThanksBox:GetText() == "In-focus rider draft" and sp.driverThanksBox:GetText() == "In-focus driver draft",
+          assert(mm.riderThanksBox:GetText() == "In-focus rider draft" and mm.driverThanksBox:GetText() == "In-focus driver draft",
             "RefreshSettings must preserve in-focus text in both thank-you boxes")
-          sp.riderThanksBox:ClearFocus()
-          sp.driverThanksBox:ClearFocus()
+          mm.riderThanksBox:ClearFocus()
+          mm.driverThanksBox:ClearFocus()
           assert(OS.db.rider.thanksText == "In-focus rider draft" and OS.db.driver.thanksText == "In-focus driver draft",
             "Focus-loss after draft must persist edited text")
 
-          -- Blank / whitespace-only / ||| inputs reset to defaults via Enter, Focus-Loss, and saveBtn
+          -- Blank / whitespace-only / ||| inputs reset to defaults via Enter, Focus-Loss, and mm.saveBtn
           local badInputs = { "", "   \\t  ", "|||", "~|~" }
           for _, bad in ipairs(badInputs) do
-            sp.riderThanksBox:SetFocus()
-            sp.riderThanksBox:SetText(bad)
-            sp.riderThanksBox._scripts["OnEnterPressed"](sp.riderThanksBox)
-            assert(OS.db.rider.thanksText == OS.DEFAULTS.rider.thanksText and sp.riderThanksBox:GetText() == OS.DEFAULTS.rider.thanksText,
+            mm.riderThanksBox:SetFocus()
+            mm.riderThanksBox:SetText(bad)
+            mm.riderThanksBox._scripts["OnEnterPressed"](mm.riderThanksBox)
+            assert(OS.db.rider.thanksText == OS.DEFAULTS.rider.thanksText and mm.riderThanksBox:GetText() == OS.DEFAULTS.rider.thanksText,
               "Rider Enter with '" .. bad .. "' must reset to default")
 
-            sp.driverThanksBox:SetFocus()
-            sp.driverThanksBox:SetText(bad)
-            sp.driverThanksBox:ClearFocus()
-            assert(OS.db.driver.thanksText == OS.DEFAULTS.driver.thanksText and sp.driverThanksBox:GetText() == OS.DEFAULTS.driver.thanksText,
+            mm.driverThanksBox:SetFocus()
+            mm.driverThanksBox:SetText(bad)
+            mm.driverThanksBox:ClearFocus()
+            assert(OS.db.driver.thanksText == OS.DEFAULTS.driver.thanksText and mm.driverThanksBox:GetText() == OS.DEFAULTS.driver.thanksText,
               "Driver focus-loss with '" .. bad .. "' must reset to default")
 
-            sp.riderThanksBox:SetText(bad)
-            sp.driverThanksBox:SetText(bad)
-            sp.saveBtn._scripts["OnClick"](sp.saveBtn)
-            assert(OS.db.rider.thanksText == OS.DEFAULTS.rider.thanksText and sp.riderThanksBox:GetText() == OS.DEFAULTS.rider.thanksText,
+            mm.riderThanksBox:SetText(bad)
+            mm.driverThanksBox:SetText(bad)
+            mm.saveBtn._scripts["OnClick"](mm.saveBtn)
+            assert(OS.db.rider.thanksText == OS.DEFAULTS.rider.thanksText and mm.riderThanksBox:GetText() == OS.DEFAULTS.rider.thanksText,
               "Rider saveBtn with '" .. bad .. "' must reset to default")
-            assert(OS.db.driver.thanksText == OS.DEFAULTS.driver.thanksText and sp.driverThanksBox:GetText() == OS.DEFAULTS.driver.thanksText,
+            assert(OS.db.driver.thanksText == OS.DEFAULTS.driver.thanksText and mm.driverThanksBox:GetText() == OS.DEFAULTS.driver.thanksText,
               "Driver saveBtn with '" .. bad .. "' must reset to default")
           end
 
@@ -9645,7 +9722,7 @@ const suites = [
           OS.db.rider.thanksText = "|||"
           OS.db.driver.thanksText = "   "
           OS.MainWindow.RefreshSettings()
-          assert(sp.riderThanksBox:GetText() == OS.DEFAULTS.rider.thanksText and sp.driverThanksBox:GetText() == OS.DEFAULTS.driver.thanksText,
+          assert(mm.riderThanksBox:GetText() == OS.DEFAULTS.rider.thanksText and mm.driverThanksBox:GetText() == OS.DEFAULTS.driver.thanksText,
             "RefreshSettings must show default text when DB contains blank/||| values")
 
           -- Rider.ThankAndLeave() interpolation ({driver}, {dest}, {price} incl. Free) & never-empty whisper on blank/|||/nil/secret/empty-placeholder
@@ -9716,26 +9793,27 @@ const suites = [
           assert(mNil:find("/w BobRider-TwistingNether " .. OS.DEFAULTS.driver.thanksText, 1, true) and mNil:find("/uninvite BobRider-TwistingNether", 1, true),
             "Driver macro with nil must emit default thanks and intact /uninvite")
 
-          -- #1271: editing sp.driverThanksBox via Enter, Focus-Loss, and sp.saveBtn updates OpenSummonCastButton macrotext immediately
+          -- #1271: editing mm.driverThanksBox via Enter, Focus-Loss, and mm.saveBtn updates OpenSummonCastButton macrotext immediately
           OS.MainWindow.ShowTab("settings")
+          if not mm:IsShown() then OS.MainWindow.ToggleMessagesModal() end
           OS.MainWindow.SyncCastButton()
           assert(OS.MainWindow.castBtn ~= nil, "OpenSummonCastButton must exist")
-          sp.driverThanksBox:SetFocus()
-          sp.driverThanksBox:SetText("Enter thanks {rider}!")
-          sp.driverThanksBox._scripts["OnEnterPressed"](sp.driverThanksBox)
+          mm.driverThanksBox:SetFocus()
+          mm.driverThanksBox:SetText("Enter thanks {rider}!")
+          mm.driverThanksBox._scripts["OnEnterPressed"](mm.driverThanksBox)
           assert(tostring(OS.MainWindow.castBtn:GetAttribute("macrotext")):find("/w BobRider-TwistingNether Enter thanks BobRider!", 1, true),
             "#1271 driverThanksBox Enter must immediately update castBtn macrotext, got: " .. tostring(OS.MainWindow.castBtn:GetAttribute("macrotext")))
 
-          sp.driverThanksBox:SetFocus()
-          sp.driverThanksBox:SetText("Blur thanks {rider}!")
-          sp.driverThanksBox:ClearFocus()
+          mm.driverThanksBox:SetFocus()
+          mm.driverThanksBox:SetText("Blur thanks {rider}!")
+          mm.driverThanksBox:ClearFocus()
           assert(tostring(OS.MainWindow.castBtn:GetAttribute("macrotext")):find("/w BobRider-TwistingNether Blur thanks BobRider!", 1, true),
             "#1271 driverThanksBox Focus-Loss must immediately update castBtn macrotext, got: " .. tostring(OS.MainWindow.castBtn:GetAttribute("macrotext")))
 
-          sp.driverThanksBox:SetText("SaveBtn thanks {rider}!")
-          sp.saveBtn._scripts["OnClick"](sp.saveBtn)
+          mm.driverThanksBox:SetText("SaveBtn thanks {rider}!")
+          mm.saveBtn._scripts["OnClick"](mm.saveBtn)
           assert(tostring(OS.MainWindow.castBtn:GetAttribute("macrotext")):find("/w BobRider-TwistingNether SaveBtn thanks BobRider!", 1, true),
-            "#1271 sp.saveBtn must immediately update castBtn macrotext to latest driverThanksBox value, got: " .. tostring(OS.MainWindow.castBtn:GetAttribute("macrotext")))
+            "#1271 mm.saveBtn must immediately update castBtn macrotext to latest driverThanksBox value, got: " .. tostring(OS.MainWindow.castBtn:GetAttribute("macrotext")))
 
           -- Extreme length: 180-char + 200-char thanksText & long rider name -> <=255B with non-empty whisper & intact /uninvite
           MockState.groupMembers = { { unit = "party1", name = "Superlongridername-Reallylongrealmname", connected = true } }
@@ -10504,17 +10582,20 @@ const suites = [
           OS.MainWindow.ShowTab("settings")
           OS.MainWindow.SyncCastButton()
           local sp = OS.MainWindow.panels.settings
+          sp.customMsgsBtn._scripts["OnClick"](sp.customMsgsBtn)
+          local mm = OS.MainWindow.messagesModal
+          assert(mm ~= nil and mm:IsShown(), "p.customMsgsBtn must open UI.messagesModal")
 
-          -- C-01: Escape reverts draft without committing DB or updating OpenSummonCastButton
+          -- C-01: Escape reverts draft in Custom Messages modal & Settings without committing DB or updating OpenSummonCastButton
           local origThanks = OS.db.driver.thanksText
           local origSeats = OS.db.driver.seats
           local origMacro = OS.MainWindow.castBtn:GetAttribute("macrotext")
-          sp.driverThanksBox:SetFocus()
-          sp.driverThanksBox:SetText("Abandoned Escape Draft!")
-          sp.driverThanksBox._scripts["OnEscapePressed"](sp.driverThanksBox)
-          assert(not sp.driverThanksBox:HasFocus(), "C-01 Escape must clear focus")
-          assert(OS.db.driver.thanksText == origThanks and sp.driverThanksBox:GetText() == origThanks,
-            "C-01 Escape must revert driverThanksBox without saving DB, got db=" .. tostring(OS.db.driver.thanksText) .. " box=" .. tostring(sp.driverThanksBox:GetText()))
+          mm.driverThanksBox:SetFocus()
+          mm.driverThanksBox:SetText("Abandoned Escape Draft!")
+          mm.driverThanksBox._scripts["OnEscapePressed"](mm.driverThanksBox)
+          assert(not mm.driverThanksBox:HasFocus(), "C-01 Escape must clear focus")
+          assert(OS.db.driver.thanksText == origThanks and mm.driverThanksBox:GetText() == origThanks,
+            "C-01 Escape must revert driverThanksBox without saving DB, got db=" .. tostring(OS.db.driver.thanksText) .. " box=" .. tostring(mm.driverThanksBox:GetText()))
           assert(OS.MainWindow.castBtn:GetAttribute("macrotext") == origMacro,
             "C-01 Escape must NOT mutate OpenSummonCastButton macrotext")
 
@@ -10527,18 +10608,22 @@ const suites = [
           assert(not sp.seatsBox:HasFocus() and OS.db.driver.seats == origSeats and sp.seatsBox:GetText() == tostring(origSeats),
             "C-01 Escape on seatsBox must revert without committing")
 
-          -- C-02: Save Settings blurs focused seatsBox (saving it) and blurs focused riderThanksBox (re-rendering default)
-          sp.seatsBox:SetFocus()
-          sp.seatsBox:SetText("7")
+          -- C-02: Save Settings blurs all 4 remaining Settings boxes (seatsBox, minShardsBox, adCooldownBox, kwBox) & commits them
+          sp.seatsBox:SetFocus(); sp.seatsBox:SetText("7")
+          sp.minShardsBox:SetFocus(); sp.minShardsBox:SetText("3")
+          sp.adCooldownBox:SetFocus(); sp.adCooldownBox:SetText("600")
+          sp.kwBox:SetFocus(); sp.kwBox:SetText("invme")
           sp.saveBtn._scripts["OnClick"](sp.saveBtn)
-          assert(not sp.seatsBox:HasFocus() and OS.db.driver.seats == 7 and sp.seatsBox:GetText() == "7",
-            "C-02 Save Settings must blur focused seatsBox and commit value 7, got focus=" .. tostring(sp.seatsBox:HasFocus()) .. " seats=" .. tostring(OS.db.driver.seats))
+          assert(not sp.seatsBox:HasFocus() and not sp.minShardsBox:HasFocus() and not sp.adCooldownBox:HasFocus() and not sp.kwBox:HasFocus(),
+            "C-02 Save Settings must blur all 4 remaining Settings EditBoxes")
+          assert(OS.db.driver.seats == 7 and OS.db.driver.minShards == 3 and OS.db.driver.adCooldown == 600 and OS.db.driver.whisperKeyword == "invme",
+            "C-02 Save Settings must commit blurred seats/minShards/adCooldown/kw values")
 
-          sp.riderThanksBox:SetFocus()
-          sp.riderThanksBox:SetText("|||")
-          sp.saveBtn._scripts["OnClick"](sp.saveBtn)
-          assert(not sp.riderThanksBox:HasFocus() and OS.db.rider.thanksText == OS.DEFAULTS.rider.thanksText and sp.riderThanksBox:GetText() == OS.DEFAULTS.rider.thanksText,
-            "C-02 Save Settings must blur focused riderThanksBox and re-render default text")
+          mm.riderThanksBox:SetFocus()
+          mm.riderThanksBox:SetText("|||")
+          mm.saveBtn._scripts["OnClick"](mm.saveBtn)
+          assert(not mm.riderThanksBox:HasFocus() and OS.db.rider.thanksText == OS.DEFAULTS.rider.thanksText and mm.riderThanksBox:GetText() == OS.DEFAULTS.rider.thanksText,
+            "C-02 Custom Messages Save must blur focused riderThanksBox and re-render default text")
           OS.Driver.Close()
         `, "17u-12 C-01/C-02 Settings Escape-cancel & Save-blurs-seatsBox");
 
@@ -10879,18 +10964,18 @@ const suites = [
           MockState.prints = {}
           OS.Block.Add("BlkVerDrv", "driver")
           OS.Block.Add("BlkVerRdr", "rider")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.5"), "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.5", "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~SlfReq~Orgrimmar~25000~~0.4.5", "WHISPER", "Test Warlock")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.5"), "CHANNEL", "BlkVerDrv", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.5", "CHANNEL", "BlkVerRdr", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~BlkReq~Orgrimmar~25000~~0.4.5", "WHISPER", "BlkVerRdr")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.6"), "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.6", "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~SlfReq~Orgrimmar~25000~~0.4.6", "WHISPER", "Test Warlock")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.6"), "CHANNEL", "BlkVerDrv", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.6", "CHANNEL", "BlkVerRdr", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~BlkReq~Orgrimmar~25000~~0.4.6", "WHISPER", "BlkVerRdr")
           local secV, secK = "SEC_VER_099", "SEC_KEY_099"
           MockState.secretSet[secV] = true; MockState.secretSet[secK] = true
           local err0 = #__OS_TEST_ERRORS
-          assert(OS.NotePeerVersion(secV, "secpeer1") == false and OS.NotePeerVersion(secV, "secpeer2") == false and OS.NotePeerVersion("0.4.5", secK) == false)
+          assert(OS.NotePeerVersion(secV, "secpeer1") == false and OS.NotePeerVersion(secV, "secpeer2") == false and OS.NotePeerVersion("0.4.6", secK) == false)
           assert(#__OS_TEST_ERRORS == err0, "17u-19 secret NotePeerVersion args must not error")
-          for _, badV in ipairs({ "9.9.9|H", "999.0.0", "100.0.0", "0.100.0", "0.4.1000", "0.4.4", "0.4.3", "0.4.2", "v0.4.5", "" }) do
+          for _, badV in ipairs({ "9.9.9|H", "999.0.0", "100.0.0", "0.100.0", "0.4.1000", "0.4.5", "0.4.4", "0.4.3", "v0.4.6", "" }) do
             OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD(badV), "CHANNEL", "BadPeerA", "", "", 7, "7. OpenSummonH")
             OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~" .. badV, "CHANNEL", "BadPeerB", "", "", 7, "7. OpenSummonH")
           end
@@ -10900,23 +10985,23 @@ const suites = [
           OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Q~1~1~~~~~~2.9.31", "CHANNEL", "WubVer3", "", "", 8, "8. WuberRideH")
           assert(CntVerPrints() == 0, "17u-19(d) self/blocked/secret/malformed/WUBER 2.9.31 must print 0 notices, got " .. CntVerPrints())
 
-          -- (a) 1 non-self peer sending 0.4.5 across D, Q, and R still prints 0 notices
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.5"), "CHANNEL", "VerPeerOne", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.5", "CHANNEL", "VerPeerOne", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~OneReq~Orgrimmar~25000~~0.4.5", "WHISPER", "VerPeerOne")
-          assert(CntVerPrints() == 0, "17u-19(a) 1 peer on 0.4.5 across D/Q/R must print 0 notices, got " .. CntVerPrints())
+          -- (a) 1 non-self peer sending 0.4.6 across D, Q, and R still prints 0 notices
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.6"), "CHANNEL", "VerPeerOne", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.6", "CHANNEL", "VerPeerOne", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~OneReq~Orgrimmar~25000~~0.4.6", "WHISPER", "VerPeerOne")
+          assert(CntVerPrints() == 0, "17u-19(a) 1 peer on 0.4.6 across D/Q/R must print 0 notices, got " .. CntVerPrints())
 
-          -- (b) 2nd distinct peer on 0.4.5 (via Q) prints CurseForge update notice exactly once
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.5", "CHANNEL", "VerPeerTwo", "", "", 7, "7. OpenSummonH")
+          -- (b) 2nd distinct peer on 0.4.6 (via Q) prints CurseForge update notice exactly once
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.6", "CHANNEL", "VerPeerTwo", "", "", 7, "7. OpenSummonH")
           local n1, msg1 = CntVerPrints()
-          assert(n1 == 1 and msg1:find("v0.4.5", 1, true) and msg1:find("v" .. OS.VERSION, 1, true),
-            "17u-19(b) 2nd distinct peer on 0.4.5 must print CurseForge notice once, got n=" .. n1 .. " msg=" .. tostring(msg1))
+          assert(n1 == 1 and msg1:find("v0.4.6", 1, true) and msg1:find("v" .. OS.VERSION, 1, true),
+            "17u-19(b) 2nd distinct peer on 0.4.6 must print CurseForge notice once, got n=" .. n1 .. " msg=" .. tostring(msg1))
 
-          -- (c) 3rd peer on 0.4.5 AND 2 distinct peers on 0.4.6 in the same session print 0 extra notices
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.5"), "CHANNEL", "VerPeerThree", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.6"), "CHANNEL", "VerPeer46A", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~Req46B~Orgrimmar~25000~~0.4.6", "WHISPER", "VerPeer46B")
-          assert(CntVerPrints() == 1, "17u-19(c) 3rd peer on 0.4.5 & 2 peers on 0.4.6 must print 0 extra notices, got " .. CntVerPrints())
+          -- (c) 3rd peer on 0.4.6 AND 2 distinct peers on 0.4.7 in the same session print 0 extra notices
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.6"), "CHANNEL", "VerPeerThree", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.7"), "CHANNEL", "VerPeer47A", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~Req47B~Orgrimmar~25000~~0.4.7", "WHISPER", "VerPeer47B")
+          assert(CntVerPrints() == 1, "17u-19(c) 3rd peer on 0.4.6 & 2 peers on 0.4.7 must print 0 extra notices, got " .. CntVerPrints())
           OS.Driver.Close()
         `, "17u-19 #1363 peer version 2-peer quorum, one-shot CurseForge notice & spoof/WUBER rejection");
 
@@ -10929,13 +11014,1050 @@ const suites = [
           OS.db.driver.autoInvite = false
           OS.Driver.Open("Orgrimmar", 25000, 3, "VerNoticeR")
           MockState.prints = {}
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "D~1~Orgrimmar~1454~452~638~20000~open~3~0~H~0.4.5~~~EU-PvE~~WL:60~A6939~1", "CHANNEL", "PeerD1", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~VerReq~Orgrimmar~25000~~0.4.5", "WHISPER", "PeerR2")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "D~1~Orgrimmar~1454~452~638~20000~open~3~0~H~0.4.6~~~EU-PvE~~WL:60~A6939~1", "CHANNEL", "PeerD1", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~VerReq~Orgrimmar~25000~~0.4.6", "WHISPER", "PeerR2")
           local n = 0
           for i = 1, #MockState.prints do if MockState.prints[i]:find("CurseForge", 1, true) then n = n + 1 end end
-          assert(n == 1, "OPENSUM R as 2nd distinct peer on 0.4.5 must trigger CurseForge notice once, got " .. n)
+          assert(n == 1, "OPENSUM R as 2nd distinct peer on 0.4.6 must trigger CurseForge notice once, got " .. n)
           OS.Driver.Close()
         `, "OPENSUM R 2nd-peer quorum check");
+      });
+
+      // 17v. Issue #4: Custom Messages modal (6 cards, 0 overlaps, 0 post-build SetBackdrop, Save/Escape/Reset, whisper-back, {kw} ad, hardware-only invite whisper)
+      runSub("17v", () => {
+        // 17v-1: p.customMsgsBtn opens OpenSummonMessagesModal with 6 cards, exact layout, 0 overlaps, 0 post-build SetBackdrop
+        const L1 = createLuaState();
+        runLua(L1, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.ShowTab("settings")
+          local sp = UI.panels.settings
+          assert(sp.customMsgsBtn ~= nil and sp.customMsgsBtn:GetWidth() == 134 and sp.customMsgsBtn:GetHeight() == 22,
+            "17v-1 Settings p.customMsgsBtn must exist (134x22)")
+
+          -- Click p.customMsgsBtn -> creates & shows OpenSummonMessagesModal (460x444)
+          sp.customMsgsBtn._scripts["OnClick"](sp.customMsgsBtn)
+          local m = UI.messagesModal
+          assert(m ~= nil and m == MockState.frames["OpenSummonMessagesModal"] and m:IsShown(),
+            "17v-1 p.customMsgsBtn must open OpenSummonMessagesModal")
+          assert(m:GetWidth() == 460 and m:GetHeight() == 444,
+            "17v-1 OpenSummonMessagesModal must be 460x444, got " .. m:GetWidth() .. "x" .. m:GetHeight())
+          local bdAfterBuild = MockState.setBackdropCalls
+
+          -- All 6 cards + 6 named EditBoxes + 3 bottom buttons present
+          assert(#m.cards == 6, "17v-1 expected 6 message cards, got " .. #m.cards)
+          local boxNames = { "adTextBox", "whisperBackTextBox", "inviteTextBox", "partyTextBox", "driverThanksBox", "riderThanksBox" }
+          for i = 1, #boxNames do
+            local nm = boxNames[i]
+            local b = m[nm]
+            assert(b ~= nil and b == m.cards[i].box and b:GetWidth() == 412 and b:GetHeight() == 22,
+              "17v-1 box " .. nm .. " must be 412x22 on card #" .. i)
+            assert(m.cards[i]:GetWidth() == 432 and m.cards[i]:GetHeight() == 54,
+              "17v-1 card #" .. i .. " must be 432x54")
+          end
+          assert(m.saveBtn:GetWidth() == 140 and m.resetBtn:GetWidth() == 140 and m.closeBtn:GetWidth() == 140)
+
+          -- Full modal geometry check: all direct children inside 460x444 with 0 overlaps (plus per-card label vs box check)
+          local mL, mT = m:GetLeft(), m:GetTop()
+          local rects = {}
+          for i = 1, #m._children do
+            local ch = m._children[i]
+            local x1, y1 = ch:GetLeft() - mL, mT - ch:GetTop()
+            local x2, y2
+            if ch._type == "FontString" then
+              local txt = ch:GetText() or ""
+              local rx2 = ch:GetRight() - mL
+              x2 = (rx2 > x1) and rx2 or (x1 + math.max(1, #txt) * 6)
+              y2 = y1 + ((ch._fontObj == "GameFontNormalLarge") and 16 or 11)
+            else
+              x2, y2 = ch:GetRight() - mL, mT - ch:GetBottom()
+            end
+            assert(x1 >= 0 and y1 >= 0 and x2 <= 460 and y2 <= 444,
+              string.format("17v-1 modal child #%d (%s) out of 460x444 bounds: [%.1f,%.1f]-[%.1f,%.1f]", i, tostring(ch._type), x1, y1, x2, y2))
+            rects[#rects + 1] = { idx = i, kind = ch._type, x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+          end
+          for i = 1, #rects do
+            for j = i + 1, #rects do
+              local r1, r2 = rects[i], rects[j]
+              local ov = (r1.x1 < r2.x2 and r2.x1 < r1.x2 and r1.y1 < r2.y2 and r2.y1 < r1.y2)
+              assert(not ov, string.format("17v-1 modal overlap between child #%d (%s) and #%d (%s)", r1.idx, r1.kind, r2.idx, r2.kind))
+            end
+          end
+          for i = 1, 6 do
+            local c = m.cards[i]
+            local cT = c:GetTop()
+            local lblY2 = (cT - c.label:GetTop()) + 12
+            local boxY1 = cT - c.box:GetTop()
+            local boxY2 = cT - c.box:GetBottom()
+            assert(lblY2 <= boxY1 and boxY2 <= 54,
+              string.format("17v-1 card #%d label/box overlap or overflow: lblY2=%.1f box=[%.1f,%.1f]", i, lblY2, boxY1, boxY2))
+          end
+
+          -- Post-build Refresh/Toggle/Save/Reset/Close make 0 SetBackdrop calls
+          UI.RefreshMessagesModal()
+          m.saveBtn._scripts["OnClick"](m.saveBtn)
+          m.resetBtn._scripts["OnClick"](m.resetBtn)
+          m.closeBtn._scripts["OnClick"](m.closeBtn)
+          assert(not m:IsShown(), "17v-1 Close button must hide OpenSummonMessagesModal")
+          UI.ToggleMessagesModal()
+          assert(m:IsShown(), "17v-1 ToggleMessagesModal must reopen modal")
+          UI.ToggleMessagesModal()
+          assert(not m:IsShown(), "17v-1 second ToggleMessagesModal must hide modal")
+          assert(MockState.setBackdropCalls == bdAfterBuild,
+            "17v-1 post-build modal interactions must make 0 SetBackdrop calls, delta=" .. tostring(MockState.setBackdropCalls - bdAfterBuild))
+        `, "17v-1 OpenSummonMessagesModal 6 cards, 0 overlaps & 0 post-build SetBackdrop");
+
+        // 17v-2: Save blurs all 6 & commits, Escape cancels/reverts via RefreshMessagesModal, Reset restores OS.DEFAULTS, optional blank=off & secret/length clamps
+        const L2 = createLuaState();
+        runLua(L2, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.ShowTab("settings")
+          UI.ToggleMessagesModal()
+          local m = UI.messagesModal
+
+          -- Defaults match OS.DEFAULTS
+          assert(OS.DEFAULTS.driver.whisperBackText == '{dest} summon ({price}) - whisper "{kw}" for an invite!')
+          assert(OS.DEFAULTS.driver.inviteText == "")
+          assert(m.whisperBackTextBox:GetText() == OS.DEFAULTS.driver.whisperBackText)
+          assert(m.inviteTextBox:GetText() == "")
+
+          -- Save blurs all 6 simultaneously focused boxes & commits all 6 fields
+          m.adTextBox:SetFocus(); m.adTextBox:SetText("Custom Ad {dest} {price} {kw}")
+          m.whisperBackTextBox:SetFocus(); m.whisperBackTextBox:SetText("Custom WB {dest} {price} {kw}")
+          m.inviteTextBox:SetFocus(); m.inviteTextBox:SetText("Custom Invite {rider} {dest} {price}")
+          m.partyTextBox:SetFocus(); m.partyTextBox:SetText("Custom Party {rider} {dest} {price}")
+          m.driverThanksBox:SetFocus(); m.driverThanksBox:SetText("Custom Drv Thanks {rider}")
+          m.riderThanksBox:SetFocus(); m.riderThanksBox:SetText("Custom Rdr Thanks {driver}")
+          MockState.prints = {}
+          m.saveBtn._scripts["OnClick"](m.saveBtn)
+          for _, b in ipairs({ m.adTextBox, m.whisperBackTextBox, m.inviteTextBox, m.partyTextBox, m.driverThanksBox, m.riderThanksBox }) do
+            assert(not b:HasFocus(), "17v-2 Save must blur all 6 modal EditBoxes")
+          end
+          assert(OS.db.driver.adText == "Custom Ad {dest} {price} {kw}" and
+            OS.db.driver.whisperBackText == "Custom WB {dest} {price} {kw}" and
+            OS.db.driver.inviteText == "Custom Invite {rider} {dest} {price}" and
+            OS.db.driver.partyText == "Custom Party {rider} {dest} {price}" and
+            OS.db.driver.thanksText == "Custom Drv Thanks {rider}" and
+            OS.db.rider.thanksText == "Custom Rdr Thanks {driver}",
+            "17v-2 Save must commit all 6 custom message fields")
+
+          -- Escape cancels & reverts draft via UI.RefreshMessagesModal() without mutating DB
+          for _, pair in ipairs({
+            { m.adTextBox, function() return OS.db.driver.adText end, "Custom Ad {dest} {price} {kw}" },
+            { m.whisperBackTextBox, function() return OS.db.driver.whisperBackText end, "Custom WB {dest} {price} {kw}" },
+            { m.inviteTextBox, function() return OS.db.driver.inviteText end, "Custom Invite {rider} {dest} {price}" },
+            { m.partyTextBox, function() return OS.db.driver.partyText end, "Custom Party {rider} {dest} {price}" },
+          }) do
+            local box, getter, expected = pair[1], pair[2], pair[3]
+            box:SetFocus(); box:SetText("DISCARDED ESCAPE DRAFT")
+            box._scripts["OnEscapePressed"](box)
+            assert(not box:HasFocus() and getter() == expected and box:GetText() == expected,
+              "17v-2 Escape must blur & revert without mutating DB, expected " .. expected .. ", got " .. tostring(box:GetText()))
+          end
+
+          -- Blank optional (inviteText, partyText) turns them off (""); blank required resets to OS.DEFAULTS
+          for _, b in ipairs({ m.adTextBox, m.whisperBackTextBox, m.inviteTextBox, m.partyTextBox, m.driverThanksBox, m.riderThanksBox }) do
+            b:SetText("   ")
+          end
+          m.saveBtn._scripts["OnClick"](m.saveBtn)
+          assert(OS.db.driver.inviteText == "" and m.inviteTextBox:GetText() == "", "17v-2 blank inviteText must stay off ('')")
+          assert(OS.db.driver.partyText == "" and m.partyTextBox:GetText() == "", "17v-2 blank partyText must stay off ('')")
+          assert(OS.db.driver.adText == OS.DEFAULTS.driver.adText and
+            OS.db.driver.whisperBackText == OS.DEFAULTS.driver.whisperBackText and
+            OS.db.driver.thanksText == OS.DEFAULTS.driver.thanksText and
+            OS.db.rider.thanksText == OS.DEFAULTS.rider.thanksText,
+            "17v-2 blank required fields must restore defaults")
+
+          -- Reset blurs focused drafts without transient commit & restores all 6 from OS.DEFAULTS
+          OS.db.driver.adText = "Temp Ad"; OS.db.driver.inviteText = "Temp Inv"; OS.db.driver.partyText = "Temp Party"
+          m.adTextBox:SetFocus(); m.adTextBox:SetText("Focused Unsaved Ad")
+          m.inviteTextBox:SetFocus(); m.inviteTextBox:SetText("Focused Unsaved Inv")
+          m.resetBtn._scripts["OnClick"](m.resetBtn)
+          assert(not m.adTextBox:HasFocus() and not m.inviteTextBox:HasFocus(), "17v-2 Reset must blur all boxes")
+          assert(OS.db.driver.adText == OS.DEFAULTS.driver.adText and
+            OS.db.driver.whisperBackText == OS.DEFAULTS.driver.whisperBackText and
+            OS.db.driver.inviteText == "" and
+            OS.db.driver.partyText == OS.DEFAULTS.driver.partyText and
+            OS.db.driver.thanksText == OS.DEFAULTS.driver.thanksText and
+            OS.db.rider.thanksText == OS.DEFAULTS.rider.thanksText,
+            "17v-2 Reset must restore all 6 fields from OS.DEFAULTS")
+          assert(m.inviteTextBox:GetText() == "" and m.partyTextBox:GetText() == OS.DEFAULTS.driver.partyText)
+
+          -- Sanitize & length clamps (partyText <= 160, others <= 180) + secret value safety
+          local dirty = "  " .. string.rep("A", 200) .. "|cffff0000~\\n\\t  "
+          for _, b in ipairs({ m.adTextBox, m.whisperBackTextBox, m.inviteTextBox, m.partyTextBox, m.driverThanksBox, m.riderThanksBox }) do
+            b:SetText(dirty)
+          end
+          m.saveBtn._scripts["OnClick"](m.saveBtn)
+          assert(#OS.db.driver.partyText == 160 and #OS.db.driver.adText == 180 and #OS.db.driver.whisperBackText == 180 and
+            #OS.db.driver.inviteText == 180 and #OS.db.driver.thanksText == 180 and #OS.db.rider.thanksText == 180,
+            "17v-2 lengths must clamp to 160 (partyText) and 180 (other 5)")
+          assert(not OS.db.driver.inviteText:find("[|~\\n\\t]"), "17v-2 Save must sanitize control/pipe/tilde chars")
+
+          local err0 = #__OS_TEST_ERRORS
+          MockState.secretSet["SEC_CUSTOM_MSG"] = true
+          OS.db.driver.whisperBackText = "SEC_CUSTOM_MSG"
+          OS.db.driver.inviteText = "SEC_CUSTOM_MSG"
+          UI.RefreshMessagesModal()
+          assert(#__OS_TEST_ERRORS == err0 and m.whisperBackTextBox:GetText() == OS.DEFAULTS.driver.whisperBackText and m.inviteTextBox:GetText() == "",
+            "17v-2 secret DB values must sanitize safely on RefreshMessagesModal with 0 errors")
+        `, "17v-2 Save/Escape/Reset, optional blank=off, required defaults & sanitize/secret clamps");
+
+        // 17v-3: PublicChat.TryWhisperBack ({dest},{price},{kw} + blank fallback) & PostServicesAd ({kw} expansion)
+        const L3 = createLuaState();
+        runLua(L3, `
+          local OS = OpenSummon
+          local chat = OS.AdapterHost.Get("chat")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.Driver.Open("Orgrimmar", 25000, 3, "MsgTok")
+          OS.db.driver.whisperBack = true
+          OS.db.driver.whisperKeyword = "portme"
+          chat.ResetWhisperBackLimits()
+
+          -- Custom whisperBackText with {dest}, {price}, {kw}
+          OS.db.driver.whisperBackText = "Summon to {dest} only {price}! Whisper {kw} now."
+          MockState.sentChat = {}
+          local ok1, msg1 = chat.TryWhisperBack("BuyerOne", "orgrimmar")
+          assert(ok1 == true and msg1 == "Summon to Orgrimmar only 2g 50s! Whisper portme now.",
+            "17v-3 TryWhisperBack custom format mismatch: " .. tostring(msg1))
+          assert(#MockState.sentChat == 1 and MockState.sentChat[1].chatType == "WHISPER" and MockState.sentChat[1].msg == msg1)
+
+          -- Blank / pipe-only / secret whisperBackText falls back to formatted OS.DEFAULTS.driver.whisperBackText
+          MockState.secretSet["SEC_WB"] = true
+          for idx, bad in ipairs({ "", "   ", "|||", "SEC_WB" }) do
+            chat.ResetWhisperBackLimits()
+            OS.db.driver.whisperBackText = bad
+            MockState.sentChat = {}
+            local okB, msgB = chat.TryWhisperBack("BuyerFb" .. idx, "orgrimmar")
+            assert(okB == true and msgB == 'Orgrimmar summon (2g 50s) - whisper "portme" for an invite!',
+              "17v-3 TryWhisperBack fallback mismatch for '" .. tostring(bad) .. "': " .. tostring(msgB))
+          end
+
+          -- PostServicesAd expands {kw} token in custom adText (and sanitizes secret whisperKeyword to "summon")
+          OS.db.driver.adText = "WTS {dest} summon ({price}) - /w me '{kw}'!"
+          OS.db.stats.lastServicesPostAt = 0
+          MockState.sentChat = {}
+          local okAd = chat.PostServicesAd()
+          assert(okAd == true and #MockState.sentChat == 1 and
+            MockState.sentChat[1].msg == "WTS Orgrimmar summon (2g 50s) - /w me 'portme'!",
+            "17v-3 PostServicesAd must expand {kw}, got: " .. tostring(MockState.sentChat[1] and MockState.sentChat[1].msg))
+
+          MockState.secretSet["SEC_KW"] = true
+          OS.db.driver.whisperKeyword = "SEC_KW"
+          OS.db.stats.lastServicesPostAt = 0
+          MockState.sentChat = {}
+          local err0 = #__OS_TEST_ERRORS
+          local okAd2 = chat.PostServicesAd()
+          assert(okAd2 == true and #__OS_TEST_ERRORS == err0 and
+            MockState.sentChat[1].msg == "WTS Orgrimmar summon (2g 50s) - /w me 'summon'!",
+            "17v-3 secret whisperKeyword must safely fall back to 'summon', got: " .. tostring(MockState.sentChat[1] and MockState.sentChat[1].msg))
+          OS.Driver.Close()
+        `, "17v-3 PublicChat.TryWhisperBack custom/fallback & PostServicesAd {kw} expansion");
+
+        // 17v-4: Driver.OnInviteClicked optional inviteText (hardware-only, _invWhisSent dedupe, silent when blank/combat/auto-invite, Wyft 0c Free)
+        const L4 = createLuaState();
+        runLua(L4, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.db.driver.autoInvite = false
+          OS.Driver.Open("Orgrimmar", 25000, 3, "InvMsg")
+
+          -- Hardware click sends optional inviteText once & sets _invWhisSent dedupe
+          OS.db.driver.inviteText = "Inviting {rider} to {dest} ({price})!"
+          OS.Emit("RIDE_REQUEST", { id = "HwId01", rider = "HwRider", rawRider = "HwRider", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          local e1 = OS.Driver.queue[1]
+          MockState.sentChat = {}
+          assert(OS.Driver.OnInviteClicked("HwId01") == true)
+          assert(e1._invWhisSent == true and #MockState.sentChat == 1 and
+            MockState.sentChat[1].chatType == "WHISPER" and MockState.sentChat[1].chanId == "HwRider" and
+            MockState.sentChat[1].msg == "Inviting HwRider to Orgrimmar (2g 50s)!",
+            "17v-4 hardware OnInviteClicked must send formatted inviteText once, got n=" .. #MockState.sentChat .. " msg=" .. tostring(MockState.sentChat[1] and MockState.sentChat[1].msg))
+          -- Re-clicking same rider emits 0 duplicate whispers
+          MockState.sentChat = {}
+          assert(OS.Driver.OnInviteClicked("HwId01") == true and #MockState.sentChat == 0,
+            "17v-4 _invWhisSent dedupe must prevent duplicate invite whispers")
+
+          -- Silent when inviteText is blank ("")
+          OS.db.driver.inviteText = ""
+          OS.Emit("RIDE_REQUEST", { id = "BlkId1", rider = "BlankRid", rawRider = "BlankRid", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          MockState.sentChat = {}
+          assert(OS.Driver.OnInviteClicked("BlkId1") == true and #MockState.sentChat == 0,
+            "17v-4 blank inviteText must stay silent")
+
+          -- Silent during auto-invite (_ay passes isAuto=true) AND direct OnInviteClicked(id, true)
+          OS.db.driver.inviteText = "Auto MUST NOT whisper {rider}"
+          OS.db.driver.autoInvite = true
+          MockState.sentChat = {}
+          OS.Emit("RIDE_REQUEST", { id = "AutoId", rider = "AutoRider", rawRider = "AutoRider", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          local eAuto = OS.Driver.queue[#OS.Driver.queue]
+          assert(eAuto.id == "AutoId" and eAuto.stage == "invited" and #MockState.sentChat == 0 and eAuto._invWhisSent == nil,
+            "17v-4 auto-invite (_ay isAuto=true) must NOT send inviteText whisper, got n=" .. #MockState.sentChat)
+          OS.db.driver.autoInvite = false
+          OS.Emit("RIDE_REQUEST", { id = "AutoD2", rider = "AutoDir", rawRider = "AutoDir", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          MockState.sentChat = {}
+          assert(OS.Driver.OnInviteClicked("AutoD2", true) == true and #MockState.sentChat == 0,
+            "17v-4 OnInviteClicked(id, true) must stay silent")
+
+          -- Silent in combat
+          OS.Emit("RIDE_REQUEST", { id = "CbtId1", rider = "CbtRider", rawRider = "CbtRider", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          MockState.combat = true
+          MockState.sentChat = {}
+          local okCb, errCb = OS.Driver.OnInviteClicked("CbtId1")
+          assert(okCb == false and errCb == "restricted" and #MockState.sentChat == 0,
+            "17v-4 combat must block invite & send 0 whispers")
+          MockState.combat = false
+
+          -- Wyft 0c formats {price} as "Free" (never Ask/0c); secret inviteText stays silent with 0 errors
+          OS.Driver.Close()
+          OS.db.driver.inviteText = "Welcome {rider} to {dest} ({price})!"
+          OS.Driver.Open("Orgrimmar", 0, 3, "WyftInv")
+          OS.Emit("RIDE_REQUEST", { id = "WyInv1", rider = "WyftInvRdr", rawRider = "WyftInvRdr", adapterId = "wyft", dest = "Orgrimmar", price = 0 })
+          MockState.sentChat = {}
+          assert(OS.Driver.OnInviteClicked("WyInv1") == true)
+          assert(#MockState.sentChat == 1 and MockState.sentChat[1].msg == "Welcome WyftInvRdr to Orgrimmar (Free)!",
+            "17v-4 Wyft 0c invite whisper must format {price} as 'Free', got: " .. tostring(MockState.sentChat[1] and MockState.sentChat[1].msg))
+
+          local err0 = #__OS_TEST_ERRORS
+          MockState.secretSet["SEC_INV_MSG"] = true
+          OS.db.driver.inviteText = "SEC_INV_MSG"
+          OS.Emit("RIDE_REQUEST", { id = "SecInv", rider = "SecInvRdr", rawRider = "SecInvRdr", adapterId = "wyft", dest = "Orgrimmar", price = 0 })
+          MockState.sentChat = {}
+          assert(OS.Driver.OnInviteClicked("SecInv") == true and #MockState.sentChat == 0 and #__OS_TEST_ERRORS == err0,
+            "17v-4 secret inviteText must stay silent with 0 errors")
+          OS.Driver.Close()
+        `, "17v-4 Driver.OnInviteClicked hardware-only inviteText, _invWhisSent dedupe, blank/combat/auto silence & Wyft Free");
+
+        // 17v-5 (Issue #3): Step 4 paid arrived rider big button opens trade directly
+        const L5 = createLuaState();
+        runLua(L5, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.MainWindow.Create()
+          OS.db.driver.autoInvite = false
+
+          OS.Driver.Open("Orgrimmar", 20000, 3, "TradeBtn")
+          OS.Emit("RIDE_REQUEST", { id = "TrdId1", rider = "PayRider", rawRider = "PayRider", adapterId = "native", dest = "Orgrimmar", price = 20000 })
+          local e = OS.Driver.queue[1]
+          e.status, e.stage = "accepted", "arrived"
+          MockState.inRaid = false
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "PayRider", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.Driver.FindUnitToken("PayRider") == "party1")
+
+          local plan = OS.Driver.NextButtonPlan()
+          assert(plan.mode == "trade" and plan.macro == "" and plan.reqId == "TrdId1" and plan.title:find("Open Trade:", 1, true),
+            "17v-5 paid arrived must plan mode='trade' with Open Trade title, got mode=" .. tostring(plan.mode) .. " title=" .. tostring(plan.title))
+          OS.MainWindow.SyncCastButton()
+          local cb = OS.MainWindow.castBtn
+          assert(cb and cb.actionMode == "trade" and not cb._osDimmed,
+            "17v-5 castBtn must be enabled (not dimmed) in mode='trade'")
+
+          -- Combat click must NOT initiate trade
+          MockState.combat = true
+          MockState.initiatedTrade = {}
+          cb:GetScript("PreClick")(cb, "LeftButton", false)
+          cb:GetScript("PostClick")(cb, "LeftButton", false)
+          assert(#MockState.initiatedTrade == 0, "17v-5 combat click must not initiate trade")
+          MockState.combat = false
+
+          -- Hardware click out of combat opens trade once
+          MockState.initiatedTrade = {}
+          cb:GetScript("PreClick")(cb, "LeftButton", false)
+          cb:GetScript("PostClick")(cb, "LeftButton", false)
+          assert(#MockState.initiatedTrade == 1 and MockState.initiatedTrade[1] == "party1",
+            "17v-5 click must call InitiateTrade('party1') once, got " .. #MockState.initiatedTrade)
+
+          -- Active trade window switches button back to dimmed 'wait'
+          OS.Driver.tradeState = { open = true, reqId = "TrdId1", offered = 0, closedAt = 0, printed = false }
+          local wPlan = OS.Driver.NextButtonPlan()
+          assert(wPlan.mode == "wait", "17v-5 active tradeState.open must return mode='wait', got " .. tostring(wPlan.mode))
+          OS.Driver.tradeState = { open = false, reqId = nil, offered = 0, closedAt = 0, printed = false }
+
+          -- Free (0c) arrived rider still routes to 'thanks'
+          e.price = 0
+          local fPlan = OS.Driver.NextButtonPlan()
+          assert(fPlan.mode == "thanks", "17v-5 free arrived must stay mode='thanks', got " .. tostring(fPlan.mode))
+          OS.Driver.Close()
+        `, "17v-5 Issue #3 Step 4 paid arrived big button opens trade directly");
+      });
+
+      // 17w. v0.4.5: HUD Resize Mode (OS.ClampScale, live previews, step/corner drag, Reset/Cancel/Save, combat safety) & OS.Issue5Log opt-in diagnostic logger
+      runSub("17w", () => {
+        // 17w-1: OS.ClampScale bounds (0.20..2.00, 1% rounding, invalid/NaN/+-inf/secret -> 1), OS.DEFAULTS.ui defaults, and EnsureDB clamping corrupt schemaVersion=1 & 2 values
+        const L1 = createLuaState();
+        runLua(L1, `
+          local OS = OpenSummon
+          assert(OS.DEFAULTS and OS.DEFAULTS.ui and
+            OS.DEFAULTS.ui.scaleMain == 1 and OS.DEFAULTS.ui.scaleDriver == 1 and OS.DEFAULTS.ui.scaleRider == 1,
+            "17w-1 OS.DEFAULTS.ui must default scaleMain/scaleDriver/scaleRider to 1")
+
+          -- Exact bounds & 1% rounding
+          assert(OS.ClampScale(0.20) == 0.20 and OS.ClampScale(0.0) == 0.20 and OS.ClampScale(-5) == 0.20 and OS.ClampScale(0.194) == 0.20,
+            "17w-1 OS.ClampScale lower bound must clamp to 0.20")
+          assert(OS.ClampScale(2.00) == 2.00 and OS.ClampScale(2.01) == 2.00 and OS.ClampScale(999) == 2.00,
+            "17w-1 OS.ClampScale upper bound must clamp to 2.00")
+          assert(OS.ClampScale(1) == 1 and OS.ClampScale(0.75) == 0.75 and OS.ClampScale(1.25) == 1.25,
+            "17w-1 OS.ClampScale exact presets must stay exact")
+          assert(OS.ClampScale(0.754) == 0.75 and OS.ClampScale(0.756) == 0.76 and OS.ClampScale(1.235) == 1.24,
+            "17w-1 OS.ClampScale must round to 1% increments")
+          assert(OS.ClampScale("1.25") == 1.25 and OS.ClampScale("5") == 2.00 and OS.ClampScale("-2") == 0.20,
+            "17w-1 OS.ClampScale numeric strings must parse and clamp")
+
+          -- Invalid / nil / bool / non-numeric string / table / NaN / +-inf / secret -> 1
+          local secStr, secNum = "SEC_SCALE_STR", 1.77
+          MockState.secretSet[secStr] = true
+          MockState.secretSet[secNum] = true
+          local err0 = #__OS_TEST_ERRORS
+          local badInputs = { nil, false, true, "", "abc", "1.5x", {}, function() end, 0/0, math.huge, -math.huge, secStr, secNum }
+          for i = 1, 13 do
+            local got = OS.ClampScale(badInputs[i])
+            assert(got == 1, "17w-1 OS.ClampScale bad input #" .. i .. " must return 1, got " .. tostring(got))
+          end
+          assert(#__OS_TEST_ERRORS == err0, "17w-1 secret OS.ClampScale inputs must emit 0 errors")
+
+          -- Clean boot populates default scales = 1
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(OS.db.ui.scaleMain == 1 and OS.db.ui.scaleDriver == 1 and OS.db.ui.scaleRider == 1,
+            "17w-1 fresh DB must initialize scaleMain/scaleDriver/scaleRider to 1")
+        `, "17w-1 OS.ClampScale bounds, rounding, invalid/secret safety & defaults");
+
+        // 17w-1b: EnsureDB / ADDON_LOADED clamps corrupt schemaVersion=1 values on migration
+        const L1v1 = createLuaState(`
+          OpenSummonDB = {
+            schemaVersion = 1,
+            ui = { scaleMain = 99, scaleDriver = 0.01, scaleRider = "corrupt" },
+          }
+        `);
+        runLua(L1v1, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(OS.db.schemaVersion == 2, "17w-1 schemaVersion=1 must migrate to 2")
+          assert(OS.db.ui.scaleMain == 2.00 and OS.db.ui.scaleDriver == 0.20 and OS.db.ui.scaleRider == 1,
+            "17w-1 schemaVersion=1 corrupt scales must clamp on load, got " ..
+            tostring(OS.db.ui.scaleMain) .. "," .. tostring(OS.db.ui.scaleDriver) .. "," .. tostring(OS.db.ui.scaleRider))
+        `, "17w-1 EnsureDB clamps corrupt schemaVersion=1 scales");
+
+        // 17w-1c: EnsureDB / ADDON_LOADED clamps corrupt schemaVersion=2 values on load (incl. direct EnsureDB without Be)
+        const L1v2 = createLuaState(`
+          OpenSummonDB = {
+            schemaVersion = 2,
+            ui = { scaleMain = -3, scaleDriver = 0/0, scaleRider = 1.337 },
+          }
+        `);
+        runLua(L1v2, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(OS.db.ui.scaleMain == 0.20 and OS.db.ui.scaleDriver == 1 and OS.db.ui.scaleRider == 1.34,
+            "17w-1 schemaVersion=2 corrupt scales must clamp on ADDON_LOADED, got " ..
+            tostring(OS.db.ui.scaleMain) .. "," .. tostring(OS.db.ui.scaleDriver) .. "," .. tostring(OS.db.ui.scaleRider))
+
+          -- Direct EnsureDB() call with fresh corrupt schemaVersion=2 table
+          OpenSummonDB = {
+            schemaVersion = 2,
+            ui = { scaleMain = math.huge, scaleDriver = false, scaleRider = {} },
+          }
+          OS.db = nil
+          OS.EnsureDB()
+          assert(OS.db.ui.scaleMain == 1 and OS.db.ui.scaleDriver == 1 and OS.db.ui.scaleRider == 1,
+            "17w-1 direct EnsureDB() must clamp corrupt schemaVersion=2 values to 1")
+        `, "17w-1 EnsureDB clamps corrupt schemaVersion=2 scales");
+
+        // 17w-2: p.resizeHudsBtn & /os resize open Main overlay + OpenSummonResizeDriver + OpenSummonResizeRider + unscaled OpenSummonResizeBar (0 post-build :SetBackdrop(, Settings card 0 overlaps)
+        const L2 = createLuaState();
+        runLua(L2, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.ShowTab("settings")
+          local sp = UI.panels.settings
+          local card = sp._children[1]
+          assert(sp.resizeHudsBtn ~= nil and sp.resizeHudsBtn:GetWidth() == 134 and sp.resizeHudsBtn:GetHeight() == 22,
+            "17w-2 Settings p.resizeHudsBtn must exist (134x22)")
+
+          -- Verify Settings card has 41 widgets with 0 overlaps & all within 464x436
+          local aL, aT = card:GetLeft(), card:GetTop()
+          local rects = {}
+          for i = 1, #card._children do
+            local ch = card._children[i]
+            local x1, y1 = ch:GetLeft() - aL, aT - ch:GetTop()
+            local x2, y2
+            if ch._type == "FontString" then
+              local txt = ch:GetText() or ""
+              local rx2 = ch:GetRight() - aL
+              x2 = (rx2 > x1) and rx2 or (x1 + math.max(1, #txt) * 6)
+              y2 = y1 + ((ch._fontObj == "GameFontNormal") and 13 or 11)
+            else
+              x2, y2 = ch:GetRight() - aL, aT - ch:GetBottom()
+            end
+            assert(x1 >= 0 and y1 >= 0 and x2 <= 464 and y2 <= 436,
+              string.format("17w-2 Settings child #%d out of 464x436 bounds", i))
+            rects[#rects + 1] = { idx = i, x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+          end
+          assert(#rects == 41, "17w-2 Settings card must have 41 widgets, got " .. #rects)
+          for i = 1, #rects do
+            for j = i + 1, #rects do
+              local r1, r2 = rects[i], rects[j]
+              assert(not (r1.x1 < r2.x2 and r2.x1 < r1.x2 and r1.y1 < r2.y2 and r2.y1 < r1.y2),
+                string.format("17w-2 Settings overlap between #%d and #%d", r1.idx, r2.idx))
+            end
+          end
+
+          -- Non-1 saved scales verify previews scale while OpenSummonResizeBar stays unscaled (scale=1)
+          OS.db.ui.scaleMain, OS.db.ui.scaleDriver, OS.db.ui.scaleRider = 0.50, 1.50, 0.75
+          assert(UI.resizeMode == false and UI.resizeBar == nil and MockState.frames["OpenSummonResizeDriver"] == nil,
+            "17w-2 resize frames must be lazily built")
+
+          -- Open via Settings p.resizeHudsBtn
+          sp.resizeHudsBtn._scripts["OnClick"](sp.resizeHudsBtn)
+          assert(UI.resizeMode == true, "17w-2 p.resizeHudsBtn must enter resizeMode")
+          local ov, rd, rr, bar = UI.resizeOverlay, UI.resizeDriver, UI.resizeRider, UI.resizeBar
+          assert(ov ~= nil and ov:IsShown() and ov:GetParent() == UI.frame and ov.handle ~= nil and ov.pill ~= nil,
+            "17w-2 Main overlay must be shown on UI.frame with handle & pill")
+          assert(rd ~= nil and rd == MockState.frames["OpenSummonResizeDriver"] and rd:IsShown() and rd:GetScale() == 1.50,
+            "17w-2 OpenSummonResizeDriver must be shown at scaleDriver=1.50")
+          assert(rr ~= nil and rr == MockState.frames["OpenSummonResizeRider"] and rr:IsShown() and rr:GetScale() == 0.75,
+            "17w-2 OpenSummonResizeRider must be shown at scaleRider=0.75")
+          assert(bar ~= nil and bar == MockState.frames["OpenSummonResizeBar"] and bar:IsShown() and bar:GetScale() == 1,
+            "17w-2 OpenSummonResizeBar must be shown and unscaled (scale=1)")
+          assert(UI.frame:GetScale() == 0.50, "17w-2 Main frame must display at scaleMain=0.50")
+          assert(ov.pill.text:GetText() == "50%" and rd.pill.text:GetText() == "150%" and rr.pill.text:GetText() == "75%",
+            "17w-2 % pills must match initial scales")
+          assert(bar.mainBtn.text:GetText() == "Main 50%" and bar.driverBtn.text:GetText() == "Driver 150%" and bar.riderBtn.text:GetText() == "Rider 75%",
+            "17w-2 unscaled resizeBar buttons must match initial scales")
+
+          -- Record SetBackdrop count after lazy build, then toggle off/on via /os resize -> 0 post-build SetBackdrop calls
+          local bdAfterBuild = MockState.setBackdropCalls
+          SlashCmdList.OPENSUMMON("resize")
+          assert(UI.resizeMode == false and not ov:IsShown() and not rd:IsShown() and not rr:IsShown() and not bar:IsShown(),
+            "17w-2 /os resize while active must close resize mode & hide all 4 resize frames")
+          SlashCmdList.OPENSUMMON("resize")
+          assert(UI.resizeMode == true and ov:IsShown() and rd:IsShown() and rr:IsShown() and bar:IsShown() and bar:GetScale() == 1,
+            "17w-2 /os resize must reopen all 4 resize frames with unscaled bar")
+          bar.cancelBtn._scripts["OnClick"](bar.cancelBtn)
+          assert(UI.resizeMode == false and MockState.setBackdropCalls == bdAfterBuild,
+            "17w-2 post-build resize open/close must make 0 SetBackdrop calls, delta=" .. tostring(MockState.setBackdropCalls - bdAfterBuild))
+        `, "17w-2 p.resizeHudsBtn & /os resize open all 4 resize frames (0 post-build SetBackdrop, 0 Settings overlaps)");
+
+        // 17w-3: % pill click & unscaled bar step buttons cycling 50->75->100->125->150->50% (incl. 20%->50% escape hatch) with invariant center; corner drag 20%-200% locked aspect ratio, zero initial jump, and 12000 coordinate clamp in a3/bk
+        const L3 = createLuaState();
+        runLua(L3, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.Create()
+          MockState.uiEffectiveScale = 0.80
+
+          -- Place Main off-center before entering resize mode so center invariance is non-trivial
+          UI.frame:ClearAllPoints()
+          UI.frame:SetPoint("CENTER", UIParent, "CENTER", 120, -80)
+          OS.db.ui.point, OS.db.ui.x, OS.db.ui.y = "CENTER", 120, -80
+          SlashCmdList.OPENSUMMON("resize")
+
+          local f, ov, rd, rr, bar = UI.frame, UI.resizeOverlay, UI.resizeDriver, UI.resizeRider, UI.resizeBar
+          local function VisCenter(fr)
+            local cx, cy = fr:GetCenter()
+            local s = fr:GetScale()
+            return cx * s, cy * s
+          end
+          local mCx0, mCy0 = VisCenter(f)
+          local dCx0, dCy0 = VisCenter(rd)
+          local rCx0, rCy0 = VisCenter(rr)
+          assert(math.abs(mCx0 - 632) < 0.01 and math.abs(mCy0 - 304) < 0.01,
+            "17w-3 expected initial Main visual center (632,304), got " .. mCx0 .. "," .. mCy0)
+
+          -- Cycle Main via % pill: 100 -> 125 -> 150 -> 50 -> 75 -> 100 with invariant center
+          local seq = { { 1.25, "125%" }, { 1.50, "150%" }, { 0.50, "50%" }, { 0.75, "75%" }, { 1.00, "100%" } }
+          for i = 1, #seq do
+            ov.pill._scripts["OnClick"](ov.pill)
+            local expS, expTxt = seq[i][1], seq[i][2]
+            assert(f:GetScale() == expS and ov.pill.text:GetText() == expTxt and bar.mainBtn.text:GetText() == ("Main " .. expTxt),
+              "17w-3 Main pill cycle #" .. i .. " expected " .. expTxt .. ", got " .. tostring(f:GetScale()) .. "/" .. tostring(ov.pill.text:GetText()))
+            local cx, cy = VisCenter(f)
+            assert(math.abs(cx - mCx0) < 0.01 and math.abs(cy - mCy0) < 0.01,
+              "17w-3 Main pill step #" .. i .. " drifted visual center: " .. cx .. "," .. cy .. " vs " .. mCx0 .. "," .. mCy0)
+            assert(bar:GetScale() == 1, "17w-3 resizeBar must remain unscaled during stepping")
+          end
+
+          -- Cycle Driver & Rider via unscaled bar step buttons with invariant center
+          for i = 1, #seq do
+            bar.driverBtn._scripts["OnClick"](bar.driverBtn)
+            bar.riderBtn._scripts["OnClick"](bar.riderBtn)
+            local expS, expTxt = seq[i][1], seq[i][2]
+            assert(rd:GetScale() == expS and rd.pill.text:GetText() == expTxt and bar.driverBtn.text:GetText() == ("Driver " .. expTxt),
+              "17w-3 Driver bar cycle #" .. i .. " mismatch")
+            assert(rr:GetScale() == expS and rr.pill.text:GetText() == expTxt and bar.riderBtn.text:GetText() == ("Rider " .. expTxt),
+              "17w-3 Rider bar cycle #" .. i .. " mismatch")
+            local dcx, dcy = VisCenter(rd)
+            local rcx, rcy = VisCenter(rr)
+            assert(math.abs(dcx - dCx0) < 0.01 and math.abs(dcy - dCy0) < 0.01, "17w-3 Driver visual center drifted")
+            assert(math.abs(rcx - rCx0) < 0.01 and math.abs(rcy - rCy0) < 0.01, "17w-3 Rider visual center drifted")
+          end
+
+          -- Corner drag on Main (520x580) with non-1 UIParent effectiveScale=0.80: zero initial jump, locked aspect ratio, 20%-200% clamp
+          local h = ov.handle
+          local e = UIParent:GetEffectiveScale()
+          assert(e == 0.80)
+          local s0 = f:GetScale()
+          local l0, t0 = f:GetLeft() * s0, f:GetTop() * s0
+          -- Right-click must NOT start drag
+          MockState.mouseDown = true
+          h:GetScript("OnMouseDown")(h, "RightButton")
+          assert(h:GetScript("OnUpdate") == nil, "17w-3 right-click on corner handle must not start drag")
+
+          -- Grab 7 UIParent-units inside the BR corner -> OnMouseDown + immediate OnUpdate = zero initial jump
+          local grabX = l0 + 520 * s0 - 7
+          local grabY = t0 - 580 * s0 + 6
+          MockState.cursorX, MockState.cursorY = grabX * e, grabY * e
+          h:GetScript("OnMouseDown")(h, "LeftButton")
+          local onUpd = h:GetScript("OnUpdate")
+          assert(type(onUpd) == "function", "17w-3 LeftButton OnMouseDown must mount OnUpdate")
+          onUpd(h, 0.016)
+          assert(f:GetScale() == s0 and math.abs(f:GetLeft() * f:GetScale() - l0) < 0.01 and math.abs(f:GetTop() * f:GetScale() - t0) < 0.01,
+            "17w-3 initial OnUpdate with unmoved cursor must produce zero jump")
+
+          -- Drag diagonally to exact 1.50x: locked 520:580 aspect ratio & pinned top-left
+          MockState.cursorX = (grabX + 520 * 0.50) * e
+          MockState.cursorY = (grabY - 580 * 0.50) * e
+          onUpd(h, 0.016)
+          assert(f:GetScale() == 1.50 and f:GetWidth() == 520 and f:GetHeight() == 580,
+            "17w-3 diagonal drag must scale uniformly to 1.50 keeping 520x580 aspect ratio, got " .. tostring(f:GetScale()))
+          assert(ov.pill.text:GetText() == "150%" and bar.mainBtn.text:GetText() == "Main 150%")
+          assert(math.abs(f:GetLeft() * 1.50 - l0) < 0.01 and math.abs(f:GetTop() * 1.50 - t0) < 0.01,
+            "17w-3 top-left corner must stay pinned during drag")
+
+          -- Horizontal-only drag still projects cleanly onto diagonal & preserves exact 520:580 aspect ratio
+          MockState.cursorX = (grabX + 200) * e
+          MockState.cursorY = grabY * e
+          onUpd(h, 0.016)
+          assert(f:GetWidth() == 520 and f:GetHeight() == 580 and f:GetScale() > 1.00 and f:GetScale() < 1.50,
+            "17w-3 off-axis drag must preserve locked 520:580 aspect ratio")
+
+          -- Clamp upper bound at 200% (2.00)
+          MockState.cursorX = (grabX + 5000) * e
+          MockState.cursorY = (grabY - 5000) * e
+          onUpd(h, 0.016)
+          assert(f:GetScale() == 2.00 and ov.pill.text:GetText() == "200%" and bar.mainBtn.text:GetText() == "Main 200%",
+            "17w-3 corner drag must clamp upper bound at 2.00 (200%), got " .. tostring(f:GetScale()))
+
+          -- Clamp lower bound at 20% (0.20)
+          MockState.cursorX = (grabX - 5000) * e
+          MockState.cursorY = (grabY + 5000) * e
+          onUpd(h, 0.016)
+          assert(f:GetScale() == 0.20 and ov.pill.text:GetText() == "20%" and bar.mainBtn.text:GetText() == "Main 20%",
+            "17w-3 corner drag must clamp lower bound at 0.20 (20%), got " .. tostring(f:GetScale()))
+
+          -- Releasing LeftButton via OnMouseUp ends drag & re-centers cleanly
+          local cxPreUp, cyPreUp = VisCenter(f)
+          h:GetScript("OnMouseUp")(h, "LeftButton")
+          assert(h:GetScript("OnUpdate") == nil, "17w-3 OnMouseUp must clear OnUpdate")
+          assert(f:GetPoint(1) == "CENTER", "17w-3 drag completion must re-anchor CENTER")
+          local cxPostUp, cyPostUp = VisCenter(f)
+          assert(math.abs(cxPostUp - cxPreUp) < 0.01 and math.abs(cyPostUp - cyPreUp) < 0.01,
+            "17w-3 OnMouseUp re-centering must preserve visual center")
+
+          -- 20% -> 50% escape hatch via unscaled control bar button with invariant visual center
+          bar.mainBtn._scripts["OnClick"](bar.mainBtn)
+          assert(f:GetScale() == 0.50 and ov.pill.text:GetText() == "50%" and bar.mainBtn.text:GetText() == "Main 50%",
+            "17w-3 20% -> 50% escape hatch must jump to 50%, got " .. tostring(f:GetScale()))
+          local cxEsc, cyEsc = VisCenter(f)
+          assert(math.abs(cxEsc - cxPostUp) < 0.01 and math.abs(cyEsc - cyPostUp) < 0.01,
+            "17w-3 20% -> 50% escape hatch must preserve visual center")
+
+          -- Also verify IsMouseButtonDown("LeftButton")==false stops drag inside OnUpdate
+          local drH = rd.handle
+          MockState.mouseDown = true
+          drH:GetScript("OnMouseDown")(drH, "LeftButton")
+          assert(type(drH:GetScript("OnUpdate")) == "function")
+          MockState.mouseDown = false
+          drH:GetScript("OnUpdate")(drH, 0.016)
+          assert(drH:GetScript("OnUpdate") == nil, "17w-3 IsMouseButtonDown=false must auto-stop drag in OnUpdate")
+
+          bar.cancelBtn._scripts["OnClick"](bar.cancelBtn)
+          MockState.uiEffectiveScale = 1
+
+          -- 12000 coordinate clamp in bk (OnDragStop save) & a3 (DB_READY restore)
+          -- Valid high scaled coords (e.g. x=2500 at 0.20x and up to 12000) must save & restore
+          f:ClearAllPoints()
+          f:SetPoint("CENTER", UIParent, "CENTER", 11500, -11500)
+          f:GetScript("OnDragStart")(f)
+          f:GetScript("OnDragStop")(f)
+          assert(OS.db.ui.point == "CENTER" and OS.db.ui.x == 11500 and OS.db.ui.y == -11500,
+            "17w-3 bk must persist coords within +-12000, got " .. tostring(OS.db.ui.x) .. "," .. tostring(OS.db.ui.y))
+
+          -- Out-of-range coords (>12000) rejected by bk (DB stays at 11500,-11500)
+          f:ClearAllPoints()
+          f:SetPoint("CENTER", UIParent, "CENTER", 12001, 50)
+          f:GetScript("OnDragStart")(f)
+          f:GetScript("OnDragStop")(f)
+          assert(OS.db.ui.x == 11500 and OS.db.ui.y == -11500, "17w-3 bk must reject |x|>12000")
+          f:ClearAllPoints()
+          f:SetPoint("CENTER", UIParent, "CENTER", 50, -12001)
+          f:GetScript("OnDragStart")(f)
+          f:GetScript("OnDragStop")(f)
+          assert(OS.db.ui.x == 11500 and OS.db.ui.y == -11500, "17w-3 bk must reject |y|>12000")
+
+          -- a3 via DB_READY: exact boundary +-12000 restored, >12000 reset to CENTER 0,0
+          OS.db.ui.point, OS.db.ui.x, OS.db.ui.y = "TOPLEFT", 12000, -12000
+          OS.Emit("DB_READY", OS.db)
+          local ptOk, _, _, xOk, yOk = f:GetPoint(1)
+          assert(ptOk == "TOPLEFT" and xOk == 12000 and yOk == -12000,
+            "17w-3 a3 must accept exact +-12000 boundary, got " .. tostring(ptOk) .. " " .. tostring(xOk) .. "," .. tostring(yOk))
+
+          OS.db.ui.point, OS.db.ui.x, OS.db.ui.y = "TOPLEFT", 12001, 0
+          OS.Emit("DB_READY", OS.db)
+          local ptC1, _, _, xC1, yC1 = f:GetPoint(1)
+          assert(ptC1 == "CENTER" and xC1 == 0 and yC1 == 0,
+            "17w-3 a3 must reset |x|>12000 to CENTER 0,0, got " .. tostring(ptC1) .. " " .. tostring(xC1) .. "," .. tostring(yC1))
+
+          OS.db.ui.point, OS.db.ui.x, OS.db.ui.y = "BOTTOMRIGHT", 0, -15000
+          OS.Emit("DB_READY", OS.db)
+          local ptC2, _, _, xC2, yC2 = f:GetPoint(1)
+          assert(ptC2 == "CENTER" and xC2 == 0 and yC2 == 0,
+            "17w-3 a3 must reset |y|>12000 to CENTER 0,0")
+        `, "17w-3 % pill & bar stepping, invariant center, corner drag 20%-200% & 12000 clamp");
+
+        // 17w-4: Reset 100%, Cancel / OnHide Esc revert, Save / Done (persists scales, ApplyAllScales, QueueDrawer stays scale 1, cA flips at 0.20 & 2.00)
+        const L4 = createLuaState();
+        runLua(L4, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.Create()
+
+          -- Seed initial non-1 saved scales & custom anchor
+          OS.db.ui.scaleMain, OS.db.ui.scaleDriver, OS.db.ui.scaleRider = 1.25, 0.75, 1.50
+          OS.db.ui.point, OS.db.ui.x, OS.db.ui.y = "TOPLEFT", 180, -90
+          OS.Emit("DB_READY", OS.db)
+          local f = UI.frame
+          assert(f:GetScale() == 1.25 and UI.miniHud:GetScale() == 0.75 and UI.castBtn:GetScale() == 0.75 and UI.riderHud:GetScale() == 1.50)
+
+          -- 1) Reset 100% resets all 3 live previews without mutating DB yet, then Cancel reverts original scale & position
+          UI.ToggleResizeMode()
+          local ov, rd, rr, bar = UI.resizeOverlay, UI.resizeDriver, UI.resizeRider, UI.resizeBar
+          bar.mainBtn._scripts["OnClick"](bar.mainBtn) -- 1.25 -> 1.50
+          bar.resetBtn._scripts["OnClick"](bar.resetBtn)
+          assert(UI.resizeMode == true and f:GetScale() == 1 and rd:GetScale() == 1 and rr:GetScale() == 1,
+            "17w-4 Reset 100% must set all 3 live preview scales to 1.00")
+          assert(ov.pill.text:GetText() == "100%" and rd.pill.text:GetText() == "100%" and rr.pill.text:GetText() == "100%")
+          assert(OS.db.ui.scaleMain == 1.25 and OS.db.ui.scaleDriver == 0.75 and OS.db.ui.scaleRider == 1.50,
+            "17w-4 Reset 100% must not save to DB until Save / Done")
+
+          bar.cancelBtn._scripts["OnClick"](bar.cancelBtn)
+          local p1, _, _, x1, y1 = f:GetPoint(1)
+          assert(UI.resizeMode == false and not bar:IsShown() and not ov:IsShown() and not rd:IsShown() and not rr:IsShown(),
+            "17w-4 Cancel must close resize mode and hide all previews")
+          assert(f:GetScale() == 1.25 and p1 == "TOPLEFT" and x1 == 180 and y1 == -90,
+            "17w-4 Cancel must restore original Main scale & anchor, got s=" .. tostring(f:GetScale()) .. " pt=" .. tostring(p1) .. " " .. tostring(x1) .. "," .. tostring(y1))
+          assert(OS.db.ui.scaleMain == 1.25 and OS.db.ui.scaleDriver == 0.75 and OS.db.ui.scaleRider == 1.50,
+            "17w-4 Cancel must leave DB scales untouched")
+
+          -- 2) OnHide Esc revert (hiding OpenSummonResizeBar directly) restores original scale & position without saving
+          UI.ToggleResizeMode()
+          bar.mainBtn._scripts["OnClick"](bar.mainBtn) -- 1.50
+          bar.driverBtn._scripts["OnClick"](bar.driverBtn) -- 1.00
+          bar.riderBtn._scripts["OnClick"](bar.riderBtn) -- 0.50
+          bar:Hide()
+          local p2, _, _, x2, y2 = f:GetPoint(1)
+          assert(UI.resizeMode == false and not ov:IsShown() and not rd:IsShown() and not rr:IsShown(),
+            "17w-4 OnHide Esc on resizeBar must exit resizeMode & hide all previews")
+          assert(f:GetScale() == 1.25 and p2 == "TOPLEFT" and x2 == 180 and y2 == -90,
+            "17w-4 OnHide Esc must restore original Main scale & anchor")
+          assert(OS.db.ui.scaleMain == 1.25 and OS.db.ui.scaleDriver == 0.75 and OS.db.ui.scaleRider == 1.50,
+            "17w-4 OnHide Esc must not persist draft scales")
+
+          -- 3) Save / Done persists scaleMain/scaleDriver/scaleRider, calls ApplyAllScales(), QueueDrawer stays scale=1
+          UI.ToggleResizeMode()
+          -- 1.25 -> 1.50 -> 0.50 -> 0.75 for Main; 0.75 -> 1.00 -> 1.25 -> 1.50 for Driver; 1.50 -> 0.50 -> 0.75 -> 1.00 -> 1.25 for Rider
+          for _ = 1, 3 do bar.mainBtn._scripts["OnClick"](bar.mainBtn) end
+          for _ = 1, 3 do bar.driverBtn._scripts["OnClick"](bar.driverBtn) end
+          for _ = 1, 4 do bar.riderBtn._scripts["OnClick"](bar.riderBtn) end
+          bar.saveBtn._scripts["OnClick"](bar.saveBtn)
+
+          assert(UI.resizeMode == false and not bar:IsShown() and not ov:IsShown() and not rd:IsShown() and not rr:IsShown(),
+            "17w-4 Save / Done must close resize mode")
+          assert(OS.db.ui.scaleMain == 0.75 and OS.db.ui.scaleDriver == 1.50 and OS.db.ui.scaleRider == 1.25,
+            "17w-4 Save / Done must persist scaleMain=0.75, scaleDriver=1.50, scaleRider=1.25, got " ..
+            tostring(OS.db.ui.scaleMain) .. "," .. tostring(OS.db.ui.scaleDriver) .. "," .. tostring(OS.db.ui.scaleRider))
+          local qd = UI.miniHud.queueDrawer
+          assert(qd ~= nil and qd == MockState.frames["OpenSummonQueueDrawer"])
+          assert(UI.frame:GetScale() == 0.75 and UI.miniHud:GetScale() == 1.50 and UI.castBtn:GetScale() == 1.50 and UI.riderHud:GetScale() == 1.25,
+            "17w-4 Save / Done must call UI.ApplyAllScales() across Main/MiniHud/CastBtn/RiderHud")
+          assert(qd:GetScale() == 1 and qd:GetEffectiveScale() == 1.50,
+            "17w-4 OpenSummonQueueDrawer must stay scale=1 (NOT double-scaled) and inherit effectiveScale=1.50, got scale=" ..
+            tostring(qd:GetScale()) .. " eff=" .. tostring(qd:GetEffectiveScale()))
+
+          -- 4) cA(a,h) queueDrawer flip math at scaleDriver=0.20 and scaleDriver=2.00
+          OS.db.driver.autoInvite = false
+          OS.Driver.Open("Orgrimmar", 50000, 3, "ScaleFlip")
+          OS.Emit("RIDE_REQUEST", { id = "FlpId1", rider = "FlipRider", rawRider = "FlipRider", adapterId = "native", dest = "Orgrimmar", price = 50000 })
+          local mh = UI.miniHud
+          assert(qd:IsShown(), "17w-4 QueueDrawer must be shown with active rider")
+
+          -- At 0.20x on 1024x768: scaled screen width d = 1024/0.20 = 5120 (d-428 = 4692)
+          UIParent:SetSize(1024, 768)
+          OS.db.ui.scaleDriver = 0.20
+          mh:ClearAllPoints(); mh:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 600, 200)
+          UI.ApplyAllScales()
+          assert(mh:GetScale() == 0.20 and UI.castBtn:GetScale() == 0.20 and qd:GetScale() == 1)
+          assert(qd:GetPoint(1) == "TOP", "17w-4 at 0.20x with room below, cA must anchor below (TOP), got " .. tostring(qd:GetPoint(1)))
+
+          mh:ClearAllPoints(); mh:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 600, 10)
+          UI.ApplyAllScales()
+          assert(qd:GetPoint(1) == "TOPLEFT",
+            "17w-4 at 0.20x near bottom with l=600 (600+416=1016 <= 5120-428), cA must flip RIGHT (TOPLEFT), got " .. tostring(qd:GetPoint(1)))
+
+          mh:ClearAllPoints(); mh:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 4500, 10)
+          UI.ApplyAllScales()
+          assert(qd:GetPoint(1) == "TOPRIGHT",
+            "17w-4 at 0.20x near bottom-right (4500+416=4916 > 5120-428), cA must flip LEFT (TOPRIGHT), got " .. tostring(qd:GetPoint(1)))
+
+          -- At 2.00x on 1920x1080: scaled screen width d = 1920/2.00 = 960 (d-428 = 532)
+          UIParent:SetSize(1920, 1080)
+          OS.db.ui.scaleDriver = 2.00
+          mh:ClearAllPoints(); mh:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 50, 200)
+          UI.ApplyAllScales()
+          assert(mh:GetScale() == 2.00 and UI.castBtn:GetScale() == 2.00 and qd:GetScale() == 1)
+          assert(qd:GetPoint(1) == "TOP", "17w-4 at 2.00x with room below, cA must anchor below (TOP), got " .. tostring(qd:GetPoint(1)))
+
+          mh:ClearAllPoints(); mh:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 50, 10)
+          UI.ApplyAllScales()
+          assert(qd:GetPoint(1) == "TOPLEFT",
+            "17w-4 at 2.00x near bottom-left (50+416=466 <= 960-428), cA must flip RIGHT (TOPLEFT), got " .. tostring(qd:GetPoint(1)))
+
+          mh:ClearAllPoints(); mh:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 450, 10)
+          UI.ApplyAllScales()
+          assert(qd:GetPoint(1) == "TOPRIGHT",
+            "17w-4 at 2.00x near bottom-right (450+416=866 > 960-428 & l>=420), cA must flip LEFT (TOPRIGHT), got " .. tostring(qd:GetPoint(1)))
+
+          OS.Driver.Close()
+        `, "17w-4 Reset 100%, Cancel/OnHide Esc revert, Save/Done, QueueDrawer non-double-scale & cA flip at 0.20/2.00");
+
+        // 17w-5: Combat safety (refuse resize in combat, PLAYER_REGEN_DISABLED mid-drag aborts & closes cleanly without touching castBtn, ApplyAllScales sets castScaleDirty=true without castBtn:SetScale, PLAYER_REGEN_ENABLED flushes lockstep)
+        const L5 = createLuaState();
+        runLua(L5, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.Create()
+
+          -- 1) Entering resize mode in combat is refused
+          MockState.combat = true
+          MockState.prints = {}
+          UI.ToggleResizeMode()
+          assert(UI.resizeMode == false and UI.resizeBar == nil, "17w-5 ToggleResizeMode in combat must be refused")
+          SlashCmdList.OPENSUMMON("resize")
+          assert(UI.resizeMode == false and UI.resizeBar == nil, "17w-5 /os resize in combat must be refused")
+          local foundRefuse = false
+          for i = 1, #MockState.prints do
+            if MockState.prints[i]:lower():find("combat", 1, true) then foundRefuse = true end
+          end
+          assert(foundRefuse, "17w-5 combat refusal must print combat warning")
+          MockState.combat = false
+
+          -- 2) PLAYER_REGEN_DISABLED mid-drag aborts drag & closes previews cleanly without touching OpenSummonCastButton
+          UI.frame:ClearAllPoints()
+          UI.frame:SetPoint("CENTER", UIParent, "CENTER", 50, -30)
+          OS.db.ui.point, OS.db.ui.x, OS.db.ui.y = "CENTER", 50, -30
+          UI.ToggleResizeMode()
+          local ov, rd, rr, bar = UI.resizeOverlay, UI.resizeDriver, UI.resizeRider, UI.resizeBar
+          local h = ov.handle
+          local castCallsPre = UI.castBtn._setScaleCalls or 0
+
+          MockState.mouseDown = true
+          MockState.cursorX, MockState.cursorY = 700, 100
+          h:GetScript("OnMouseDown")(h, "LeftButton")
+          assert(type(h:GetScript("OnUpdate")) == "function", "17w-5 drag OnUpdate must be active before combat")
+          MockState.cursorX, MockState.cursorY = 900, -100
+          h:GetScript("OnUpdate")(h, 0.016)
+          assert(UI.frame:GetScale() > 1.00, "17w-5 mid-drag scale must have changed before combat")
+
+          MockState.combat = true
+          OS.FireWowEvent("PLAYER_REGEN_DISABLED")
+          assert(UI.resizeMode == false, "17w-5 PLAYER_REGEN_DISABLED must exit resizeMode")
+          assert(h:GetScript("OnUpdate") == nil, "17w-5 PLAYER_REGEN_DISABLED must abort corner drag OnUpdate")
+          assert(not ov:IsShown() and not rd:IsShown() and not rr:IsShown() and not bar:IsShown(),
+            "17w-5 PLAYER_REGEN_DISABLED must hide all resize previews & bar")
+          local rp, _, _, rx, ry = UI.frame:GetPoint(1)
+          assert(UI.frame:GetScale() == 1 and rp == "CENTER" and rx == 50 and ry == -30,
+            "17w-5 PLAYER_REGEN_DISABLED mid-drag must revert Main scale & position cleanly")
+          assert((UI.castBtn._setScaleCalls or 0) == castCallsPre,
+            "17w-5 PLAYER_REGEN_DISABLED resize abort must NOT call OpenSummonCastButton:SetScale")
+          MockState.combat = false
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+
+          -- 3) UI.ApplyAllScales() in combat sets UI.castScaleDirty=true without calling castBtn:SetScale, then PLAYER_REGEN_ENABLED flushes miniHud + castBtn in lockstep
+          OS.db.ui.scaleMain, OS.db.ui.scaleDriver, OS.db.ui.scaleRider = 0.80, 1.40, 0.90
+          MockState.combat = true
+          local castCalls1 = UI.castBtn._setScaleCalls or 0
+          local miniCalls1 = UI.miniHud._setScaleCalls or 0
+          UI.ApplyAllScales()
+          assert(UI.frame:GetScale() == 0.80 and UI.riderHud:GetScale() == 0.90,
+            "17w-5 non-protected Main & RiderHud may scale in combat")
+          assert(UI.castScaleDirty == true and UI.castButtonDirty == true,
+            "17w-5 ApplyAllScales in combat must set UI.castScaleDirty=true & UI.castButtonDirty=true")
+          assert((UI.castBtn._setScaleCalls or 0) == castCalls1 and UI.castBtn:GetScale() == 1,
+            "17w-5 ApplyAllScales in combat must NOT call castBtn:SetScale")
+          assert((UI.miniHud._setScaleCalls or 0) == miniCalls1 and UI.miniHud:GetScale() == 1,
+            "17w-5 ApplyAllScales in combat must keep miniHud deferred in lockstep with castBtn")
+
+          MockState.combat = false
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+          assert(UI.castScaleDirty == false, "17w-5 PLAYER_REGEN_ENABLED must clear UI.castScaleDirty")
+          assert(UI.miniHud:GetScale() == 1.40 and UI.castBtn:GetScale() == 1.40,
+            "17w-5 PLAYER_REGEN_ENABLED must flush miniHud & castBtn scales in lockstep to 1.40, got mini=" ..
+            tostring(UI.miniHud:GetScale()) .. " cast=" .. tostring(UI.castBtn:GetScale()))
+          assert((UI.castBtn._setScaleCalls or 0) > castCalls1 and UI.miniHud.queueDrawer:GetScale() == 1,
+            "17w-5 castBtn:SetScale must run after combat while queueDrawer stays scale=1")
+        `, "17w-5 combat safety: refuse in combat, mid-drag abort without touching castBtn & castScaleDirty lockstep flush");
+
+        // 17w-6: Issue #5 per-target addon-whisper CHAT_MSG_SYSTEM suppression (Core/Init.lua) + dual ChatFrameUtil filter registration + Stage 3 & /os help regressions
+        const L7 = createLuaState(`
+          MockState.utilChatFilters = {}
+          ChatFrameUtil = {
+            AddMessageEventFilter = function(ev, fn)
+              MockState.utilChatFilters[ev] = MockState.utilChatFilters[ev] or {}
+              MockState.utilChatFilters[ev][#MockState.utilChatFilters[ev] + 1] = fn
+            end,
+          }
+        `);
+        runLua(L7, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- (6) Distinct ChatFrame_AddMessageEventFilter and ChatFrameUtil.AddMessageEventFilter BOTH receive CHAT_MSG_SYSTEM & CHAT_MSG_CHANNEL_NOTICE
+          assert(MockState.chatFilters["CHAT_MSG_SYSTEM"] and #MockState.chatFilters["CHAT_MSG_SYSTEM"] >= 1,
+            "17w-7 ChatFrame_AddMessageEventFilter must receive CHAT_MSG_SYSTEM")
+          assert(MockState.chatFilters["CHAT_MSG_CHANNEL_NOTICE"] and #MockState.chatFilters["CHAT_MSG_CHANNEL_NOTICE"] >= 1,
+            "17w-7 ChatFrame_AddMessageEventFilter must receive CHAT_MSG_CHANNEL_NOTICE")
+          assert(MockState.utilChatFilters["CHAT_MSG_SYSTEM"] and #MockState.utilChatFilters["CHAT_MSG_SYSTEM"] >= 1,
+            "17w-7 distinct ChatFrameUtil.AddMessageEventFilter must ALSO receive CHAT_MSG_SYSTEM")
+          assert(MockState.utilChatFilters["CHAT_MSG_CHANNEL_NOTICE"] and #MockState.utilChatFilters["CHAT_MSG_CHANNEL_NOTICE"] >= 1,
+            "17w-7 distinct ChatFrameUtil.AddMessageEventFilter must ALSO receive CHAT_MSG_CHANNEL_NOTICE")
+
+          local sysF1 = MockState.chatFilters["CHAT_MSG_SYSTEM"][#MockState.chatFilters["CHAT_MSG_SYSTEM"]]
+          local sysF2 = MockState.utilChatFilters["CHAT_MSG_SYSTEM"][#MockState.utilChatFilters["CHAT_MSG_SYSTEM"]]
+          local chF1 = MockState.chatFilters["CHAT_MSG_CHANNEL_NOTICE"][#MockState.chatFilters["CHAT_MSG_CHANNEL_NOTICE"]]
+          local chF2 = MockState.utilChatFilters["CHAT_MSG_CHANNEL_NOTICE"][#MockState.utilChatFilters["CHAT_MSG_CHANNEL_NOTICE"]]
+          assert(chF1(ChatFrame1, "CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", "", "", "", "", "", "OpenSummonH") == true)
+          assert(chF2(ChatFrame1, "CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", "", "", "", "", "", "OpenSummonH") == true)
+          assert(chF1(ChatFrame1, "CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", "", "", "", "", "", "General") == false)
+
+          -- (1) OS.SendAddonMsg WHISPER marks target (and space/hyphen alt key) suppressed for 10s
+          OS._suppressNotFoundUntil = 0
+          local okTx = OS.SendAddonMsg("WUBER", "D~1~Rog'mar", "WHISPER", "Zaajechany Zygmunt")
+          assert(okTx == true, "17w-7 SendAddonMsg WHISPER must succeed")
+          assert(OS.IsSuppressedNotFound("Zaajechany Zygmunt") == true,
+            "17w-7 SendAddonMsg WHISPER must mark 'Zaajechany Zygmunt' suppressed")
+          assert(OS.IsSuppressedNotFound("Zaajechany-Zygmunt") == true,
+            "17w-7 SendAddonMsg WHISPER must also match hyphenated 'Zaajechany-Zygmunt'")
+
+          -- (2) CHAT_MSG_SYSTEM filter returns true for suppressed player even when OS._suppressNotFoundUntil == 0
+          assert(OS._suppressNotFoundUntil == 0)
+          assert(sysF1(ChatFrame1, "CHAT_MSG_SYSTEM", "No player named 'Zaajechany Zygmunt' is currently playing.") == true,
+            "17w-7 CHAT_MSG_SYSTEM filter (global) must suppress 'Zaajechany Zygmunt' with _suppressNotFoundUntil==0")
+          assert(sysF2(ChatFrame1, "CHAT_MSG_SYSTEM", "No player named 'Zaajechany Zygmunt' is currently playing.") == true,
+            "17w-7 CHAT_MSG_SYSTEM filter (ChatFrameUtil) must suppress 'Zaajechany Zygmunt' with _suppressNotFoundUntil==0")
+          assert(sysF1(ChatFrame1, "CHAT_MSG_SYSTEM", "No player named 'Zaajechany-Zygmunt' is currently playing.") == true,
+            "17w-7 CHAT_MSG_SYSTEM filter must also suppress hyphenated 'Zaajechany-Zygmunt'")
+
+          -- (3) Unrelated manual /w typo returns false (never swallowed)
+          assert(OS.IsSuppressedNotFound("ManualTypo Player") == false)
+          assert(sysF1(ChatFrame1, "CHAT_MSG_SYSTEM", "No player named 'ManualTypo Player' is currently playing.") == false,
+            "17w-7 unrelated 'ManualTypo Player' must NOT be suppressed")
+          assert(sysF2(ChatFrame1, "CHAT_MSG_SYSTEM", "No player named 'ManualTypo Player' is currently playing.") == false,
+            "17w-7 ChatFrameUtil filter must NOT suppress unrelated 'ManualTypo Player'")
+
+          -- (4) Advancing MockState.time by 10.5s expires suppression
+          MockState.time = MockState.time + 10.5
+          assert(OS.IsSuppressedNotFound("Zaajechany Zygmunt") == false,
+            "17w-7 'Zaajechany Zygmunt' must expire after +10.5s")
+          assert(OS.IsSuppressedNotFound("Zaajechany-Zygmunt") == false,
+            "17w-7 'Zaajechany-Zygmunt' must expire after +10.5s")
+          assert(sysF1(ChatFrame1, "CHAT_MSG_SYSTEM", "No player named 'Zaajechany Zygmunt' is currently playing.") == false,
+            "17w-7 expired 'Zaajechany Zygmunt' must return false from CHAT_MSG_SYSTEM filter")
+
+          -- (5) Secret / nil / empty inputs never throw + 128-entry cap preserves newly added target
+          local err0 = #__OS_TEST_ERRORS
+          local secVal = "SEC_ISSUE5_TGT"
+          MockState.secretSet[secVal] = true
+          OS.NoteAddonWhisper(nil)
+          OS.NoteAddonWhisper("")
+          OS.NoteAddonWhisper(secVal)
+          OS.NoteAddonWhisper({})
+          OS.NoteAddonWhisper("ValidSecDur", secVal)
+          assert(OS.IsSuppressedNotFound(nil) == false)
+          assert(OS.IsSuppressedNotFound("") == false)
+          assert(OS.IsSuppressedNotFound(secVal) == false)
+          assert(OS.IsSuppressedNotFound({}) == false)
+          assert(#__OS_TEST_ERRORS == err0, "17w-7 secret/nil/empty NoteAddonWhisper & IsSuppressedNotFound must emit 0 errors")
+
+          for i = 1, 150 do
+            MockState.time = MockState.time + 0.01
+            OS.NoteAddonWhisper("CapPeer" .. i, 10)
+          end
+          MockState.time = MockState.time + 0.01
+          OS.NoteAddonWhisper("New CapTarget", 10)
+          assert(OS.IsSuppressedNotFound("New CapTarget") == true and OS.IsSuppressedNotFound("New-CapTarget") == true,
+            "17w-7 128-cap must preserve newly added target & its alt space/hyphen key")
+          assert(OS.IsSuppressedNotFound("CapPeer150") == true, "17w-7 recent entry CapPeer150 must remain suppressed")
+          assert(OS.IsSuppressedNotFound("CapPeer1") == false, "17w-7 oldest entry CapPeer1 must be evicted past 128 cap")
+
+          -- (7) Stage 3 regressions: /os resize from closed state shows active tab panel & hides active real OpenSummonRiderHud; /os log unknown prints log usage (not generic /os help)
+          assert(UI.frame ~= nil and not UI.frame:IsShown(), "17w-7 Main frame must start closed before /os resize")
+          for k, pnl in pairs(UI.panels) do
+            assert(not pnl:IsShown(), "17w-7 panel " .. k .. " must start hidden before /os resize")
+          end
+          OS.Rider.active = {
+            id = "St3Rid1", driver = "DemoLock", rawDriver = "DemoLock",
+            dest = "Orgrimmar", price = 20000, stage = "portal", status = "accepted",
+          }
+          UI.SyncRiderHud()
+          assert(UI.riderHud ~= nil and UI.riderHud:IsShown(), "17w-7 real OpenSummonRiderHud must be shown before /os resize")
+
+          SlashCmdList.OPENSUMMON("resize")
+          assert(UI.resizeMode == true and UI.frame:IsShown(), "17w-7 /os resize from closed state must show Main frame")
+          assert(UI.panels[UI.activeTab] ~= nil and UI.panels[UI.activeTab]:IsShown(),
+            "17w-7 /os resize from closed state must show active tab panel (not blank)")
+          assert(not UI.riderHud:IsShown(),
+            "17w-7 /os resize must hide active real OpenSummonRiderHud so it does not collide with OpenSummonResizeRider")
+          assert(UI.resizeRider and UI.resizeRider:IsShown() and UI.resizeRider.pill:GetPoint(1) == "TOPRIGHT",
+            "17w-7 OpenSummonResizeRider pill must anchor TOPRIGHT clear of StepBar Done label")
+          UI.resizeBar.mainBtn._scripts["OnClick"](UI.resizeBar.mainBtn)
+          assert(UI.resizeOverlay.pill._osTipTitle == UI.resizeOverlay.pill.text:GetText() and
+            UI.resizeBar.mainBtn._osTipTitle == UI.resizeBar.mainBtn.text:GetText(),
+            "17w-7 resize pill & bar button tooltips must stay synced with current scale label")
+          UI.ToggleResizeMode()
+          OS.Rider.active = nil
+          UI.SyncRiderHud()
+
+          MockState.prints = {}
+          SlashCmdList.OPENSUMMON("unknowncmd")
+          assert(#MockState.prints == 1 and MockState.prints[1]:find("Commands: /os [toggle, ride, ", 1, true) and
+            not MockState.prints[1]:find("Commands: /os [^%]]*|", 1, false),
+            "17w-6 /os unknowncmd help string must use commas with 0 raw '|' escapes, got: " .. tostring(MockState.prints[1]))
+          -- Also verify zero '|' inside the help brackets
+          local innerHelp = MockState.prints[1]:match("%[(.-)%]")
+          assert(innerHelp and not innerHelp:find("|", 1, true),
+            "17w-6 /os help list must contain 0 '|' chars, got: " .. tostring(innerHelp))
+        `, "17w-6 Issue #5 per-target addon-whisper suppression, dual ChatFrameUtil filters & /os help regression");
       });
 
       if (subErrs.length > 0) {
