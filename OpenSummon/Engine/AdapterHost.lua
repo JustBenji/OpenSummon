@@ -14,12 +14,12 @@ end
 local function SentNow(ok,res,d)return ok and res and(d==nil or d=="test_mode"or(type(d)=="number"and d>0))end
 local adapters,order,rawSightings,rCnt={},{},{},{}
 local STRUCTURED_TTL,WUBER_TTL,SUMUNION_TTL,CHAT_TTL,PING_GAP,BEACON_BASE,BEACON_JITTER,PRUNE_THROTTLE=180,660,720,120,20,60,10,2
-local ADAPTER_RANK={native=3,wuber=2,sumunion=1}
+local ADAPTER_RANK={native=4,wuber=3,wyft=2,sumunion=1}
 local function AdapterRank(id)return ADAPTER_RANK[id]or 0 end
 local function TtlFor(id,a)
  a=a or adapters[id]
  if a and a.readOnly then return CHAT_TTL end
- return id=="wuber"and WUBER_TTL or(id=="sumunion"and SUMUNION_TTL or STRUCTURED_TTL)
+ return(id=="wuber"or id=="wyft")and WUBER_TTL or(id=="sumunion"and SUMUNION_TTL or STRUCTURED_TTL)
 end
 local function ChanReady(idx)
  if not IsFn(GetChannelName)then return true end
@@ -338,17 +338,14 @@ local function AgeTxt(sec)sec=max(1,floor(Num(sec,0)));return sec<60 and(sec.."s
 function Host.ConnectionHealth()
  local now,tm=OS.Now(),OS.IsTestMode()
  PruneIfDue(now)
- local na,wb,su=Host.Get("native"),Host.Get("wuber"),Host.Get("sumunion")
- local naOn,wbOn,suOn=Host.IsEnabled("native"),Host.IsEnabled("wuber"),Host.IsEnabled("sumunion")
+ local na,wb,wy,su=Host.Get("native"),Host.Get("wuber"),Host.Get("wyft"),Host.Get("sumunion")
+ local naOn,wbOn,wyOn,suOn=Host.IsEnabled("native"),Host.IsEnabled("wuber"),Host.IsEnabled("wyft"),Host.IsEnabled("sumunion")
  local fac=OS.PlayerFaction()
- local defN,defW,defS=fac=="A"and"OpenSummonA"or"OpenSummonH",fac=="A"and"WuberRideA"or"WuberRideH","SummonersUnion"
- local nf=(na and IsFn(na.ReachFacts))and na.ReachFacts()or{enabled=naOn,channel=defN,joined=false,lastOwnEchoAt=0,lastOtherHeardAt=0}
- local wf=(wb and IsFn(wb.ReachFacts))and wb.ReachFacts()or{enabled=wbOn,channel=defW,joined=false,locked=false,needsManualJoin=false,lastOwnEchoAt=0,lastOtherHeardAt=0}
- local sf=(su and IsFn(su.ReachFacts))and su.ReachFacts()or{enabled=suOn,channel=defS,joined=false,needsManualJoin=false,lastOwnEchoAt=0,lastOtherHeardAt=0}
- local nC=Str(nf.channel,"")~=""and nf.channel or defN
- local wC=Str(wf.channel,"")~=""and wf.channel or defW
- local sC=Str(sf.channel,"")~=""and sf.channel or defS
- local anyOn=naOn or wbOn or suOn
+ local defN,defW,defY,defS=fac=="A"and"OpenSummonA"or"OpenSummonH",fac=="A"and"WuberRideA"or"WuberRideH",fac=="A"and"WyftRideA"or"WyftRideH","SummonersUnion"
+ local function RF(a,on,dC)return(a and IsFn(a.ReachFacts))and a.ReachFacts()or{enabled=on,channel=dC,joined=false,locked=false,needsManualJoin=false,lastOwnEchoAt=0,lastOtherHeardAt=0}end
+ local nf,wf,yf,sf=RF(na,naOn,defN),RF(wb,wbOn,defW),RF(wy,wyOn,defY),RF(su,suOn,defS)
+ local nC,wC,yC,sC=Str(nf.channel,"")~=""and nf.channel or defN,Str(wf.channel,"")~=""and wf.channel or defW,Str(yf.channel,"")~=""and yf.channel or defY,Str(sf.channel,"")~=""and sf.channel or defS
+ local anyOn=naOn or wbOn or wyOn or suOn
  local seen,merged=0,GetMerged(fac)
  for i=1,#merged do local d=merged[i];if not d.readOnly and not IsBlk(d.key)then seen=seen+1 end end
  local drv=OS.Driver and IsFn(OS.Driver.IsBroadcasting)and OS.Driver.IsBroadcasting()or false
@@ -360,28 +357,33 @@ function Host.ConnectionHealth()
   local nets={}
   if naOn then nets[#nets+1]="OPENSUM"end
   if wbOn then nets[#nets+1]="Wuber"end
+  if wyOn then nets[#nets+1]="Wyft"end
   if suOn then nets[#nets+1]="Union"end
   Row("Networks",#nets==1 and(nets[1].." only")or concat(nets," + "),"ok")
  end
  local cs=IsFn(OS.GetChannelSlotStats)and OS.GetChannelSlotStats()or nil
- local capHit=(naOn and nf.channelCapHit)or(wbOn and wf.channelCapHit)or(suOn and sf.channelCapHit)
-  or(cs and cs.count and cs.cap and cs.count>=cs.cap and((naOn and not nf.joined)or(wbOn and not wf.joined)or(suOn and not sf.joined)))
+ local capHit=(naOn and nf.channelCapHit)or(wbOn and wf.channelCapHit)or(wyOn and yf.channelCapHit)or(suOn and sf.channelCapHit)
+  or(cs and cs.count and cs.cap and cs.count>=cs.cap and((naOn and not nf.joined)or(wbOn and not wf.joined)or(wyOn and not yf.joined)or(suOn and not sf.joined)))
  if not tm and capHit then
   Row("Channels full",(cs and cs.count and cs.cap)and(cs.count.."/"..cs.cap.." (leave a channel)")or"Limit reached (leave a channel)","error")
  end
- local nL,wL,sL,pL="OpenSummon ch","Wuber channel","Union channel","Peers & drivers"
+ local nL,sL,pL="OpenSummon ch","Union channel","Peers & drivers"
  if not naOn then Row(nL,"Disabled",anyOn and"ok"or"error",MkFix("Enable","enable_nets","native"),"native")
  elseif tm then Row(nL,nC.." (test)","ok",nil,"native")
  elseif nf.joined then Row(nL,nC,"ok",nil,"native")
  elseif nf.loginDeferred then Row(nL,"Joining "..nC.."...","loading",MkFix("Join","join",nC),"native")
  else Row(nL,nf.refusedReason and("Refused ("..Str(nf.refusedReason,"")..")")or("Not on "..nC),"error",MkFix("Join","join",nC),"native")end
- if not wbOn then Row(wL,"Disabled",anyOn and"ok"or"error",MkFix("Enable","enable_nets","wuber"),"wuber")
- elseif tm then Row(wL,wC.." (test)","ok",nil,"wuber")
- elseif wf.joined and wf.locked then Row(wL,wC.." (live)","ok",nil,"wuber")
- elseif wf.wuberConflict then Row(wL,"Disable Wuber addon & /reload","error",nil,"wuber")
- elseif wf.needsManualJoin then Row(wL,"Join "..wC,"error",MkFix("Join","join",wC),"wuber")
- elseif wf.joined then Row(wL,wC.." (checking)","loading",nil,"wuber")
- else Row(wL,"Joining "..wC.."...","loading",MkFix("Join","join",wC),"wuber")end
+ local function CompatRow(lbl,id,on,ch,rf,cTxt)
+  if not on then Row(lbl,"Disabled",anyOn and"ok"or"error",MkFix("Enable","enable_nets",id),id)
+  elseif tm then Row(lbl,ch.." (test)","ok",nil,id)
+  elseif rf.joined and rf.locked then Row(lbl,ch.." (live)","ok",nil,id)
+  elseif rf.addonConflict or rf.wuberConflict or rf.wyftConflict then Row(lbl,cTxt,"error",nil,id)
+  elseif rf.needsManualJoin then Row(lbl,"Join "..ch,"error",MkFix("Join","join",ch),id)
+  elseif rf.joined then Row(lbl,ch.." (checking)","loading",nil,id)
+  else Row(lbl,"Joining "..ch.."...","loading",MkFix("Join","join",ch),id)end
+ end
+ CompatRow("Wuber channel","wuber",wbOn,wC,wf,"Disable Wuber addon & /reload")
+ if wy then CompatRow("Wyft channel","wyft",wyOn,yC,yf,"Disable Wyft addon & /reload")end
  if su then
   if not suOn then Row(sL,"Disabled",anyOn and"ok"or"error",MkFix("Enable","enable_nets","sumunion"),"sumunion")
   elseif tm then Row(sL,sC.." (test)","ok",nil,"sumunion")
@@ -391,16 +393,20 @@ function Host.ConnectionHealth()
   elseif sf.needsManualJoin then Row(sL,"Join "..sC,sf.tsuLoaded and"loading"or"error",MkFix("Join","join",sC),"sumunion")
   else Row(sL,sf.refusedReason and("Refused ("..Str(sf.refusedReason,"")..")")or("Not on "..sC),sf.tsuLoaded and"loading"or"error",MkFix("Join","join",sC),"sumunion")end
  end
- local eAt=max(naOn and Num(nf.lastOwnEchoAt,0)or 0,wbOn and Num(wf.lastOwnEchoAt,0)or 0,suOn and Num(sf.lastOwnEchoAt,0)or 0)
- local oAt=max(naOn and Num(nf.lastOtherHeardAt,0)or 0,wbOn and Num(wf.lastOtherHeardAt,0)or 0,suOn and Num(sf.lastOtherHeardAt,0)or 0)
+ local eAt=max(naOn and Num(nf.lastOwnEchoAt,0)or 0,wbOn and Num(wf.lastOwnEchoAt,0)or 0,wyOn and Num(yf.lastOwnEchoAt,0)or 0,suOn and Num(sf.lastOwnEchoAt,0)or 0)
+ local oAt=max(naOn and Num(nf.lastOtherHeardAt,0)or 0,wbOn and Num(wf.lastOtherHeardAt,0)or 0,wyOn and Num(yf.lastOtherHeardAt,0)or 0,suOn and Num(sf.lastOtherHeardAt,0)or 0)
  local eFr,oFr=eAt>0 and(now-eAt)<=600,oAt>0 and(now-oAt)<=300
  local rFr=drv and OS.Driver and Num(OS.Driver.lastRiderAskAt,0)>0 and(now-Num(OS.Driver.lastRiderAskAt,0))<=900
  if tm then Row(pL,seen..(seen==1 and" test driver"or" test drivers"),"ok")
  elseif not anyOn then Row(pL,"Networks off","error",MkFix("Enable","enable_nets","all"))
  elseif seen>0 or oFr or rFr then
   Row(pL,seen>0 and(seen..(seen==1 and" driver seen"or" drivers seen"))or(oFr and("Peers "..floor(now-oAt).."s ago")or"Rider heard"),"ok")
- elseif(wbOn and wf.needsManualJoin)and(not naOn or not nf.joined)and(not suOn or not sf.joined)then Row(pL,"Manual join needed","error",MkFix("Join","join",wC))
- elseif(suOn and sf.needsManualJoin and not sf.tsuLoaded)and(not naOn or not nf.joined)and(not wbOn or not wf.joined)then Row(pL,"Manual join needed","error",MkFix("Join","join",sC))
+ elseif(wbOn and wf.needsManualJoin)or(wyOn and yf.needsManualJoin)or(suOn and sf.needsManualJoin and not sf.tsuLoaded)then
+  local jL,mj=(naOn and nf.joined)or(wbOn and wf.joined)or(wyOn and yf.joined)or(suOn and sf.joined)
+  if not jL then
+   mj=(wbOn and wf.needsManualJoin and wC)or(wyOn and yf.needsManualJoin and yC)or sC
+   Row(pL,"Manual join needed","error",MkFix("Join","join",mj))
+  else Row(pL,eFr and"Echo ok, listening..."or"Waiting for peers...","loading")end
  else Row(pL,eFr and"Echo ok, listening..."or"Waiting for peers...","loading")end
  if drv then
   local dCfg=(OS.db and OS.db.driver)or{}
@@ -416,19 +422,16 @@ function Host.ConnectionHealth()
    elseif price<WUBER_MIN_PRICE then Row("Wuber min price",OS.FormatMoney(price).." (< 1g)","error",MkFix("Set 1g","price1g","10000"))
    else Row("Shift price",OS.FormatMoney(price).." (ok)","ok")end
   end
-  local wE,nE,sE=wbOn and Num(wf.lastOwnEchoAt,0)or 0,naOn and Num(nf.lastOwnEchoAt,0)or 0,suOn and Num(sf.lastOwnEchoAt,0)or 0
-  if tm then Row("Your messages","on "..(wbOn and wC or(naOn and nC or sC)).." (test)","ok")
-  elseif wE>0 and(now-wE)<=600 then Row("Your messages","on "..wC,"ok")
-  elseif nE>0 and(now-nE)<=600 then Row("Your messages","on "..nC,"ok")
-  elseif sE>0 and(now-sE)<=600 then Row("Your messages","on "..sC,"ok")
-  else Row("Your messages","no answer","loading")end
-  local wO,nO,sO=wbOn and Num(wf.lastOtherHeardAt,0)or 0,naOn and Num(nf.lastOtherHeardAt,0)or 0,suOn and Num(sf.lastOtherHeardAt,0)or 0
-  if tm then Row("Other peers on ch","active (test)","ok")
-  elseif wO>0 and(now-wO)<=300 then Row("Other peers on ch",AgeTxt(now-wO).." ago, "..wC,"ok")
-  elseif nO>0 and(now-nO)<=300 then Row("Other peers on ch",AgeTxt(now-nO).." ago, "..nC,"ok")
-  elseif sO>0 and(now-sO)<=300 then Row("Other peers on ch",AgeTxt(now-sO).." ago, "..sC,"ok")
-  elseif wO>0 or nO>0 or sO>0 then Row("Other peers on ch",AgeTxt(now-max(wO,nO,sO)).." ago","loading")
-  else Row("Other peers on ch","not yet this shift","loading")end
+  local function FreshCh(f,w)
+   local l={{wbOn,wf[f],wC},{wyOn,yf[f],yC},{naOn,nf[f],nC},{suOn,sf[f],sC}}
+   for i=1,#l do local t=Num(l[i][2],0);if l[i][1]and t>0 and(now-t)<=w then return l[i][3],t end end
+  end
+  local ec=tm and(wbOn and wC or(wyOn and yC or(naOn and nC or sC)))or FreshCh("lastOwnEchoAt",600)
+  Row("Your messages",tm and("on "..ec.." (test)")or(ec and("on "..ec)or"no answer"),ec and"ok"or"loading")
+  local oc,ot=nil,0
+  if not tm then oc,ot=FreshCh("lastOtherHeardAt",300)end
+  local om=max(wbOn and Num(wf.lastOtherHeardAt,0)or 0,wyOn and Num(yf.lastOtherHeardAt,0)or 0,naOn and Num(nf.lastOtherHeardAt,0)or 0,suOn and Num(sf.lastOtherHeardAt,0)or 0)
+  Row("Other peers on ch",tm and"active (test)"or(oc and(AgeTxt(now-ot).." ago, "..oc)or(om>0 and(AgeTxt(now-om).." ago")or"not yet this shift")),(tm or oc)and"ok"or"loading")
   local rAt=OS.Driver and Num(OS.Driver.lastRiderAskAt,0)or 0
   if tm then Row("A rider asked you","active (test)","ok")
   elseif rAt>0 then Row("A rider asked you",AgeTxt(now-rAt).." ago",(now-rAt)<=900 and"ok"or"loading")
@@ -449,8 +452,7 @@ function Host.ConnectionHealth()
   elseif r.level=="loading"and not firstL and not(hasProof and(r.label=="Other peers on ch"or r.label=="A rider asked you"))then firstL=r end
  end
  if firstE then
-  local naLive,wbLive,suLive=naOn and nf.joined,wbOn and wf.joined and wf.locked,suOn and sf.joined
-  local peerLive=not nonNetE and netE>0 and(naLive or wbLive or suLive)
+  local peerLive=not nonNetE and netE>0 and((naOn and nf.joined)or(wbOn and wf.joined and wf.locked)or(wyOn and yf.joined and yf.locked)or(suOn and sf.joined))
   level,summary=peerLive and"loading"or"error",firstE.label..": "..firstE.value
  elseif firstL then
   level,summary="loading",firstL.label..": "..firstL.value
@@ -469,12 +471,13 @@ function Host.RunFix(fix)
   if OS.InCombat()or OS.IsRestricted()then OS.Print("Cannot join channel during combat. Type /join "..ch.." after combat.");return false,"combat"end
   if tm then OS.Print("[Test Mode] Simulated /join "..ch..".");return true,"test_mode"end
   if inI and(it=="pvp"or it=="arena")then OS.Print("Cannot join channel in PvP or Arena. Type /join "..ch.." after leaving.");OS.Emit("NETWORKS_CHANGED");return false,"restricted"end
-  local na,wb,su=Host.Get("native"),Host.Get("wuber"),Host.Get("sumunion")
+  local na,wb,wy,su=Host.Get("native"),Host.Get("wuber"),Host.Get("wyft"),Host.Get("sumunion")
   local nf=(na and IsFn(na.ReachFacts))and na.ReachFacts()or nil
   local wf=(wb and IsFn(wb.ReachFacts))and wb.ReachFacts()or nil
+  local yf=(wy and IsFn(wy.ReachFacts))and wy.ReachFacts()or nil
   local sf=(su and IsFn(su.ReachFacts))and su.ReachFacts()or nil
-  local loginDone=(nf and nf.loginSettled)or(wf and wf.loginSettled)or(sf and sf.loginSettled)
-  if(nf and nf.loginDeferred)or(wf and wf.loginDeferred)or(sf and sf.loginDeferred)
+  local loginDone=(nf and nf.loginSettled)or(wf and wf.loginSettled)or(yf and yf.loginSettled)or(sf and sf.loginSettled)
+  if(nf and nf.loginDeferred)or(wf and wf.loginDeferred)or(yf and yf.loginDeferred)or(sf and sf.loginDeferred)
    or(not loginDone and not(ChanReady(1)and ChanReady(2)))then
    OS.Print("Waiting for default chat channels to load before joining "..ch..".");return false,"login_deferred"
   end
@@ -494,7 +497,7 @@ function Host.RunFix(fix)
     OS.Print("Joined channel "..ch..".");OS.Emit("NETWORKS_CHANGED");Host.PingAll(true);return
    end
    if not OS.InCombat()and not OS.IsRestricted()then
-    local ad=(chLow=="summonersunion"and su)or(chLow:sub(1,10)=="opensummon"and na)or(chLow:sub(1,5)=="wuber"and wb)or nil
+    local ad=(chLow=="summonersunion"and su)or(chLow:sub(1,10)=="opensummon"and na)or(chLow:sub(1,5)=="wuber"and wb)or(chLow:sub(1,4)=="wyft"and wy)or nil
     local rf=(ad and IsFn(ad.ReachFacts))and ad.ReachFacts()or nil
     local c2=IsFn(OS.GetChannelSlotStats)and OS.GetChannelSlotStats()or nil
     local dis=IsFn(OS.IsChannelDisabled)and OS.IsChannelDisabled(ch)
@@ -528,6 +531,7 @@ function Host.RunFix(fix)
   if jerr=="channel_cap"then OS.Print("Chat channel slots are full. Leave an unused channel (/leave <name>) first.");OS.Emit("NETWORKS_CHANGED");return false,"channel_cap"end
   if jerr=="restricted"then OS.Print("Cannot join channel while restricted. Type /join "..ch.." later.");OS.Emit("NETWORKS_CHANGED");return false,"restricted"end
   if chLow:sub(1,5)=="wuber"and wb and IsFn(wb.ResetWalk)and(cid and cid>0 or chLow==(OS.PlayerFaction()=="A"and"wuberridea"or"wuberrideh"))then pcall(wb.ResetWalk,false)end
+  if chLow:sub(1,4)=="wyft"and wy and IsFn(wy.ResetWalk)and(cid and cid>0 or chLow==(OS.PlayerFaction()=="A"and"wyftridea"or"wyftrideh"))then pcall(wy.ResetWalk,false)end
   if cid and cid>0 then
    if IsFn(OS.HideAddonChannel)then OS.HideAddonChannel(ch)end
    OS.Print("Joined channel "..ch..".");OS.Emit("NETWORKS_CHANGED");Host.PingAll(true);return true
@@ -539,8 +543,8 @@ function Host.RunFix(fix)
   if not tm and(OS.InCombat()or OS.IsRestricted())then OS.Print("Cannot enable networks during combat.");return false,"combat"end
   local tgt=target:lower()
   if tgt==""or tgt=="all"then
-   Host.SetEnabled("native",true);Host.SetEnabled("wuber",true);Host.SetEnabled("sumunion",true)
-   OS.Print(tm and"[Test Mode] Enabled network adapters."or"Enabled OPENSUM, Wuber, and Summoners Union networks.")
+   Host.SetEnabled("native",true);Host.SetEnabled("wuber",true);Host.SetEnabled("wyft",true);Host.SetEnabled("sumunion",true)
+   OS.Print(tm and"[Test Mode] Enabled network adapters."or"Enabled OPENSUM, Wuber, Wyft, and Summoners Union networks.")
    return true,tm and"test_mode"or nil
   end
   local a=Host.Get(tgt)

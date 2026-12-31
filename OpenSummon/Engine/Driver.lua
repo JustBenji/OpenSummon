@@ -24,8 +24,8 @@ local function DrvDb()return(OS.db and OS.db.driver)or{}end
 local function Floor0(v,fb)return max(0,floor(Num(v,fb or 0)))end
 local function IsAddon(id)return id and id~="whisper"end
 local function HasFullWire(id)return IsAddon(id)and id~="sumunion"end
-local function FreeLbl(e)return(e.isQuickRide or e.adapterId=="sumunion")and"Free"or nil end
-local SRC_TAG={native="[|cff38bdf8OS|r]",wuber="[|cffa855f7W|r]",sumunion="[|cff34d399U|r]",whisper="[|cff94a3b8Whisp|r]"}
+local function FreeLbl(e)return(e.isQuickRide or e.adapterId=="sumunion"or e.adapterId=="wyft")and"Free"or nil end
+local SRC_TAG={native="[|cff38bdf8OS|r]",wuber="[|cffa855f7W|r]",wyft="[|cff2dd4bfY|r]",sumunion="[|cff34d399U|r]",whisper="[|cff94a3b8Whisp|r]"}
 local function KeyEq(a,b)
  if not a or not b or a==""or b==""then return false end
  if a==b then return true end
@@ -296,7 +296,7 @@ end
 function D.IsBroadcasting()return D.state~="closed"end
 local lastBroadcastSig=nil
 local function AvailSig(st,qr,ac,se)
- if Host and IsFn(Host.IsEnabled)and not Host.IsEnabled("native")and not Host.IsEnabled("wuber")then return tostring(st).."|"..tostring((se or 0)>0)end
+ if Host and IsFn(Host.IsEnabled)and not Host.IsEnabled("native")and not Host.IsEnabled("wuber")and not Host.IsEnabled("wyft")then return tostring(st).."|"..tostring((se or 0)>0)end
  return tostring(st).."|"..tostring(qr).."|"..tostring(ac).."|"..tostring(se)
 end
 local function BroadcastShiftNow(sh)
@@ -341,7 +341,7 @@ function D.SetAcceptQuickRides(on)
 end
 local function ResetAdapterReachProofs()
  if not OS.AdapterHost then return end
- for _,id in ipairs({"wuber","native","sumunion"})do
+ for _,id in ipairs({"wuber","wyft","native","sumunion"})do
   local a=Host.Get(id)
   if a and IsFn(a.ResetReachProofs)then a.ResetReachProofs()end
  end
@@ -408,8 +408,7 @@ function D.Open(dest,price,seats,note)
  D.manualPause,D.manualPauseReason,D.autoPausedReason,D.pauseReason=false,nil,nil,nil
  D.lastRiderAskAt,D.lastSummonCastAt,D.lastSummonCastStage,D.lastSummonFailAt,cachedCoordsAt,lastBagShardCount,lastScanSeats,lastScanCanInv=0,0,nil,0,-1,nil,nil,nil
  ResetAdapterReachProofs()
- local wb=OS.AdapterHost and Host.Get("wuber")
- if wb and IsFn(wb.ResetWalk)then wb.ResetWalk()end
+ for _,id in ipairs({"wuber","wyft"})do local a=OS.AdapterHost and Host.Get(id);if a and IsFn(a.ResetWalk)then a.ResetWalk()end end
  D.state="open"
  D.ScanRoster(true)
  if not D.EvaluateAutoPause()then BroadcastShiftNow()end
@@ -785,29 +784,31 @@ function D.ReachabilityStatus()
  if IsTM()then return{level="ok",summary="Test Mode"}end
  local now,d=Now(),DrvDb()
  local function RF(id)local a=Host.Get(id);return(a and IsFn(a.ReachFacts))and a.ReachFacts()or{enabled=false}end
- local wf,nf,sf=RF("wuber"),RF("native"),RF("sumunion")
+ local wf,yf,nf,sf=RF("wuber"),RF("wyft"),RF("native"),RF("sumunion")
  local pr,seats=floor(Num(d.price,0)),D.ComputeSeats()
  local priceOk=(not wf.enabled)or(pr==0 and d.acceptQuickRides==true)or(pr>=10000)
  local isA=OS.PlayerFaction()=="A"
- local echoAt=max(wf.enabled and Num(wf.lastOwnEchoAt,0)or 0,nf.enabled and Num(nf.lastOwnEchoAt,0)or 0,sf.enabled and Num(sf.lastOwnEchoAt,0)or 0)
- local otherAt=max(wf.enabled and Num(wf.lastOtherHeardAt,0)or 0,nf.enabled and Num(nf.lastOtherHeardAt,0)or 0,sf.enabled and Num(sf.lastOtherHeardAt,0)or 0)
+ local echoAt=max(wf.enabled and Num(wf.lastOwnEchoAt,0)or 0,yf.enabled and Num(yf.lastOwnEchoAt,0)or 0,nf.enabled and Num(nf.lastOwnEchoAt,0)or 0,sf.enabled and Num(sf.lastOwnEchoAt,0)or 0)
+ local otherAt=max(wf.enabled and Num(wf.lastOtherHeardAt,0)or 0,yf.enabled and Num(yf.lastOtherHeardAt,0)or 0,nf.enabled and Num(nf.lastOtherHeardAt,0)or 0,sf.enabled and Num(sf.lastOtherHeardAt,0)or 0)
  local echoAge,otherAge,riderAge=echoAt>0 and(now-echoAt)or nil,otherAt>0 and(now-otherAt)or nil,D.lastRiderAskAt>0 and(now-D.lastRiderAskAt)or nil
- local peerLive=(nf.enabled and nf.joined)or(wf.enabled and wf.joined and wf.locked)or(sf.enabled and sf.joined)
+ local peerLive=(nf.enabled and nf.joined)or(wf.enabled and wf.joined and wf.locked)or(yf.enabled and yf.joined and yf.locked)or(sf.enabled and sf.joined)
  local netLvl=peerLive and"warn"or"bad"
+ local function CJ(f,nm,fb)if f.needsManualJoin then return netLvl,"Not on "..nm,"Type /join "..Str(f.channel,fb)end;return"check","Joining "..nm.."...","Joining "..Str(f.channel,fb)end
  local level,summary,fixText="check","Checking...",nil
  if D.state~="open"then
   local p=D.state=="paused"
   level,summary=p and"warn"or"bad",p and"Paused"or"Unavailable"
   fixText=p and("Paused"..(D.pauseReason and(" ("..D.pauseReason..")")or"")..". Click Resume when ready.")or"Click Start Summon Service in Drive."
- elseif not wf.enabled and not nf.enabled and not sf.enabled then level,summary,fixText="bad","No networks","Enable Wuber, OPENSUM, or Union in Networks."
- elseif(wf.enabled and wf.channelCapHit)or(nf.enabled and nf.channelCapHit)or(sf.enabled and sf.channelCapHit)then level,summary,fixText="bad","Channels full","Leave an unused channel (/leave <name>)."
+ elseif not wf.enabled and not yf.enabled and not nf.enabled and not sf.enabled then level,summary,fixText="bad","No networks","Enable Wuber, Wyft, OPENSUM, or Union."
+ elseif(wf.enabled and wf.channelCapHit)or(yf.enabled and yf.channelCapHit)or(nf.enabled and nf.channelCapHit)or(sf.enabled and sf.channelCapHit)then level,summary,fixText="bad","Channels full","Leave an unused channel (/leave <name>)."
  elseif seats<=0 then level,summary,fixText="bad","Group full","Free a seat or change Seats Mode in Settings."
  elseif(IsInGroupSafe()or IsInRaidSafe())and not CanInviteOrManage(false)then level,summary,fixText="warn","Not leader","Ask party leader for lead or assist."
  elseif wf.enabled and not priceOk then level,summary,fixText="bad","Price < 1g","Raise price to 1g+ for Wuber visibility."
- elseif(wf.enabled and wf.loginDeferred)or(nf.enabled and nf.loginDeferred)or(sf.enabled and sf.loginDeferred)then level,summary,fixText="check","Joining...","Waiting for default chat channels."
+ elseif(wf.enabled and wf.loginDeferred)or(yf.enabled and yf.loginDeferred)or(nf.enabled and nf.loginDeferred)or(sf.enabled and sf.loginDeferred)then level,summary,fixText="check","Joining...","Waiting for default chat channels."
  elseif wf.enabled and wf.wuberConflict then level,summary,fixText=netLvl,"Wuber conflict","Disable Wuber addon in AddOns and /reload."
- elseif wf.enabled and wf.needsManualJoin then level,summary,fixText=netLvl,"Not on Wuber","Type /join "..Str(wf.channel,isA and"WuberRideA"or"WuberRideH")
- elseif wf.enabled and not wf.joined then level,summary,fixText="check","Joining Wuber...","Joining "..Str(wf.channel,isA and"WuberRideA"or"WuberRideH")
+ elseif wf.enabled and(wf.needsManualJoin or not wf.joined)then level,summary,fixText=CJ(wf,"Wuber",isA and"WuberRideA"or"WuberRideH")
+ elseif yf.enabled and yf.wyftConflict then level,summary,fixText=netLvl,"Wyft conflict","Disable Wyft addon in AddOns and /reload."
+ elseif yf.enabled and(yf.needsManualJoin or not yf.joined)then level,summary,fixText=CJ(yf,"Wyft",isA and"WyftRideA"or"WyftRideH")
  elseif nf.enabled and not nf.joined then level,summary,fixText=netLvl,"Not on channel","Type /join "..Str(nf.channel,isA and"OpenSummonA"or"OpenSummonH")
  elseif sf.enabled and sf.tsuConflict then level,summary,fixText="warn","TSU active","Disable TSU summons (/su summons off) or turn off Union."
  elseif sf.enabled and not sf.joined then level,summary,fixText=(peerLive or sf.tsuLoaded)and"warn"or"bad","Not on Union","Type /join "..Str(sf.channel~=""and sf.channel or nil,"SummonersUnion")

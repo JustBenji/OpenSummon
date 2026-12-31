@@ -2986,9 +2986,10 @@ const suites = [
         OS.MainWindow.RefreshConnectionBadge()
         assert(connBtn.text:GetText() == "..", "Expected '..' orange loading badge, got " .. connBtn.text:GetText())
 
-        -- Disable all 3 networks -> red "!" error badge + modal Fix button
+        -- Disable all 4 networks -> red "!" error badge + modal Fix button
         OS.AdapterHost.SetEnabled("native", false)
         OS.AdapterHost.SetEnabled("wuber", false)
+        OS.AdapterHost.SetEnabled("wyft", false)
         OS.AdapterHost.SetEnabled("sumunion", false)
         OS.MainWindow.RefreshConnectionBadge()
         assert(connBtn.text:GetText() == "!", "Disabled nets must show red '!' badge")
@@ -2996,7 +2997,7 @@ const suites = [
         local modal = OS.MainWindow.reachModal
         assert(modal ~= nil and modal:IsShown() and modal.rows[1].fixBtn:IsShown(), "Reach modal must show per-row Fix button")
         assert(OS.AdapterHost.RunFix({ kind = "enable_nets", target = "all" }) == true)
-        assert(OS.AdapterHost.IsEnabled("native") and OS.AdapterHost.IsEnabled("wuber") and OS.AdapterHost.IsEnabled("sumunion"), "RunFix enable_nets must enable all 3 adapters")
+        assert(OS.AdapterHost.IsEnabled("native") and OS.AdapterHost.IsEnabled("wuber") and OS.AdapterHost.IsEnabled("wyft") and OS.AdapterHost.IsEnabled("sumunion"), "RunFix enable_nets must enable all 4 adapters")
 
         -- Leave Wuber channel -> join fix; low driver price -> price1g fix
         local wId = MockState.channels["WuberRideH"]
@@ -3010,8 +3011,10 @@ const suites = [
         assert(OS.AdapterHost.RunFix(hLow.primaryFix) == true and OS.Driver.GetShift().price == 10000, "RunFix price1g must raise price to 1g")
         OS.Driver.Close()
 
-        -- Peer Wuber beacon locks Wuber channel + adds driver sighting -> green "OK" badge
+        -- Peer Wuber + Wyft beacons lock both channels + add driver sighting -> green "OK" badge
         OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "D~1~Orgrimmar~1454~452~638~50000~summon~open~1~3~H~2.9.31~~0~1~EU-PvE~1~~~~~20~~~~~~~~~~~1~~~~~", "CHANNEL", "Live Peer")
+        local yId15 = MockState.channels["WyftRideH"]
+        OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "D~1~Orgrimmar~1454~452~638~50000~summon~open~1~3~H~1.0.10~~0~1~EU-PvE~1~~~~~20~~~~~~~~~~~1~~~~~", "CHANNEL", "Live Wyft Peer", "", "", yId15, tostring(yId15) .. ". WyftRideH")
         OS.MainWindow.RefreshConnectionBadge()
         assert(connBtn.text:GetText() == "OK", "Live sighting must show green 'OK' badge, got " .. connBtn.text:GetText())
         modal:Hide()
@@ -3591,13 +3594,16 @@ const suites = [
         OS.FireWowEvent("PLAYER_REGEN_ENABLED")
         MockState.time = MockState.time + 2
         OS.RunTickers()
-        local wubX, wubD = 0, 0
+        local wubX, wyfX, wubD = 0, 0, 0
         for i = 1, #MockState.sentAddon do
           local m = MockState.sentAddon[i]
-          if m.prefix == "WUBER" and m.msg:sub(1, 4) == "X~1~" then wubX = wubX + 1 end
+          if m.prefix == "WUBER" and m.msg:sub(1, 4) == "X~1~" then
+            if m.target == MockState.channels["WuberRideH"] then wubX = wubX + 1
+            elseif m.target == MockState.channels["WyftRideH"] then wyfX = wyfX + 1 end
+          end
           if m.prefix == "WUBER" and m.msg:sub(1, 4) == "D~1~" then wubD = wubD + 1 end
         end
-        assert(wubX == 1 and wubD == 0, "E11: Combat close must emit exactly 1 WUBER X and 0 D, got X=" .. wubX .. " D=" .. wubD)
+        assert(wubX == 1 and wyfX == 1 and wubD == 0, "E11: Combat close must emit 1 Wuber X, 1 Wyft X, and 0 D, got wubX=" .. wubX .. " wyfX=" .. wyfX .. " D=" .. wubD)
 
         -- 8. E18: Mid-pool dropout promotes 6th candidate so all 5 live drivers are tried (B-28)
         OS.AdapterHost.ClearSightings()
@@ -3726,7 +3732,7 @@ const suites = [
         local p4Target = nil
         for i = 1, #MockState.sentAddon do
           local m = MockState.sentAddon[i]
-          if m.prefix == "WUBER" and m.chatType == "CHANNEL" and m.msg:sub(1, 4) == "Q~1~" then p4Target = m.target end
+          if m.prefix == "WUBER" and m.chatType == "CHANNEL" and m.target ~= MockState.channels["WyftRideH"] and m.msg:sub(1, 4) == "Q~1~" then p4Target = m.target end
         end
         assert(p4Target == 8, "P4: WUBER Q must transmit on slot 1 WuberRideH (id=8), not higher-index WuberRouteH (11), got " .. tostring(p4Target))
 
@@ -3743,6 +3749,7 @@ const suites = [
           MockState.joinedAttempts[#MockState.joinedAttempts + 1] = name
         end
         function JoinChannelByName(name) JoinTemporaryChannel(name) end
+        OS.AdapterHost.SetEnabled("wyft", false)
         MockState.joinedAttempts = {}
         local fHop = {}
         for i = 1, 35 do fHop[i] = "" end
@@ -3793,7 +3800,7 @@ const suites = [
         OS.MainWindow.Create()
 
         -- 1. Version bump & default ruleset == ""
-        assert(OS.VERSION == "0.4.0", "v0.4.0 OS.VERSION must be 0.4.0, got " .. tostring(OS.VERSION))
+        assert(OS.VERSION == "0.4.1", "v0.4.1 OS.VERSION must be 0.4.1, got " .. tostring(OS.VERSION))
         assert(OS.DEFAULTS.driver.ruleset == "", "OS.DEFAULTS.driver.ruleset must default to empty string, got " .. tostring(OS.DEFAULTS.driver.ruleset))
 
         -- 2. ERR_DECLINE_GROUP_S sends N~declined and removes queue entry
@@ -3952,9 +3959,10 @@ const suites = [
         -- 10. v0.3.2: OS.GetChannelSlotStats / NoteChannelCapHit, OS.HideAddonChannel, CHANNEL_PASSWORD_REQUEST -> CHAT_CHANNEL_PASSWORD, /w WTB summon -> R~ upgrade
         MockState.disabledChannels["Services"] = true
         local stCap = OS.GetChannelSlotStats()
-        assert(stCap.count == 6 and stCap.disabled == 1 and stCap.cap == 20 and stCap.full == false,
+        local baseCnt = stCap.count
+        assert(baseCnt >= 6 and stCap.disabled == 1 and stCap.cap == 20 and stCap.full == false,
           "GetChannelSlotStats must count all channels incl. disabled (got count=" .. tostring(stCap.count) .. " dis=" .. tostring(stCap.disabled) .. ")")
-        assert(OS.NoteChannelCapHit() == 6 and OS.GetChannelSlotStats().full == true,
+        assert(OS.NoteChannelCapHit() == baseCnt and OS.GetChannelSlotStats().full == true,
           "NoteChannelCapHit must lower OS.channelCap to current slot count and mark full")
         local jid, jerr = OS.JoinChan("WuberLiftH")
         assert(jid == 0 and jerr == "channel_cap", "JoinChan at channel cap must return 0, channel_cap")
@@ -3985,7 +3993,7 @@ const suites = [
           "Whisper WTB summon must create initial whisper queue entry")
         MockState.sentAddon = {}
         OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "R~1~WubUpg~Orgrimmar~50000~0~0~3.0.1", "WHISPER", "Wub Rider")
-        assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].id == "WubUpg" and OS.Driver.queue[1].adapterId == "wuber",
+        assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].id == "WubUpg" and OS.Driver.queue[1].adapterId == "wyft",
           "WUBER R~ after /w WTB summon must upgrade whisper entry in-place (not reject busy)")
         local sawUpgA, sawUpgBusy = false, false
         for i = 1, #MockState.sentAddon do
@@ -4396,6 +4404,7 @@ const suites = [
         MockState.time = 2000
         OS.AdapterHost.SetEnabled("native", false)
         OS.AdapterHost.SetEnabled("wuber", false)
+        OS.AdapterHost.SetEnabled("wyft", false)
         MockState.sentAddon = {}
         OS.Driver.Open("Orgrimmar", 50000, 3, "Note 1")
         assert(#MockState.sentAddon == 1 and MockState.sentAddon[1].prefix == "SUMUNION" and MockState.sentAddon[1].chatType == "CHANNEL" and MockState.sentAddon[1].msg == "1~S~on~50000~60~Orgrimmar~Note 1")
@@ -4737,6 +4746,7 @@ const suites = [
         local OS = OpenSummon
         OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
         OS.FireWowEvent("PLAYER_LOGIN")
+        OS.AdapterHost.SetEnabled("wyft", false)
 
         OS.AdapterHost.ReportDriver("sumunion", { name = "Su Paid", dest = "Orgrimmar", price = 50000, state = "open", seats = nil, faction = "H", driverLevel = 60 })
         MockState.sentAddon = {}
@@ -4993,17 +5003,18 @@ const suites = [
         OS.FireWowEvent("PLAYER_LOGIN")
         OS.MainWindow.Create()
 
-        -- MAX_NET_ROWS == 7 & MAX_CONN_ROWS == 14
+        -- MAX_NET_ROWS == 8 & MAX_CONN_ROWS == 15
         local np = OS.MainWindow.panels.networks
-        assert(#np.rows == 7, "MAX_NET_ROWS must be 7, got " .. #np.rows)
+        assert(#np.rows == 8, "MAX_NET_ROWS must be 8, got " .. #np.rows)
         OS.MainWindow.ShowTab("networks")
-        for i = 1, 7 do assert(np.rows[i]:IsShown(), "Network row #" .. i .. " must render") end
-        assert(np.rows[3].title:GetText():find("Summoners Union", 1, true), "Row 3 must render Summoners Union")
-        assert(np.rows[3].meta:GetText():find("Passive; ignores flag sync", 1, true), "Row 3 meta must mention Passive; ignores flag sync")
+        for i = 1, 8 do assert(np.rows[i]:IsShown(), "Network row #" .. i .. " must render") end
+        assert(np.rows[3].title:GetText():find("Wyft Bridge", 1, true), "Row 3 must render Wyft Bridge")
+        assert(np.rows[4].title:GetText():find("Summoners Union", 1, true), "Row 4 must render Summoners Union")
+        assert(np.rows[4].meta:GetText():find("Passive; ignores flag sync", 1, true), "Row 4 meta must mention Passive; ignores flag sync")
 
         OS.MainWindow.ToggleReachModal()
         local modal = OS.MainWindow.reachModal
-        assert(#modal.rows == 14, "MAX_CONN_ROWS must be 14, got " .. #modal.rows)
+        assert(#modal.rows == 15, "MAX_CONN_ROWS must be 15, got " .. #modal.rows)
         modal:Hide()
 
         -- 3-network peerLive: native not joined while sumunion IS joined keeps level='loading' ('..')
@@ -5386,6 +5397,7 @@ const suites = [
           OS.FireWowEvent("PLAYER_LOGIN")
           OS.AdapterHost.SetEnabled("native", false)
           OS.AdapterHost.SetEnabled("wuber", false)
+          OS.AdapterHost.SetEnabled("wyft", false)
           local su = OS.AdapterHost.Get("sumunion")
 
           local function CountSu(fn)
@@ -5854,7 +5866,7 @@ const suites = [
           OS.MainWindow.Create()
           OS.MainWindow.ShowTab("networks")
           local su = OS.AdapterHost.Get("sumunion")
-          local suRow = OS.MainWindow.panels.networks.rows[3]
+          local suRow = OS.MainWindow.panels.networks.rows[4]
 
           -- 1) Lowercase "summonersunion" in GetChannelList() while GetChannelName("SummonersUnion") == 0
           MockState.time = MockState.time + 5
@@ -6035,6 +6047,153 @@ const suites = [
           assert(rq:find("[QUICK][OS] QrRider", 1, true), "quick ride row mismatch: " .. rq)
         `,
           "17j Drive queue drawer & incoming notice source badges"
+        );
+      });
+
+      // 17k. OpenMap smooth-zoom pin scaling (lazy HookMap -> OnCanvasScaleChanged, continuous [0.85, 1.25] screen scale, zero anchor drift)
+      runSub("17k", () => {
+        const L11 = createLuaState();
+        runLua(
+          L11,
+          `
+          local OS = OpenSummon
+          local WMP = OS.WorldMapPins
+          local curZoom, curScale = 1, 0.08
+          local fakeChild = CreateFrame("Frame", nil, UIParent)
+          fakeChild:SetSize(1000, 500)
+          fakeChild:SetScale(curScale)
+          WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent)
+          WorldMapFrame.ScrollContainer = {
+            Child = fakeChild,
+            GetCanvasScale = function() return curScale end,
+          }
+          WorldMapFrame.GetMapID = function() return 947 end
+          WorldMapFrame.OnCanvasScaleChanged = function() end
+          WorldMapFrame:Show()
+          OpenMapAPI = {
+            IsStitched = function() return true end,
+            GetView = function() return 0.5, 0.5, curZoom end,
+            WorldFromMap = function(_, x, y) return x, y end,
+            MapFromWorld = function(_, u, v) return u, v end,
+            ArtTopLevel = function() return 2800 end,
+          }
+          WMP._hooked = false
+          OS.AdapterHost.ClearSightings()
+          OS.AdapterHost.ReportDriver("native", { name = "Om Lock", dest = "Orgrimmar", mapID = 947, x = 0.42, y = 0.55, price = 25000, state = "open", faction = "H" })
+          WMP.Refresh()
+          assert(WMP._hooked == true, "Lazy HookMap must attach when WorldMapFrame appears after PLAYER_LOGIN")
+          local p1 = WMP.pins[1]
+          assert(p1 ~= nil and p1:IsShown(), "Pin 1 must show under OpenMap")
+
+          local prevEff = 0
+          local steps = { { 1, 0.08 }, { 8, 1.2 }, { 24, 20.0 } }
+          for i = 1, #steps do
+            curZoom, curScale = steps[i][1], steps[i][2]
+            fakeChild:SetScale(curScale)
+            WorldMapFrame:OnCanvasScaleChanged()
+            local ps = p1:GetScale()
+            local eff = curScale * ps
+            assert(eff >= 0.849 and eff <= 1.251,
+              "OpenMap zoom=" .. curZoom .. " scale=" .. curScale .. " effective screen scale out of [0.85,1.25]: " .. tostring(eff))
+            assert(eff > prevEff, "Effective screen scale must grow monotonically as zoom increases: " .. tostring(eff) .. " vs " .. tostring(prevEff))
+            prevEff = eff
+            local anchorX = p1._lastPoint[4] * ps
+            assert(math.abs(anchorX - 420) < 0.01, "Pin X anchor drifted at scale=" .. curScale .. ": " .. tostring(anchorX))
+          end
+
+          WMP.HideAll()
+          OpenMapAPI = nil
+          WorldMapFrame = nil
+        `,
+          "17k OpenMap smooth-zoom pin scaling & OnCanvasScaleChanged hook"
+        );
+      });
+
+      // 17l. Wyft Bridge separate adapter, WyftRideH channel, [Y]/[W+Y]/[NORM][Y], 0c free rides, shared WUBER whisper routing & Wyft conflict isolation
+      runSub("17l", () => {
+        const L12 = createLuaState();
+        runLua(
+          L12,
+          `
+          local OS = OpenSummon
+          local Host = OS.AdapterHost
+          local function Strip(s) return (tostring(s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.MainWindow.Create()
+          OS.MainWindow.ShowTab("networks")
+
+          -- 1) Registered separately as "wyft" in row #3
+          local wb, wy = Host.Get("wuber"), Host.Get("wyft")
+          assert(wy ~= nil and wy.id == "wyft" and wy.label == "Wyft Bridge (WYFT)", "WyftBridge must register separately as 'wyft'")
+          assert(OS.MainWindow.panels.networks.rows[3].title:GetText():find("Wyft Bridge", 1, true), "Row #3 must show Wyft Bridge")
+          assert(Host.IsEnabled("wyft") == true, "Wyft Bridge must be enabled by default")
+
+          -- 2) Auto-joins WyftRideH, handles WUBER-prefix D~ on WyftRideH with 0 false drops on WuberBridge, and merges [W+Y]
+          assert(MockState.channels["WyftRideH"] ~= nil, "WyftBridge must join WyftRideH")
+          local wbDropBefore = wb:Stats().dropped
+          local yId = MockState.channels["WyftRideH"]
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "D~1~Orgrimmar~1454~452~638~25000~summon~open~1~3~H~1.0.10~~0~1~EU-PvE~1~~~~~20~~~~~~~~~~~1~~~~~", "CHANNEL", "Wyft Peer", "", "", yId, yId .. ". WyftRideH")
+          assert(wb:Stats().dropped == wbDropBefore, "WuberBridge must silently ignore WyftRideH messages (0 false drops)")
+          local listY = Host.GetDrivers("", false)
+          assert(#listY == 1 and listY[1].adapterId == "wyft" and listY[1].sources[1] == "wyft", "Wyft beacon must list driver on 'wyft'")
+
+          -- Same driver also broadcasts on WuberRideH -> merges into single row with [wuber, wyft]
+          local wId = MockState.channels["WuberRideH"]
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "D~1~Orgrimmar~1454~452~638~25000~summon~open~1~3~H~1.0.10~~0~1~EU-PvE~1~~~~~20~~~~~~~~~~~1~~~~~", "CHANNEL", "Wyft Peer", "", "", wId, wId .. ". WuberRideH")
+          local listM = Host.GetDrivers("", false)
+          assert(#listM == 1 and #listM[1].sources == 2 and listM[1].sources[1] == "wuber" and listM[1].sources[2] == "wyft", "Same driver on Wuber+Wyft must merge sources")
+          OS.MainWindow.ShowTab("ride")
+          OS.MainWindow.SetRideMode("drivers")
+          local rTxt = Strip(OS.MainWindow.panels.ride.rows[1].text:GetText())
+          assert(rTxt:find("[W+Y]", 1, true), "Merged Wuber+Wyft row must show [W+Y]: " .. rTxt)
+
+          -- 3) 0c Free shift allowed on Wyft while Wuber skips <1g
+          MockState.sentAddon = {}
+          OS.db.driver.autoInvite = false
+          OS.Driver.Open("Orgrimmar", 0, 3, "FreeWyft")
+          local sentY, sentW = false, false
+          for i = 1, #MockState.sentAddon do
+            local m = MockState.sentAddon[i]
+            if m.prefix == "WUBER" and m.chatType == "CHANNEL" and m.msg:sub(1, 2) == "D~" then
+              if m.target == yId then sentY = true elseif m.target == wId then sentW = true end
+            end
+          end
+          assert(sentY == true and sentW == false, "0c Free shift must broadcast on WyftRideH and NOT on WuberRideH (sentY=" .. tostring(sentY) .. " sentW=" .. tostring(sentW) .. ")")
+
+          -- 4) Shared WUBER-prefix WHISPER R~ produces ZERO duplicates and renders [NORM][Y] when Wyft wins
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "R~1~WyReqA~Orgrimmar~0~0~1.0.10", "WHISPER", "Wyft Rider")
+          assert(#OS.Driver.queue == 1, "Shared WUBER whisper R~ must NOT duplicate queue entries, got " .. #OS.Driver.queue)
+          local declines = 0
+          for i = 1, #MockState.sentAddon do
+            if MockState.sentAddon[i].prefix == "WUBER" and MockState.sentAddon[i].msg:sub(1, 2) == "N~" then declines = declines + 1 end
+          end
+          assert(declines == 0, "Shared WUBER whisper R~ must emit 0 stray N~ declines, got " .. declines)
+          assert(OS.Driver.queue[1].adapterId == "wyft", "0c shift WUBER whisper R~ must route naturally to 'wyft', got " .. tostring(OS.Driver.queue[1].adapterId))
+          OS.MainWindow.SyncCastButton()
+          local qTxt = Strip(OS.MainWindow.miniHud.queueDrawer.rows[1].text:GetText())
+          assert(qTxt:find("[NORM][Y] Wyft Rider", 1, true), "Wyft queue row must show [NORM][Y]: " .. qTxt)
+          OS.Driver.Close()
+
+          -- 5) Rider booking a Wyft-only driver routes A~ to 'wyft' (never dropped)
+          Host.ClearSightings()
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "D~1~Orgrimmar~1454~452~638~0~summon~open~1~3~H~1.0.10~~0~1~EU-PvE~1~~~~~20~~~~~~~~~~~1~~~~~", "CHANNEL", "Free Wyft", "", "", yId, yId .. ". WyftRideH")
+          local fDrv = Host.GetDrivers("", false)[1]
+          assert(fDrv ~= nil and fDrv.adapterId == "wyft")
+          assert(OS.Rider.BookDriver(fDrv) == true and OS.Rider.active.adapterId == "wyft")
+          local rid = OS.Rider.active.id
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "A~1~" .. rid .. "~0~30", "WHISPER", "Free Wyft")
+          assert(OS.Rider.active.status == "accepted", "Shared WUBER whisper A~ must route to active 'wyft' ride")
+          OS.Rider.Cancel()
+
+          -- 6) IsAddOnLoaded("Wyft") sets wyftConflict WITHOUT blocking WuberBridge
+          C_AddOns = { IsAddOnLoaded = function(n) return n == "Wyft" end }
+          local yf, wf = wy.ReachFacts(), wb.ReachFacts()
+          assert(yf.wyftConflict == true and wf.wuberConflict == false, "Wyft conflict must NOT block WuberBridge")
+          C_AddOns = nil
+        `,
+          "17l WyftBridge separate adapter, [Y]/[W+Y]/[NORM][Y], 0c free, whisper routing & conflict isolation"
         );
       });
 

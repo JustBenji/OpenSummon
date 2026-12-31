@@ -10,7 +10,7 @@ local function IsStr(v)return type(v)=="string"end
 local function IsNum(v)return type(v)=="number"end
 local function Trim(s)return s:match("^%s*(.-)%s*$")or""end
 OS.NAME,OS.DISPLAY_NAME,OS.PROTO,OS.SOUL_SHARD_ID=addonName or"OpenSummon","OpenSummons",1,6265
-OS.VERSION="0.4.0"
+OS.VERSION="0.4.1"
 local function IsSecret(v)
  if v==nil then return false end
  local fn=issecretvalue
@@ -523,7 +523,7 @@ function OS.GetChannelIdBySubstr(sub)
  end
  return 0,nil
 end
-local function IsAddCh(ch)local l=NormCh(ch);return l:sub(1,10)=="opensummon"or l:sub(1,5)=="wuber"or l=="summonersunion"end
+local function IsAddCh(ch)local l=NormCh(ch);return l:sub(1,10)=="opensummon"or l:sub(1,5)=="wuber"or l:sub(1,4)=="wyft"or l=="summonersunion"end
 local function CanMutCh()if OS.IsRestricted()then return false end;local ii,t=OS.PlayerInInstance();return not(ii and(t=="pvp"or t=="arena"))end
 local pLeaves,leftAt={},{}
 function OS.CancelPendingLeave(ch)
@@ -638,7 +638,7 @@ local function DeepCopyDefaults(dst,src)
 end
 OS.DEFAULTS={
  version=OS.VERSION,schemaVersion=2,blocklist={},
- adapters={native=true,wuber=true,chat=true,sumunion=true,demondash=false,oddjobs=false,muber=false},
+ adapters={native=true,wuber=true,wyft=true,chat=true,sumunion=true,demondash=false,oddjobs=false,muber=false},
  driver={
   dest="Orgrimmar",price=100000,seats=3,seatsMode="auto",ruleset="",
   minShards=1,note="",autoPause=true,holdInCombat=false,

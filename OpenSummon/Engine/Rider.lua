@@ -134,7 +134,7 @@ local function FreeCdMap(nowE)
  return tbl,soon
 end
 local function IsSu(a)return a~=nil and a.adapterId=="sumunion"end
-local function FreeLbl(a)return(a and(a.isQuickRide or a.adapterId=="sumunion"or a.gifted))and"Free"or nil end
+local function FreeLbl(a)return(a and(a.isQuickRide or a.adapterId=="sumunion"or a.adapterId=="wyft"or a.gifted))and"Free"or nil end
 Rider.PriceZeroLabel=FreeLbl
 local function CanQr(d)
  if not d or d.quickRide~=true then return false end

@@ -1,7 +1,7 @@
 local _,OS=...
 local WMP={pins={}}
 OS.WorldMapPins=WMP
-local floor,min,max,pcall,type=math.floor,math.min,math.max,pcall,type
+local floor,min,max,log,pcall,type=math.floor,math.min,math.max,math.log,pcall,type
 local Num,OptNum,Str,IsSecret,FormatMoney=OS.Num,OS.OptNum,OS.Str,OS.IsSecret,OS.FormatMoney
 local GLOW_TEX,GOLD_DIVIDER="Interface\\Cooldown\\star4",{0.984,0.749,0.141,0.30}
 local CLUSTER_DIST,PIN_SZ,PIN_W,PIN_H,DROP_SZ,COALESC,MAX_PINS=0.025,26,40,54,54,0.2,64
@@ -491,9 +491,43 @@ local function IsMapShown()
  local ok,on=pcall(map.IsShown,map)
  return ok and not IsSecret(on)and on and true or false
 end
+local function ComputePinScale(map,canvas,om)
+ local s,sc=nil,map and map.ScrollContainer
+ if sc and IsFn(sc.GetCanvasScale)then local ok,cs=pcall(sc.GetCanvasScale,sc);s=ok and Fin(cs)or nil end
+ if(not s or s<=0)and canvas and IsFn(canvas.GetScale)then local ok,cs=pcall(canvas.GetScale,canvas);s=ok and Fin(cs)or nil end
+ if not s or s<=0 then return 1 end
+ local vis=1
+ if om and IsFn(om.GetView)then
+  local ok,_,_,z=pcall(om.GetView);z=ok and Fin(z)or nil
+  if z and z>0 then vis=max(0.85,min(1.25,0.85+0.12*log(max(1,z))))end
+ end
+ return max(0.01,min(25,vis/s))
+end
+local HookMap
+function WMP.RescalePins()
+ local map=_G.WorldMapFrame
+ if not map or not IsMapShown()then WMP.HideAll();return end
+ if not WMP._cachedClusters or not WMP._lastMapID then WMP.Refresh();return end
+ local canvas=GetCanvas()
+ if not canvas then WMP.HideAll();return end
+ local okM,mid=pcall(map.GetMapID,map)
+ local mapID=okM and Fin(mid)or 0
+ local okW,cw=pcall(canvas.GetWidth,canvas);local okH,ch=pcall(canvas.GetHeight,canvas)
+ local w,h=okW and Num(cw,0)or 0,okH and Num(ch,0)or 0
+ if mapID<=0 or w<=0 or h<=0 then WMP.HideAll();return end
+ if mapID~=WMP._lastMapID then WMP.Refresh();return end
+ local pinScale=ComputePinScale(map,canvas,OpenMapAPI())
+ local lvl=WMP._lastLevel or max(2600,FrameLvl(canvas)+300)
+ local viewSig=floor(w+0.5).."x"..floor(h+0.5)..":"..floor(pinScale*10000+0.5)..":"..lvl
+ if WMP._lastViewSig==viewSig then return end
+ WMP._lastViewSig=viewSig
+ for i=1,#WMP._cachedClusters do local pin=WMP.pins[i];if pin and pin:IsShown()then PlacePin(pin,canvas,WMP._cachedClusters[i],w,h,pinScale,lvl)end end
+ if WMP.popover and WMP.popover:IsShown()and not IsPinInViewport(WMP._activePin)then WMP.HidePopover()end
+end
 function WMP.Refresh()
  local map=_G.WorldMapFrame
  if not map or not IsFn(map.IsShown)then return end
+ if not WMP._hooked then HookMap()end
  if not IsMapShown()then WMP.HideAll();return end
  if OS.db and OS.db.ui and OS.db.ui.showMapPins==false then
   if WMP._lastDataSig~="hidden"then WMP.HideAll();WMP._lastDataSig="hidden"end
@@ -512,14 +546,11 @@ function WMP.Refresh()
   local ap,pm=WMP._activePin,WMP._popMeta
   if(pm and pm.mapID and pm.mapID~=mapID)or not ap or not ap:IsShown()or not IsPinInViewport(ap)then WMP.HidePopover()end
  end
- local pinScale,s=1,nil
- local sc=map.ScrollContainer
- if sc and IsFn(sc.GetCanvasScale)then local ok,cs=pcall(sc.GetCanvasScale,sc);s=ok and Fin(cs)or nil end
- if(not s or s<=0)and IsFn(canvas.GetScale)then local ok,cs=pcall(canvas.GetScale,canvas);s=ok and Fin(cs)or nil end
- if s and s>0 then pinScale=max(0.15,min(4,1/s))end
  local om=OpenMapAPI()
+ local pinScale=ComputePinScale(map,canvas,om)
  local level=max(2600,FrameLvl(canvas)+300)
  if om and IsFn(om.ArtTopLevel)then local ok,top=pcall(om.ArtTopLevel);top=ok and Fin(top)or nil;if top and(top+10)>level then level=min(9000,floor(top+10))end end
+ WMP._lastLevel=level
  local getVer=OS.AdapterHost and IsFn(OS.AdapterHost.GetDriversVersion)and OS.AdapterHost.GetDriversVersion or nil
  local dVer=getVer and getVer()or nil
  local fac=OS.PlayerFaction()
@@ -529,7 +560,7 @@ function WMP.Refresh()
   if vs then omSig,probed=vs,true else canSig=false end
  end
  local dataSig=canSig and(dVer..":"..mapID..":"..fac..":"..omSig)or nil
- local viewSig=floor(w+0.5).."x"..floor(h+0.5)..":"..floor(pinScale*1000+0.5)..":"..level
+ local viewSig=floor(w+0.5).."x"..floor(h+0.5)..":"..floor(pinScale*10000+0.5)..":"..level
  local cdExp=(WMP._nextCdExp~=nil and OS.Epoch()>=WMP._nextCdExp)
  local dataChg=(cdExp or dataSig==nil or WMP._lastDataSig~=dataSig or WMP._cachedClusters==nil)
  if not dataChg and WMP._lastViewSig==viewSig then return end
@@ -605,7 +636,7 @@ local function SchedBgRefresh()
  if not IsMapShown()then return end
  bgPend=true;OS.After(COALESC,RunBgRefresh)
 end
-local function HookMap()
+HookMap=function()
  local map=_G.WorldMapFrame
  if not map or WMP._hooked or not IsFn(map.HookScript)then return end
  WMP._hooked=true
@@ -613,10 +644,11 @@ local function HookMap()
  if IsFn(hooksecurefunc)then
   if IsFn(map.OnMapChanged)then hooksecurefunc(map,"OnMapChanged",function()WMP.HidePopover();WMP.Refresh()end)end
   if IsFn(map.SetMapID)then hooksecurefunc(map,"SetMapID",function()WMP.HidePopover();WMP.Refresh()end)end
+  if IsFn(map.OnCanvasScaleChanged)then hooksecurefunc(map,"OnCanvasScaleChanged",WMP.RescalePins)end
   local sc=map.ScrollContainer
   if sc then
    for _,fn in ipairs({"OnCanvasScaleChanged","SetCanvasScale","ZoomIn","ZoomOut"})do
-    if IsFn(sc[fn])then hooksecurefunc(sc,fn,WMP.Refresh)end
+    if IsFn(sc[fn])then hooksecurefunc(sc,fn,WMP.RescalePins)end
    end
   end
  end

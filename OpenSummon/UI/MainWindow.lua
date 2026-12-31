@@ -5,7 +5,7 @@ local UI={
  hadActiveRide=false,lastReachTick=0,listHovering=false,listDirty=false,
 }
 OS.MainWindow=UI
-local MAX_DRIVER_ROWS,MAX_QUEUE_ROWS,MAX_NET_ROWS,MAX_CREW_ROWS,MAX_BLOCK_ROWS,MAX_CONN_ROWS=10,3,7,3,9,14
+local MAX_DRIVER_ROWS,MAX_QUEUE_ROWS,MAX_NET_ROWS,MAX_CREW_ROWS,MAX_BLOCK_ROWS,MAX_CONN_ROWS=10,3,8,3,9,15
 local SUMMON_SPELL_ID=698
 local RULESETS={"","EU-PvE","EU-PvP","EU-RP","EU-RP-PvP","EU-HC","US-PvE","US-PvP","US-RP","US-RP-PvP","US-HC"}
 local BLOCK_ROLES,SEATS_MODES={"both","driver","rider"},{"auto","raid","manual"}
@@ -105,8 +105,8 @@ local function MkBx(p,w,h,onC)
  if onC then b:SetScript("OnEnterPressed",function(self)if self.ClearFocus then self:ClearFocus()end;onC(self)end);b:SetScript("OnEditFocusLost",function(self)onC(self)end)end
  return b
 end
-local SINGLE_BADGE={native="[|cff38bdf8OS|r]",wuber="[|cffa855f7W|r]",sumunion="[|cff34d399U|r]",chat="[|cff94a3b8Chat|r]",whisper="[|cff94a3b8Whisp|r]"}
-local BADGE_TAG={native="|cff38bdf8OS|r",wuber="|cffa855f7W|r",sumunion="|cff34d399U|r",chat="|cff94a3b8Chat|r",whisper="|cff94a3b8Whisp|r"}
+local SINGLE_BADGE={native="[|cff38bdf8OS|r]",wuber="[|cffa855f7W|r]",wyft="[|cff2dd4bfY|r]",sumunion="[|cff34d399U|r]",chat="[|cff94a3b8Chat|r]",whisper="[|cff94a3b8Whisp|r]"}
+local BADGE_TAG={native="|cff38bdf8OS|r",wuber="|cffa855f7W|r",wyft="|cff2dd4bfY|r",sumunion="|cff34d399U|r",chat="|cff94a3b8Chat|r",whisper="|cff94a3b8Whisp|r"}
 local function SourceBadge(d)
  local srcs=d.sources
  if not srcs then return SINGLE_BADGE[d.adapterId]or(d.adapterId and("["..d.adapterId.."]")or"[?]")end
@@ -602,7 +602,7 @@ local function BuildSet(p)
   EnsureDB();local cur,nxt=Str(DDb().ruleset,""),RULESETS[1]
   for i=1,#RULESETS do if RULESETS[i]:lower()==cur:lower()then nxt=RULESETS[(i%#RULESETS)+1];break end end
   DDb().ruleset=nxt
-  if Host and Host.RemoveDriver then for _,d in ipairs(Host.GetDrivers("",true))do Host.RemoveDriver("wuber",d.rawName or d.name)end end
+  if Host and Host.RemoveDriver then for _,d in ipairs(Host.GetDrivers("",true))do local rn=d.rawName or d.name;Host.RemoveDriver("wuber",rn);Host.RemoveDriver("wyft",rn)end end
   if Drv.IsBroadcasting()then Host.BroadcastShift(Drv.GetShift())end;UI.RefreshSettings()
  end,"default","Realm Ruleset","Cycle Auto / EU-PvE..US-HC ruleset code."),TR,sc,-12,-186)
  MkCl(sc,"Seats Mode",FHS,12,-210,nil,nil,-168)
@@ -838,7 +838,7 @@ function UI.RefreshNetworks()
    row.title:SetText(lbl.."  "..(on and"|cff34d399ON|r"or"|cff94a3b8OFF|r"))
    if a.isStub then row.meta:SetText(a.stubNote or"Stub")
    elseif a.id=="chat"then row.meta:SetText("RX: "..(st.rx or 0).."  Seen: "..(st.seen or 0).."  Ads: "..(stDB.chatAdsSeen or 0).."  /Services: "..(stDB.servicesPosts or 0))
-   elseif a.id=="wuber"or a.id=="sumunion"then
+   elseif a.id=="wuber"or a.id=="wyft"or a.id=="sumunion"then
     local rf=IsFn(a.ReachFacts)and a.ReachFacts()or nil
     local rawCh=(IsFn(a.ActiveChannelName)and a.ActiveChannelName())or(rf and rf.channel)or""
     local chN=(IsStr(rawCh)and rawCh~="")and rawCh or(a.id=="sumunion"and"SummonersUnion"or nil)

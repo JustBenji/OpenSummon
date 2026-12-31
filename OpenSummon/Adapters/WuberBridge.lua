@@ -3,15 +3,10 @@ local type,pairs,ipairs,pcall,tostring,tonumber=type,pairs,ipairs,pcall,tostring
 local floor,max,min,ceil,sort,tcat,trem,tins=math.floor,math.max,math.min,math.ceil,table.sort,table.concat,table.remove,table.insert
 local Str,Num,OptNum,IsSec,San=OS.Str,OS.Num,OS.OptNum,OS.IsSecret,OS.Sanitize
 local Key,Clean,FullName,Now,Epoch,Fac,PName,After=OS.Key,OS.CleanName,OS.FullName,OS.Now,OS.Epoch,OS.PlayerFaction,OS.PlayerName,OS.After
-local Bridge={
- id="wuber",label="Wuber Bridge (WUBER)",prefix="WUBER",
- enabledDefault=true,readOnly=false,stats={rx=0,tx=0,dropped=0},
-}
-local hostRef,stats=nil,Bridge.stats
 local CHAN_WORDS={"Ride","Lift","Road","Trip","Fare","Route","Wheel","Lane","Mile","Path","Hop","Way"}
 local CHAN_WIDX={}
 for i=1,#CHAN_WORDS do CHAN_WIDX[CHAN_WORDS[i]:lower()]=i end
-local JOIN_GAP,Q_QUIET,WUBER_MIN_PRICE,BTY_MAX,ORDER_DAY0,SILENCE_TTL=4,15,10000,500000,1793491200,180
+local JOIN_GAP,Q_QUIET,BTY_MAX,ORDER_DAY0,SILENCE_TTL=4,15,500000,1793491200,180
 local RULESET_CODES={
  ["EU-PVE"]="A",["EU-PVP"]="B",["EU-RP"]="C",["EU-RP-PVP"]="D",["EU-RPPVP"]="D",["EU-HC"]="E",
  ["US-PVE"]="F",["US-PVP"]="G",["US-RP"]="H",["US-RP-PVP"]="I",["US-RPPVP"]="I",["US-HC"]="J",
@@ -21,24 +16,14 @@ local REFUSALS={
  WRONG_PASSWORD=1,CHANNEL_PASSWORD_REQUEST=1,NOT_ALLOWED_IN_CHANNEL=1,
  BANNED=1,CHANNEL_FULL=1,THROTTLED=1,INVALID_NAME=1,MUTED=1,NO_CHAT_PERMISSION=1,
 }
-local S={
- wIdx=1,wLim=48,ordN=0,nxtJoin=0,sOrd=0,sJoinAt=0,ownEcho=0,otherAt=0,
- lastWd=-1,lastWdR=-15,lastBc=-Q_QUIET,lastSX=-999,globWhQ=-999,liveWr=0,vPrune=0,mPrune=0,
- lDone=false,dwN=0,hdN=0,ofN=0,vcN=0,
- skip={},hSkip={},qPos={},voices={},qPeers={},ord={},dWire={},
- heard={},gossip={},off={},wdDrv={},wdSent={},wdQ={},whQ={},
-}
 local function IsFn(v)return type(v)=="function"end
 local function IsTbl(v)return type(v)=="table"end
 local function IsStr(v)return type(v)=="string"end
 local function IsTest()return OS.IsTestMode()end
-local function Enabled()return hostRef and hostRef.IsEnabled(Bridge.id)end
 local function ClearT(t)if t then t.Cancel()end return nil end
 local function ChanId(n)return OS.GetChannelIdByName(n)end
 local function IsBlocked(w,r)return OS.Block and OS.Block.IsBlocked(w,r)end
 local function IsBcast()return OS.Driver and OS.Driver.IsBroadcasting and OS.Driver.IsBroadcasting()end
-local function IsLocked()return S.lock and S.ch and ChanId(S.ch)>0 end
-local function Drop()stats.dropped=stats.dropped+1 end
 local function EmitNet()OS.Emit("NETWORKS_CHANGED")end
 local function SortTsDesc(a,b)return a.ts>b.ts end
 local function StatDb()OS.EnsureDB();return OS.db.stats end
@@ -46,13 +31,6 @@ local function IncStat(k)local d=StatDb();d[k]=(d[k]or 0)+1 end
 local function IncVig(v,k)if v and v~=""and v~="0"then IncStat(k)end end
 local function HideChan(n)if n and n~=""and IsFn(OS.HideAddonChannel)then OS.HideAddonChannel(n)end end
 local function HidePwd()if not OS.InCombat()and IsFn(StaticPopup_Hide)then pcall(StaticPopup_Hide,"CHAT_CHANNEL_PASSWORD")end end
-local function IsWuberLoaded()
- local fn=(IsTbl(C_AddOns)and IsFn(C_AddOns.IsAddOnLoaded)and C_AddOns.IsAddOnLoaded)or(IsFn(IsAddOnLoaded)and IsAddOnLoaded)
- if not fn then return false end
- local ok,v=pcall(fn,"Wuber")
- return(ok and not IsSec(v)and v)and true or false
-end
-local function LeaveOld(old,newL)if old and old:lower()~=newL and not IsWuberLoaded()and IsFn(OS.LeaveChan)then OS.LeaveChan(old)end end
 local function IsChanBlocked()
  if OS.IsRestricted()then return true end
  local inI,t=OS.PlayerInInstance()
@@ -66,73 +44,8 @@ local function ServerSeq()
  end
  return max(1,floor(t-ORDER_DAY0))
 end
-function Bridge.ResetReachProofs()S.ownEcho,S.otherAt=0,0 end
-local function NextOrder()
- local sd,seq=StatDb(),ServerSeq()
- local cap=seq+120
- S.sOrd=min(cap,max(min(cap,S.sOrd),min(cap,floor(Num(sd.wuberOrderLast,0))),seq-1)+1)
- sd.wuberOrderLast=S.sOrd
- return S.sOrd
-end
-local function AcceptOrder(sk,rawOrd,isX)
- local ord=OptNum(rawOrd);if ord==nil or ord<=0 then return true end
- ord=floor(ord);local seq,now=ServerSeq(),Now()
- if ord>seq+86400 then return false end
- local prev=S.ord[sk]
- if prev and prev.ahead and(now-prev.ts)>120 then S.ord[sk],prev,S.ordN=nil,nil,max(0,S.ordN-1)end
- if prev then
-  if ord<prev.ord or(ord==prev.ord and prev.isX and not isX)then return false end
- else
-  if S.ordN>=200 then
-   local kept,oK,oT=0,nil,nil
-   for k,v in pairs(S.ord)do
-    if(now-v.ts)>(v.ahead and 120 or 900)then S.ord[k]=nil
-    else kept=kept+1;if not oT or v.ts<oT then oT,oK=v.ts,k end end
-   end
-   if kept>=200 and oK then S.ord[oK],kept=nil,kept-1 end
-   S.ordN=kept
-  end
-  S.ordN=S.ordN+1
- end
- S.ord[sk]={ord=ord,ts=now,isX=isX and true or false,ahead=ord>(seq+120)};return true
-end
-local function IsSkipped(low)local e=S.skip[low];if not e then return false end;if Now()>e then S.skip[low],S.hSkip[low]=nil,nil;return false end;return true end
 local function IsValidReqId(id)return IsStr(id)and#id==6 and id:match("^[A-Za-z][A-Za-z][A-Za-z][A-Za-z][A-Za-z][A-Za-z]$")~=nil end
-local function CurRuleset()
- if IsFn(OS.DetectRuleset)then local dr=San(OS.DetectRuleset(),16);if dr~=""then return dr end end
- local rs=San((OS.db and OS.db.driver and OS.db.driver.ruleset)or"",16)
- if rs~=""then return rs end
- local root,sid=_G.WuberHelperData,IsFn(OS.ServerId)and OS.ServerId()or nil
- if sid and not IsSec(root)and IsTbl(root)and not IsSec(root.servers)and IsTbl(root.servers)then
-  local sr=root.servers[sid]or root.servers[tostring(sid)]
-  if sr and not IsSec(sr)then rs=San(sr,16)end
- end
- return rs
-end
-local function RulesetCode(ruleset)
- local raw=Str(ruleset,"");if raw==""then raw=CurRuleset()end
- raw=San(raw,16);if raw==""then return""end
- local up=raw:upper()
- return RULESET_CODES[up]or(#up==1 and up:match("^[A-J]$")and up)or""
-end
-Bridge.RulesetCode=RulesetCode
 local function StripChanPfx(n)return(n~=nil and not IsSec(n))and(Str(n,""):gsub("^%d+%.%s*",""):match("^%s*(.-)%s*$")or"")or""end
-local function SlotName(idx,fac)
- if type(idx)~="number"or idx<1 or idx>400 then return nil end
- local f=fac or Fac();if f~="A"and f~="H"then return nil end
- local r=floor((idx-1)/12)+1;if r>34 then return nil end
- return"Wuber"..CHAN_WORDS[((idx-1)%12)+1]..f..(r==1 and""or tostring(r))
-end
-local function FindSlot(name)
- local f=Fac();if f~="A"and f~="H"then return nil end
- local w,fc,suf=Str(name,""):lower():match("^wuber([a-z]+)([ha])(%d*)$")
- local wi=(w and fc==f:lower())and CHAN_WIDX[w]or nil
- local r=wi and((suf=="")and 1 or tonumber(suf))or nil
- if not r or r<1 or r>34 or(suf~=""and r<2)then return nil end
- local idx=(r-1)*12+wi
- return(idx>=1 and idx<=400)and idx or nil
-end
-local function ExpandLimit(s)if type(s)=="number"and s>S.wLim and s<=400 then S.wLim=min(400,ceil(s/12)*12)end end
 local function ScanChanList(fn)
  if not IsFn(GetChannelList)then return end
  local ok,list=pcall(function()return{GetChannelList()}end)
@@ -143,6 +56,125 @@ local function ScanChanList(fn)
   if not IsSec(cid)and not IsSec(nm)and IsStr(nm)then fn(cid,nm,IsSec(dis)or dis==true)end
  end
 end
+local function LookupCI(t,key)
+ if not IsTbl(t)or not IsStr(key)or key==""then return nil end
+ if t[key]~=nil then return t[key]end
+ local up=key:upper();if t[up]~=nil then return t[up]end
+ local lw=key:lower()
+ for k,v in pairs(t)do if IsStr(k)and k:lower()==lw then return v end end
+ return nil
+end
+local function Encode(kind,fields)
+ local parts,maxF={kind,tostring(OS.PROTO)},(kind=="S")and 64 or 48
+ for i=1,#fields do parts[i+2]=San(fields[i],maxF)end
+ local msg=tcat(parts,"~")
+ if#msg>250 and kind=="D"then
+  for _,idx in ipairs({25,17,3})do
+   if#msg<=250 then break end
+   local c=parts[idx]
+   if c and c~=""then local ex=#msg-250;parts[idx]=(ex>=#c)and""or OS.TruncUtf8(c,#c-ex);msg=tcat(parts,"~")end
+  end
+ end
+ return(#msg>250)and OS.TruncUtf8(msg,250)or msg
+end
+local function Prc(v)local rp=IsStr(v)and(v:match("^%s*(.-)%s*$")or"")or"";return(rp~=""and rp:find("^%d+$")~=nil)and OptNum(rp)or nil end
+local function NoticeChan(cStr,cBase)
+ if IsSec(cBase)and IsSec(cStr)then return""end
+ local c=Str(cBase,"");if c==""then c=StripChanPfx(cStr)end
+ return c:match("^%s*(.-)%s*$")or""
+end
+function OS.CreateWuberCompatBridge(cfg)
+ local CP,CL,LEG,ADDON=cfg.chanPrefix,cfg.chanPrefix:lower(),cfg.legacyChan,cfg.addonName
+ local MIN_P,USE_H=cfg.minPrice or 0,cfg.useHelper==true
+ local LIVE_K,KNOWN_K,ORD_K=cfg.liveDbKey,cfg.knownDbKey,cfg.orderDbKey
+ local PEER_ID,PRI=cfg.peerBridgeId,cfg.isPrimaryWhisperOwner==true
+ local Bridge={id=cfg.id,label=cfg.label,prefix=cfg.prefix or"WUBER",enabledDefault=true,readOnly=false,stats={rx=0,tx=0,dropped=0}}
+ local hostRef,stats=nil,Bridge.stats
+ local S={
+  wIdx=1,wLim=48,ordN=0,nxtJoin=0,sOrd=0,sJoinAt=0,ownEcho=0,otherAt=0,
+  lastWd=-1,lastWdR=-15,lastBc=-Q_QUIET,lastSX=-999,globWhQ=-999,liveWr=0,vPrune=0,mPrune=0,
+  lDone=false,dwN=0,hdN=0,ofN=0,vcN=0,
+  skip={},hSkip={},qPos={},voices={},qPeers={},ord={},dWire={},
+  heard={},gossip={},off={},wdDrv={},wdSent={},wdQ={},whQ={},
+ }
+ local function Enabled()return hostRef and hostRef.IsEnabled(Bridge.id)end
+ local function IsLocked()return S.lock and S.ch and ChanId(S.ch)>0 end
+ local function Drop()stats.dropped=stats.dropped+1 end
+ local function IsWuberLoaded()
+  local fn=(IsTbl(C_AddOns)and IsFn(C_AddOns.IsAddOnLoaded)and C_AddOns.IsAddOnLoaded)or(IsFn(IsAddOnLoaded)and IsAddOnLoaded)
+  if not fn then return false end
+  local ok,v=pcall(fn,ADDON)
+  return(ok and not IsSec(v)and v)and true or false
+ end
+ Bridge.IsConflictLoaded=IsWuberLoaded
+local function LeaveOld(o,nl)if o and o:lower()~=nl and not IsWuberLoaded()and IsFn(OS.LeaveChan)then OS.LeaveChan(o)end end
+function Bridge.ResetReachProofs()S.ownEcho,S.otherAt=0,0 end
+local function NextOrder()
+local sd,sq=StatDb(),ServerSeq()
+local cp=sq+120
+S.sOrd=min(cp,max(min(cp,S.sOrd),min(cp,floor(Num(sd[ORD_K],0))),sq-1)+1)
+sd[ORD_K]=S.sOrd
+return S.sOrd
+end
+local function AcceptOrder(sk,ro,isX)
+local ord=OptNum(ro);if ord==nil or ord<=0 then return true end
+ord=floor(ord);local sq,nw=ServerSeq(),Now()
+if ord>sq+86400 then return false end
+local pv=S.ord[sk]
+if pv and pv.ahead and(nw-pv.ts)>120 then S.ord[sk],pv,S.ordN=nil,nil,max(0,S.ordN-1)end
+if pv then
+if ord<pv.ord or(ord==pv.ord and pv.isX and not isX)then return false end
+else
+if S.ordN>=200 then
+local kp,oK,oT=0,nil,nil
+for k,v in pairs(S.ord)do
+if(nw-v.ts)>(v.ahead and 120 or 900)then S.ord[k]=nil
+else kp=kp+1;if not oT or v.ts<oT then oT,oK=v.ts,k end end
+end
+if kp>=200 and oK then S.ord[oK],kp=nil,kp-1 end
+S.ordN=kp
+end
+S.ordN=S.ordN+1
+end
+S.ord[sk]={ord=ord,ts=nw,isX=isX and true or false,ahead=ord>(sq+120)};return true
+end
+local function IsSkipped(low)local e=S.skip[low];if not e then return false end;if Now()>e then S.skip[low],S.hSkip[low]=nil,nil;return false end;return true end
+local function CurRuleset()
+ if IsFn(OS.DetectRuleset)then local dr=San(OS.DetectRuleset(),16);if dr~=""then return dr end end
+ local rs=San((OS.db and OS.db.driver and OS.db.driver.ruleset)or"",16)
+ if rs~=""then return rs end
+ if USE_H then
+  local root,sid=_G.WuberHelperData,IsFn(OS.ServerId)and OS.ServerId()or nil
+  if sid and not IsSec(root)and IsTbl(root)and not IsSec(root.servers)and IsTbl(root.servers)then
+   local sr=root.servers[sid]or root.servers[tostring(sid)]
+   if sr and not IsSec(sr)then rs=San(sr,16)end
+  end
+ end
+ return rs
+end
+local function RulesetCode(ruleset)
+ local raw=Str(ruleset,"");if raw==""then raw=CurRuleset()end
+ raw=San(raw,16);if raw==""then return""end
+ local up=raw:upper()
+ return RULESET_CODES[up]or(#up==1 and up:match("^[A-J]$")and up)or""
+end
+Bridge.RulesetCode=RulesetCode
+local function SlotName(idx,fac)
+ if type(idx)~="number"or idx<1 or idx>400 then return nil end
+ local f=fac or Fac();if f~="A"and f~="H"then return nil end
+ local r=floor((idx-1)/12)+1;if r>34 then return nil end
+ return CP..CHAN_WORDS[((idx-1)%12)+1]..f..(r==1 and""or tostring(r))
+end
+local function FindSlot(name)
+ local f=Fac();if f~="A"and f~="H"then return nil end
+ local w,fc,suf=Str(name,""):lower():match("^"..CL.."([a-z]+)([ha])(%d*)$")
+ local wi=(w and fc==f:lower())and CHAN_WIDX[w]or nil
+ local r=wi and((suf=="")and 1 or tonumber(suf))or nil
+ if not r or r<1 or r>34 or(suf~=""and r<2)then return nil end
+ local idx=(r-1)*12+wi
+ return(idx>=1 and idx<=400)and idx or nil
+end
+local function ExpandLimit(s)if type(s)=="number"and s>S.wLim and s<=400 then S.wLim=min(400,ceil(s/12)*12)end end
 local function FindJoinedSlot(chkSkip)
  local bI,bN=nil,nil
  ScanChanList(function(cid,nm,dis)
@@ -230,15 +262,8 @@ local function ChkFac(noR)
  end
 end
 local function WorldKey()local rs=CurRuleset();return(rs~=""and rs or"auto").."|"..(Fac()=="A"and"A"or"H")end
-local function LookupCI(t,key)
- if not IsTbl(t)or not IsStr(key)or key==""then return nil end
- if t[key]~=nil then return t[key]end
- local up=key:upper();if t[up]~=nil then return t[up]end
- local lw=key:lower()
- for k,v in pairs(t)do if IsStr(k)and k:lower()==lw then return v end end
- return nil
-end
 local function ReadHelperFacet()
+ if not USE_H then return nil,nil end
  local root=_G.WuberHelperData
  if IsSec(root)or not IsTbl(root)then return nil,nil end
  local f,rs=Fac(),CurRuleset();if f==""or rs==""then return root,nil end
@@ -261,7 +286,7 @@ local function ReadHelperHint()
 end
 local function ResolveStartSlot()
  if IsLocked()and not IsSkipped(S.ch:lower())then local idx=FindSlot(S.ch);if idx then ExpandLimit(idx);return idx,false end end
- local nowE,sIdx,sTs,sFresh,sMap=Epoch(),nil,0,false,OS.db and OS.db.stats and OS.db.stats.wuberLiveChannel
+ local nowE,sIdx,sTs,sFresh,sMap=Epoch(),nil,0,false,OS.db and OS.db.stats and OS.db.stats[LIVE_K]
  if IsTbl(sMap)then
   local e=sMap[WorldKey()]
   local idx=FindSlot(IsTbl(e)and e.name or(IsStr(e)and e or nil))
@@ -374,8 +399,8 @@ local function LockLiveChannel(hint)
  ExpandLimit(idx)
  local nowE,chg=Epoch(),(not S.lock)or(not S.ch)or(S.ch:lower()~=name:lower())or(S.slot~=idx)or S.manual
  if not chg and(nowE-S.liveWr)<60 and nowE>=S.liveWr then return end
- local sd=StatDb();if not IsTbl(sd.wuberLiveChannel)then sd.wuberLiveChannel={}end
- sd.wuberLiveChannel[WorldKey()],S.liveWr={name=name,slot=idx or 1,ts=nowE},nowE
+ local sd=StatDb();if not IsTbl(sd[LIVE_K])then sd[LIVE_K]={}end
+ sd[LIVE_K][WorldKey()],S.liveWr={name=name,slot=idx or 1,ts=nowE},nowE
  if not chg then return end
  S.ch,S.slot,S.lock,S.manual,S.vSlot,S.rSav,S.rEx,S.silent,S.awConf,S.qPeers=name,idx,true,false,nil,false,false,false,nil,{}
  if idx then S.wIdx=idx end
@@ -384,7 +409,7 @@ end
 local function JoinSlot(sIdx,isVoice)
  if WubBlk()or S.lDef or Fac()==""then return 0,nil,false end
  local name,oldC=SlotName(sIdx),S.ch;if not name then return 0,nil,false end
- if IsFn(OS.CancelPendingLeave)then OS.CancelPendingLeave("wuber*")end
+ if IsFn(OS.CancelPendingLeave)then OS.CancelPendingLeave(CL.."*")end
  ExpandLimit(sIdx);S.lastCh=name
  local cid,fresh,jerr=ChanId(name),false,nil
  if cid<=0 then
@@ -500,15 +525,17 @@ function Bridge.NeedsManualJoin()return S.manual and true or false end
 function Bridge.ReachFacts()
  local en=Enabled()and true or false
  local ch=en and Bridge.ActiveChannelName()or(S.ch or"")
- return{
+ local conf=en and(S.wubConf or IsWuberLoaded())and true or false
+ local rf={
   enabled=en,channel=ch,joined=(en and ch~=""and ChanId(ch)>0)and true or false,
   locked=en and S.lock and true or false,needsManualJoin=en and S.manual and true or false,
-  wuberConflict=en and(S.wubConf or IsWuberLoaded())and true or false,
-  channelCapHit=en and S.cap and true or false,loginDeferred=en and S.lDef and true or false,
+  addonConflict=conf,channelCapHit=en and S.cap and true or false,loginDeferred=en and S.lDef and true or false,
   loginSettled=S.lDone and true or false,lastOwnEchoAt=S.ownEcho,lastOtherHeardAt=S.otherAt,
  }
+ if Bridge.id=="wuber"then rf.wuberConflict=conf elseif Bridge.id=="wyft"then rf.wyftConflict=conf end
+ return rf
 end
-local function KnownDB()local d=StatDb();if not IsTbl(d.wuberKnownDrivers)then d.wuberKnownDrivers={}end;return d.wuberKnownDrivers end
+local function KnownDB()local d=StatDb();if not IsTbl(d[KNOWN_K])then d[KNOWN_K]={}end;return d[KNOWN_K]end
 local function PruneKnown()
  local known,nowE,now=KnownDB(),Epoch(),Now();PruneMaps(now)
  local arr={}
@@ -570,7 +597,7 @@ local function CollectHelperDrivers(tbl)
  end
 end
 local function SeedFromHelper()
- if S.whd then return end
+ if not USE_H or S.whd then return end
  local root,byF=ReadHelperFacet();if not root then return end
  local rs,f=CurRuleset(),Fac()
  if rs~=""and f~=""then
@@ -581,19 +608,6 @@ local function SeedFromHelper()
  end
  if byF and IsTbl(byF.drivers)then CollectHelperDrivers(byF.drivers)end
  if IsTbl(root.drivers)then CollectHelperDrivers(root.drivers)end
-end
-local function Encode(kind,fields)
- local parts,maxF={kind,tostring(OS.PROTO)},(kind=="S")and 64 or 48
- for i=1,#fields do parts[i+2]=San(fields[i],maxF)end
- local msg=tcat(parts,"~")
- if#msg>250 and kind=="D"then
-  for _,idx in ipairs({25,17,3})do
-   if#msg<=250 then break end
-   local c=parts[idx]
-   if c and c~=""then local ex=#msg-250;parts[idx]=(ex>=#c)and""or OS.TruncUtf8(c,#c-ex);msg=tcat(parts,"~")end
-  end
- end
- return(#msg>250)and OS.TruncUtf8(msg,250)or msg
 end
 local function OnInvalidChan(chName)
  if IsTest()or not Enabled()or not S.ch or(S.lock and ChanId(S.ch)>0)then return end
@@ -688,7 +702,7 @@ function Bridge:Init(host)hostRef=host;OS.RegisterPrefix(Bridge.prefix)end
 function Bridge:SetEnabled(on)
  if on then
   OS.RegisterPrefix(Bridge.prefix);S.tLog=ClearT(S.tLog)
-  if IsFn(OS.CancelPendingLeave)then OS.CancelPendingLeave("wuber*")end
+  if IsFn(OS.CancelPendingLeave)then OS.CancelPendingLeave(CL.."*")end
   local prev=S.ch;ResetWalkState();ChkFac(true);S.nxtJoin,S.bcast,S.cap=0,false,false
   if not IsTest()then
    if WubBlk()then S.lDef,S.lSet=false,false
@@ -742,9 +756,9 @@ function Bridge:BroadcastShift(shift)
  if not IsTbl(shift)then return false,"invalid"end
  if IsTest()then return true,"test_mode"end
  if WubBlk()then return false,"wuber_conflict"end
- if floor(Num(shift.price,0))<WUBER_MIN_PRICE then
+ if floor(Num(shift.price,0))<MIN_P then
   if S.bcast then S.bcast=false;SendChannel("X",CloseFields(shift.dest))end
-  return false,"price_below_wuber_min"
+  return false,"price_below_"..Bridge.id.."_min"
  end
  local ok,sent=SendChannel("D",Bridge.BuildBeaconFields(shift))
  if ok then S.bcast=true;if sent=="test_mode"or(type(sent)=="number"and sent>0)then S.lastBc=Now()end end
@@ -841,7 +855,7 @@ end
 local function ReplyWhisperQ(rawS,who)
  if OS.Driver.NoteRiderAsk then OS.Driver.NoteRiderAsk()end
  local sh=OS.Driver.GetShift()
- if floor(Num(sh.price,0))>=WUBER_MIN_PRICE then
+ if floor(Num(sh.price,0))>=MIN_P then
   local wk,nowT=Key(who),Now()
   for k,ts in pairs(S.whQ)do if(nowT-ts)>=60 then S.whQ[k]=nil end end
   if wk~=""and(nowT-(S.whQ[wk]or-999))>=10 and(nowT-S.globWhQ)>=2 then
@@ -850,7 +864,34 @@ local function ReplyWhisperQ(rawS,who)
  end
 end
 local function HitOth(ch,wN,act,now)S.peers=true;if ch=="CHANNEL"and not wN and act then local st=(S.otherAt<=0 or(now-S.otherAt)>300);S.otherAt=now;if st then EmitNet()end end end
-local function Prc(v)local rp=IsStr(v)and(v:match("^%s*(.-)%s*$")or"")or"";return(rp~=""and rp:find("^%d+$")~=nil)and OptNum(rp)or nil end
+local function OwnsNonChan(kind,id,sk)
+ local oth=hostRef and PEER_ID and hostRef.Get(PEER_ID)or nil
+ if kind=="R"or kind=="Q"then
+  if IsWuberLoaded()or(oth and IsFn(oth.IsConflictLoaded)and oth.IsConflictLoaded())then return false end
+ end
+ if not oth or not hostRef.IsEnabled(oth.id)then return true end
+ if kind=="A"or kind=="N"or kind=="P"or kind=="S"then
+  local act=OS.Rider and OS.Rider.active
+  return(act and act.adapterId==Bridge.id)and true or((act and act.adapterId==oth.id)and false or PRI)
+ elseif kind=="C"or kind=="L"or kind=="Y"then
+  local q=OS.Driver and OS.Driver.queue
+  if IsTbl(q)then for i=1,#q do if q[i]and q[i].id==id then return q[i].adapterId==Bridge.id end end end
+  return PRI
+ elseif kind=="R"or kind=="Q"then
+  if IsBcast()then
+   local pr=floor(Num(OS.Driver.GetShift().price,0))
+   if MIN_P>0 and pr<MIN_P then return false end
+   if not PRI and pr<10000 then return true end
+  end
+  if kind=="R"then
+   local mL,oR=S.ch~=nil and ChanId(S.ch)>0,IsFn(oth.ReachFacts)and oth.ReachFacts()or nil
+   local oL=oR and oR.joined
+   if mL~=oL then return mL and true or false end
+  end
+  return PRI
+ end
+ return(sk~=""and S.wdDrv[sk]and not PRI)and true or PRI
+end
 function Bridge.HandleMessage(message,dist,sender,chanName)
  if not Enabled()then return end
  ChkFac()
@@ -866,8 +907,13 @@ function Bridge.HandleMessage(message,dist,sender,chanName)
  if not okCh then Drop();return end
  local isSelf,sk=OS.IsSelf(rawS),Key(rawS)
  if ch=="CHANNEL"and IsSec(chanName)then Drop();return end
- local cleanCh=StripChanPfx(chanName);local isWNet=(cleanCh:lower()=="wubernet")
- if ch=="CHANNEL"and((chanName~=nil and cleanCh=="")or(cleanCh~=""and not isWNet and not FindSlot(cleanCh)))then Drop();return end
+ local cleanCh=StripChanPfx(chanName);local cLow=cleanCh:lower();local isWNet=(cLow==LEG)
+ if ch=="CHANNEL"and cleanCh==""and not PRI and PEER_ID and hostRef.IsEnabled(PEER_ID)then return end
+ if ch=="CHANNEL"and cleanCh~=""and not isWNet and not FindSlot(cleanCh)then
+  if(CL=="wuber"and cLow:sub(1,4)=="wyft")or(CL=="wyft"and cLow:sub(1,5)=="wuber")then return end
+  Drop();return
+ end
+ if ch~="CHANNEL"and not OwnsNonChan(kind,parts[3],sk)then return end
  if kind=="VG"then Drop();if isSelf or not IsBlocked(rawS,"any")then IncStat("ignoredVigProofs")end;return end
  local now,f=Now(),{};PruneMaps(now)
  for i=3,#parts do f[i-2]=parts[i]end
@@ -999,11 +1045,6 @@ local function ResumeDefWalk()
  S.defW=false;if S.lock or S.cap or WubBlk()then return end
  if S.ch and ChanId(S.ch)>0 then if not S.tEcho then ArmEchoWatch(S.ch,S.slot)end else JoinAndPing()end
 end
-local function NoticeChan(cStr,cBase)
- if IsSec(cBase)and IsSec(cStr)then return""end
- local c=Str(cBase,"");if c==""then c=StripChanPfx(cStr)end
- return c:match("^%s*(.-)%s*$")or""
-end
 local function FailSlot(idx,doLeave)
  local nm=SlotName(idx);if not nm then return end
  if S.pJoin and S.pJoin:lower()==nm:lower()then S.pJoin,S.tPJoin=nil,ClearT(S.tPJoin)end
@@ -1059,36 +1100,46 @@ local function HandleNoticeUser(_,nType,tgt,_,cStr,_,_,_,_,cBase)
   if S.slot==idx or(S.pJoin and nm and S.pJoin:lower()==nm:lower())then FailSlot(idx,true)end
  end
 end
-local function HandleSystemMsg(_,msg)
- if not hostRef or IsSec(msg)or IsTest()or not Enabled()then return end
- local s=Str(msg,"");if s==""then return end
- if IsFn(OS.IsChannelCapMessage)and OS.IsChannelCapMessage(s)then MarkCapHit();return end
- local miss=IsFn(OS.MatchPlayerNotFound)and OS.MatchPlayerNotFound(s)or nil;if not miss then return end
- local k=Key(miss);if k==""then return end
- local now=Now();PruneMaps(now);PutCap(S.off,"ofN",k,now+360,360,true,now);S.gossip[k],S.dWire[k]=nil,nil
- for i=#S.wdQ,1,-1 do if S.wdQ[i]and S.wdQ[i].key==k then trem(S.wdQ,i)end end
- hostRef.RemoveDriver("wuber",miss);if not hostRef.IsEnabled("native")then OS.Emit("DRIVER_UNREACHABLE",miss)end
+ local function HandleSystemMsg(_,msg)
+  if not hostRef or IsSec(msg)or IsTest()or not Enabled()then return end
+  local s=Str(msg,"");if s==""then return end
+  if IsFn(OS.IsChannelCapMessage)and OS.IsChannelCapMessage(s)then MarkCapHit();return end
+  local miss=IsFn(OS.MatchPlayerNotFound)and OS.MatchPlayerNotFound(s)or nil;if not miss then return end
+  local k=Key(miss);if k==""then return end
+  local now=Now();PruneMaps(now);PutCap(S.off,"ofN",k,now+360,360,true,now);S.gossip[k],S.dWire[k]=nil,nil
+  for i=#S.wdQ,1,-1 do if S.wdQ[i]and S.wdQ[i].key==k then trem(S.wdQ,i)end end
+  hostRef.RemoveDriver(Bridge.id,miss)
+  if not hostRef.IsEnabled("native")and(PRI or not(PEER_ID and hostRef.IsEnabled(PEER_ID)))then OS.Emit("DRIVER_UNREACHABLE",miss)end
+ end
+ OS.RegisterEvent("CHAT_MSG_ADDON",function(_,pfx,m,d,s,_,_,lid,ch)if not IsTest()and Str(pfx,"")==Bridge.prefix then Bridge.HandleMessage(m,d,s,OS.ResolveAddonChan(lid,ch))end end)
+ OS.RegisterEvent("CHAT_MSG_CHANNEL_NOTICE",HandleChannelNotice)
+ OS.RegisterEvent("CHAT_MSG_CHANNEL_NOTICE_USER",HandleNoticeUser)
+ OS.RegisterEvent("CHANNEL_PASSWORD_REQUEST",HandlePwdReq)
+ OS.RegisterEvent("CHAT_MSG_SYSTEM",HandleSystemMsg)
+ for _,ev in ipairs({"PLAYER_REGEN_ENABLED","ADDON_RESTRICTION_STATE_CHANGED","ZONE_CHANGED_NEW_AREA","PLAYER_ENTERING_WORLD"})do OS.RegisterEvent(ev,ResumeDefWalk)end
+ OS.RegisterEvent("LOADING_SCREEN_ENABLED",function()
+  S.inLoad,S.pEcho,S.pWalk=true,S.tEcho~=nil,(S.tWalk~=nil or S.tPJoin~=nil)
+  S.tEcho,S.tWalk,S.tPJoin,S.tConf=ClearT(S.tEcho),ClearT(S.tWalk),ClearT(S.tPJoin),ClearT(S.tConf)
+ end)
+ OS.RegisterEvent("LOADING_SCREEN_DISABLED",function()
+  S.inLoad=false;if IsTest()or not Enabled()then S.pEcho,S.pWalk=false,false;return end
+  local pe,pw=S.pEcho,S.pWalk;S.pEcho,S.pWalk=false,false
+  if not S.lock and not S.cap then if pe and S.ch and ChanId(S.ch)>0 then ArmEchoWatch(S.ch,S.slot)elseif pw then ScheduleNextWalk(false)end end
+  ResumeDefWalk()
+ end)
+ OS.RegisterEvent("PLAYER_LOGIN",function()
+  if IsTest()or not(OS.AdapterHost and OS.AdapterHost.IsEnabled(Bridge.id))then return end
+  ChkFac(true);if WubBlk()then return end
+  if IsLoginReady()then StartLoginJoin()
+  else S.lDef,S.lSet,S.lDone,S.tLog=true,false,false,ClearT(S.tLog);S.tLog=After(8,StartLoginJoin)end
+ end)
+ OS.AdapterHost.Register(Bridge)
+ return Bridge
 end
-OS.RegisterEvent("CHAT_MSG_ADDON",function(_,pfx,m,d,s,_,_,lid,ch)if not IsTest()and Str(pfx,"")==Bridge.prefix then Bridge.HandleMessage(m,d,s,OS.ResolveAddonChan(lid,ch))end end)
-OS.RegisterEvent("CHAT_MSG_CHANNEL_NOTICE",HandleChannelNotice)
-OS.RegisterEvent("CHAT_MSG_CHANNEL_NOTICE_USER",HandleNoticeUser)
-OS.RegisterEvent("CHANNEL_PASSWORD_REQUEST",HandlePwdReq)
-OS.RegisterEvent("CHAT_MSG_SYSTEM",HandleSystemMsg)
-for _,ev in ipairs({"PLAYER_REGEN_ENABLED","ADDON_RESTRICTION_STATE_CHANGED","ZONE_CHANGED_NEW_AREA","PLAYER_ENTERING_WORLD"})do OS.RegisterEvent(ev,ResumeDefWalk)end
-OS.RegisterEvent("LOADING_SCREEN_ENABLED",function()
- S.inLoad,S.pEcho,S.pWalk=true,S.tEcho~=nil,(S.tWalk~=nil or S.tPJoin~=nil)
- S.tEcho,S.tWalk,S.tPJoin,S.tConf=ClearT(S.tEcho),ClearT(S.tWalk),ClearT(S.tPJoin),ClearT(S.tConf)
-end)
-OS.RegisterEvent("LOADING_SCREEN_DISABLED",function()
- S.inLoad=false;if IsTest()or not Enabled()then S.pEcho,S.pWalk=false,false;return end
- local pe,pw=S.pEcho,S.pWalk;S.pEcho,S.pWalk=false,false
- if not S.lock and not S.cap then if pe and S.ch and ChanId(S.ch)>0 then ArmEchoWatch(S.ch,S.slot)elseif pw then ScheduleNextWalk(false)end end
- ResumeDefWalk()
-end)
-OS.RegisterEvent("PLAYER_LOGIN",function()
- if IsTest()or not(OS.AdapterHost and OS.AdapterHost.IsEnabled(Bridge.id))then return end
- ChkFac(true);if WubBlk()then return end
- if IsLoginReady()then StartLoginJoin()
- else S.lDef,S.lSet,S.lDone,S.tLog=true,false,false,ClearT(S.tLog);S.tLog=After(8,StartLoginJoin)end
-end)
-OS.AdapterHost.Register(Bridge)
+OS.CreateWuberCompatBridge({
+ id="wuber",label="Wuber Bridge (WUBER)",prefix="WUBER",
+ chanPrefix="Wuber",legacyChan="wubernet",addonName="Wuber",
+ minPrice=10000,useHelper=true,
+ liveDbKey="wuberLiveChannel",knownDbKey="wuberKnownDrivers",orderDbKey="wuberOrderLast",
+ peerBridgeId="wyft",isPrimaryWhisperOwner=true,
+})

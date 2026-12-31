@@ -61,7 +61,7 @@ local function PreserveSparse(dst,src)
  if nQ then dst.quickRide,dst.driverLevel=true,floor(Num(src.driverLevel,0))end
  if nM then dst.mapID,dst.x,dst.y=floor(Num(src.mapID,0)),sx,sy end
 end
-local PRIO={native=3,wuber=2,sumunion=1}
+local PRIO={native=4,wuber=3,wyft=2,sumunion=1}
 local function Prio(id)return PRIO[id]or 0 end
 local function CmpSrc(a,b)local pa,pb=Prio(a),Prio(b);if pa~=pb then return pa>pb end;return Str(a,"")<Str(b,"")end
 local function ShouldRep(e,c)
