@@ -825,7 +825,7 @@ if a.isQuickRide and rp>0 and(rawP==nil or rawP<0)then return end
 local ap=(rawP and rawP>=0)and min(999999999,floor(rawP))or 0
 local cap=(a.maxPrice~=nil)and _g(a.maxPrice)or rp
 local overFree=(a.freePromised and ap>0)
-if overFree or((cap>0 or a.isQuickRide or IsSu(a))and ap>cap)or(cap==0 and not a.isQuickRide and not IsSu(a)and ap>500000)then
+local isFr=a.isQuickRide or IsSu(a)or a.adapterId=="wyft";if overFree or((cap>0 or isFr)and ap>cap)or(cap==0 and not isFr and ap>500000)then
 _b("Warning: "..a.driver.." quoted "..FM(ap).." (higher than allowed). Request cancelled.")
 local wp,hs=_c(a),_a.pendingSummon
 SendCancelRec(a)
@@ -1110,7 +1110,9 @@ _k()
 if RDb().autoThank~=false and not a.thanked then
 local chat=_t.Get("chat")
 if chat and chat.SendWhisperSafe then
-local msg=OS.FormatTemplate(Str(RDb().thanksText,"Thanks for the summon!"),{driver=a.driver,dest=a.dest,price=FreeLbl(a)and FM(a.price,"Free")or a.price},180)
+local t=San(RDb().thanksText,180)
+local msg=OS.FormatTemplate(t~=""and t or OS.DEFAULTS.rider.thanksText,{driver=a.driver,dest=a.dest,price=FreeLbl(a)and FM(a.price,"Free")or a.price},180)
+if msg==""then msg=OS.DEFAULTS.rider.thanksText end
 if msg~=""and chat.SendWhisperSafe(a.rawDriver or a.driver,msg)then a.thanked=true end
 end
 end

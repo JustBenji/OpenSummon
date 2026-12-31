@@ -3,7 +3,7 @@ local D={}
 OS.Driver=D
 local floor,max,min,ceil=math.floor,math.max,math.min,math.ceil
 local _ca,tconcat=table.remove,table.concat
-local type,pcall,pairs,ipairs,tostring,_dq,next=type,pcall,pairs,ipairs,tostring,_dq,next
+local type,pcall,pairs,ipairs,tostring,_dq,next=type,pcall,pairs,ipairs,tostring,tonumber,next
 local Host,Places,Str,Num,San,FM,Tr=OS.AdapterHost,OS.Places,OS.Str,OS.Num,OS.Sanitize,OS.FormatMoney,OS.TruncUtf8
 local Key,Clean,Full,IsSec,EnsureDB,RegEv=OS.Key,OS.CleanName,OS.FullName,OS.IsSecret,OS.EnsureDB,OS.RegisterEvent
 local function IsFn(f)return type(f)=="function"end
@@ -803,7 +803,7 @@ elseif not wf.enabled and not yf.enabled and not nf.enabled and not sf.enabled t
 elseif(wf.enabled and wf.channelCapHit)or(yf.enabled and yf.channelCapHit)or(nf.enabled and nf.channelCapHit)or(sf.enabled and sf.channelCapHit)then level,summary,fixText="bad","Channels full","Leave an unused channel (/leave <name>)."
 elseif seats<=0 then level,summary,fixText="bad","Group full","Free a seat or change Seats Mode in Settings."
 elseif(_ax()or _at())and not _af(false)then level,summary,fixText="warn","Not leader","Ask party leader for lead or assist."
-elseif wf.enabled and not priceOk then level,summary,fixText="bad","Price < 1g","Raise price to 1g+ for Wuber visibility."
+elseif wf.enabled and not wf.wuberConflict and not priceOk then level,summary,fixText="bad","Price < 1g","Raise price to 1g+ for Wuber visibility."
 elseif(wf.enabled and wf.loginDeferred)or(yf.enabled and yf.loginDeferred)or(nf.enabled and nf.loginDeferred)or(sf.enabled and sf.loginDeferred)then level,summary,fixText="check","Joining...","Waiting for default chat channels."
 elseif wf.enabled and wf.wuberConflict then level,summary,fixText=netLvl,"Wuber conflict","Disable Wuber addon in AddOns and /reload."
 elseif wf.enabled and(wf.needsManualJoin or not wf.joined)then level,summary,fixText=CJ(wf,"Wuber",isA and"WuberRideA"or"WuberRideH")
@@ -855,13 +855,15 @@ uninv="/uninvite "..tgt
 end
 local wPfx=(tgt~="")and("/w "..tgt.." ")or""
 local avail=max(0,255-#_eg-((uninv~=""and(#uninv+1)or 0)+#wPfx))
-local thanks=(wPfx~=""and avail>0)and OS.FormatTemplate(Str(dCfg.thanksText,"Thanks for riding with OpenSummons!"),{
+local t=San(dCfg.thanksText,180)
+local thanks=(wPfx~=""and avail>0)and OS.FormatTemplate(t~=""and t or OS.DEFAULTS.driver.thanksText,{
 rider=e.rider,driver=OS.PlayerName(),dest=shiftDest,price=_do(e)and FM(e.price,"Free")or(e.price or 0),
 },avail)or""
+if thanks==""and wPfx~=""and avail>0 then thanks=Tr(OS.DEFAULTS.driver.thanksText,avail)end
 local lines={}
 if thanks~=""then lines[#lines+1]=wPfx..thanks end
 if uninv~=""then lines[#lines+1]=uninv end
-return(#lines>0)and(_eg..tconcat(lines,"\n"))or""
+local r=(#lines>0)and(_eg..tconcat(lines,"\n"))or"";return#r>255 and Tr(r,255)or r
 end
 if paidE then
 return Plan("thanks","Thank "..Tr(paidE.rider,20).." & Finish","Click: whispers thanks & finishes ride",_cj(paidE),paidE.id)

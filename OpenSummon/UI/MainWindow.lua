@@ -5,1048 +5,1201 @@ selectedReqId=nil,selectedDriverKey=nil,blockRoleIdx=1,castButtonDirty=false,
 hadActiveRide=false,lastReachTick=0,listHovering=false,listDirty=false,
 }
 OS.MainWindow=UI
-local MAX_DRIVER_ROWS,MAX_QUEUE_ROWS,MAX_NET_ROWS,MAX_CREW_ROWS,MAX_BLOCK_ROWS,MAX_CONN_ROWS=10,3,8,3,9,15
-local SUMMON_SPELL_ID=698
-local RULESETS={"","EU-PvE","EU-PvP","EU-RP","EU-RP-PvP","EU-HC","US-PvE","US-PvP","US-RP","US-RP-PvP","US-HC"}
-local BLOCK_ROLES,SEATS_MODES={"both","driver","rider"},{"auto","raid","manual"}
-local Theme=OS.UITheme
-local PAL,PaintBox,BtnStyle=Theme.PALETTE,Theme.PaintBackdrop,Theme.ApplyButtonStyle
-local QUEUE_NORM_BORDER={0.220,0.741,0.973,0.7}
-local FHS,FDS,FNL,FH,FN,FNS,BDT="GameFontHighlightSmall","GameFontDisableSmall","GameFontNormalLarge","GameFontHighlight","GameFontNormal","GameFontNormalSmall","BackdropTemplate"
+local R,N,aC,ax,U,af=10,3,8,3,9,15
+local am=698
+local an={"","EU-PvE","EU-PvP","EU-RP","EU-RP-PvP","EU-HC","US-PvE","US-PvP","US-RP","US-RP-PvP","US-HC"}
+local as,V={"both","driver","rider"},{"auto","raid","manual"}
+local A=OS.UITheme
+local Z,ao,C=A.PALETTE,A.PaintBackdrop,A.ApplyButtonStyle
+local aD={0.220,0.741,0.973,0.7}
+local T,aH,bz,FH,FN,bZ,aR="GameFontHighlightSmall","GameFontDisableSmall","GameFontNormalLarge","GameFontHighlight","GameFontNormal","GameFontNormalSmall","BackdropTemplate"
 local TL,TR,BL,BR,LT,RT,CT,TP,BM="TOPLEFT","TOPRIGHT","BOTTOMLEFT","BOTTOMRIGHT","LEFT","RIGHT","CENTER","TOP","BOTTOM"
-local floor,max,min,tconcat=math.floor,math.max,math.min,table.concat
-local Host,Drv,Rdr,Blk,Str,Num,San,FM,Tr=OS.AdapterHost,OS.Driver,OS.Rider,OS.Block,OS.Str,OS.Num,OS.Sanitize,OS.FormatMoney,OS.TruncUtf8
-local IsSec,EnsureDB,RegEv=OS.IsSecret,OS.EnsureDB,OS.RegisterEvent
-local function IsFn(f)return type(f)=="function"end
-local function IsTbl(t)return type(t)=="table"end
-local function IsStr(s)return type(s)=="string"end
-local function Print(s)OS.Print(s)end
-local function InCbt()return OS.InCombat()end
-local function IsRes()return OS.IsRestricted()end
-local function IsTM()return OS.IsTestMode()end
-local function DDb()return OS.db and OS.db.driver end
-local function QBM()return OS.QuickBookMenu end
-local function MkFS(p,f)return p:CreateFontString(nil,"OVERLAY",f or FHS)end
-local function Sh(f,on)if not f then return end;if on then if not f:IsShown()then f:Show()end else if f:IsShown()then f:Hide()end end end
-local function FSh()return UI.frame and UI.frame:IsShown()end
-local function SetDim(b,d)if Theme.SetSummonButtonDim then Theme.SetSummonButtonDim(b,d)end end
-local function SetAttn(b,on)if Theme.SetButtonAttention then Theme.SetButtonAttention(b,on)end end
-local function P1(f,a,r,x,y)f:SetPoint(a,r,a,x or 0,y or 0);return f end
+local Q,aS,a9,aT=math.floor,math.max,math.min,table.concat
+local G,g,M,bm,O,aI,ba,FM,Tr=OS.AdapterHost,OS.Driver,OS.Rider,OS.Block,OS.Str,OS.Num,OS.Sanitize,OS.FormatMoney,OS.TruncUtf8
+local aN,z,aU=OS.IsSecret,OS.EnsureDB,OS.RegisterEvent
+local function E(f)return type(f)=="function"end
+local function ag(t)return type(t)=="table"end
+local function aV(s)return type(s)=="string"end
+local function B(s)OS.Print(s)end
+local function aj()return OS.InCombat()end
+local function aE()return OS.IsRestricted()end
+local function aY()return OS.IsTestMode()end
+local function L()return OS.db and OS.db.driver end
+local function ap()return OS.QuickBookMenu end
+local function aJ(p,f)return p:CreateFontString(nil,"OVERLAY",f or T)end
+local function Sh(f,a)if not f then return end;if a then if not f:IsShown()then f:Show()end else if f:IsShown()then f:Hide()end end end
+local function ad()return UI.frame and UI.frame:IsShown()end
+local function aK(b,d)if A.SetSummonButtonDim then A.SetSummonButtonDim(b,d)end end
+local function W(b,a)if A.SetButtonAttention then A.SetButtonAttention(b,a)end end
+local function J(f,a,r,x,y)f:SetPoint(a,r,a,x or 0,y or 0);return f end
 local function P2(f,a,r,b,x,y)f:SetPoint(a,r,b,x or 0,y or 0);return f end
-local function SafeNum(f,m)if not f or not IsFn(f[m])then return nil end;local ok,v=pcall(f[m],f);return ok and OS.OptNum(v)or nil end
-local function QrTip()return(DDb()and DDb().autoInvite==false)and"Auto-invite must be enabled"or"Opt in to the Quick Ride pool (Free or 10s - 2g)."end
-local function UpQr(btn,onL,offL)
-if not btn then return end
-local can=OS.IsQuickRideEligible()and not(DDb()and DDb().autoInvite==false)
-local on=can and DDb()and DDb().acceptQuickRides==true
-local chg=(btn._osLastCanQr~=can);btn._osLastCanQr=can
-if btn.SetEnabled then btn:SetEnabled(can)end
-btn.text:SetText(on and onL or offL);BtnStyle(btn,on and"gold"or"subtle",chg)
+local function aL(f,m)if not f or not E(f[m])then return nil end;local a,v=pcall(f[m],f);return a and OS.OptNum(v)or nil end
+local function bG()return(L()and L().autoInvite==false)and"Auto-invite must be enabled"or"Opt in to the Quick Ride pool (Free or 10s - 2g)."end
+local function bu(a,d,e)
+if not a then return end
+local b=OS.IsQuickRideEligible()and not(L()and L().autoInvite==false)
+local c=b and L()and L().acceptQuickRides==true
+local f=(a._osLastCanQr~=b);a._osLastCanQr=b
+if a.SetEnabled then a:SetEnabled(b)end
+a.text:SetText(c and d or e);C(a,c and"gold"or"subtle",f)
 end
-local function SetSB(sb,st,lbls,acc,cap)
-if not sb or not sb.SetState then return end
-local c=cap or""
-if sb.currentStep==st and sb.accent==acc and sb._osLastStep==st and sb._osLastAccent==acc and sb._osLastCaption==c and sb._osLastLabels==lbls then return end
-sb._osLastStep,sb._osLastAccent,sb._osLastCaption,sb._osLastLabels=st,acc,c,lbls;sb:SetState(st,lbls,acc,cap)
+local function a4(a,d,f,e,b)
+if not a or not a.SetState then return end
+local c=b or""
+if a.currentStep==d and a.accent==e and a._osLastStep==d and a._osLastAccent==e and a._osLastCaption==c and a._osLastLabels==f then return end
+a._osLastStep,a._osLastAccent,a._osLastCaption,a._osLastLabels=d,e,c,f;a:SetState(d,f,e,b)
 end
-local function RunPlan()
-local p=Rdr.NextButtonPlan()
-if p.kind=="summon"then Rdr.AcceptPendingSummon()elseif p.kind=="invite"then Rdr.AcceptPendingInvite()
-elseif p.kind=="trade"then Rdr.OpenTradeWithDriver()elseif p.kind=="thanks"then Rdr.ThankAndLeave()end
+local function bb()
+local p=M.NextButtonPlan()
+if p.kind=="summon"then M.AcceptPendingSummon()elseif p.kind=="invite"then M.AcceptPendingInvite()
+elseif p.kind=="trade"then M.OpenTradeWithDriver()elseif p.kind=="thanks"then M.ThankAndLeave()end
 end
-local function StopDrag(self)if self and self.StopMovingOrSizing then pcall(self.StopMovingOrSizing,self)end end
-local function HookHide(f,fn)if f.HookScript then f:HookScript("OnHide",fn)else f:SetScript("OnHide",fn)end end
-local function SetCta(rb,pl,bt,bs,dm)
-UI.lastRidePlan=pl;local t,s=bt or"",bs or""
-if rb._osLastTitle~=t then rb._osLastTitle=t;rb.text:SetText(t)end
-if rb.sub and rb._osLastSub~=s then rb._osLastSub=s;rb.sub:SetText(s)end
-SetDim(rb,dm and true or false)
+local function aO(self)if self and self.StopMovingOrSizing then pcall(self.StopMovingOrSizing,self)end end
+local function aA(f,a)if f.HookScript then f:HookScript("OnHide",a)else f:SetScript("OnHide",a)end end
+local function aB(a,b,c,d,e)
+UI.lastRidePlan=b;local t,s=c or"",d or""
+if a._osLastTitle~=t then a._osLastTitle=t;a.text:SetText(t)end
+if a.sub and a._osLastSub~=s then a._osLastSub=s;a.sub:SetText(s)end
+aK(a,e and true or false)
 end
-local BuildCast
-local function HasFoc(box)if not box or not IsFn(box.HasFocus)then return false end;local ok,f=pcall(box.HasFocus,box);return ok and not IsSec(f)and f and true or false end
-local function MkL(p,txt,fo,x,y,a)local fs=MkFS(p,fo or FHS);P1(fs,a or TL,p,x,y);fs:SetText(txt or"");return fs end
-local function MkCl(p,txt,fo,lx,ty,rT,rA,rx)
-local fs=MkFS(p,fo or FHS)
-if ty~=nil then P1(fs,TL,p,lx or 8,ty);P2(fs,TR,rT or p,rT and(rA or TL)or TR,rx or-8,rT and 0 or ty)
-else P1(fs,LT,p,lx or 8,0);P2(fs,RT,rT or p,rT and(rA or LT)or RT,rx or-8,0)end
-if fs.SetWordWrap then fs:SetWordWrap(false)end;if fs.SetJustifyH then fs:SetJustifyH(LT)end
-fs:SetText(txt or"");return fs
+local at
+local function aa(a)if not a or not E(a.HasFocus)then return false end;local b,f=pcall(a.HasFocus,a);return b and not aN(f)and f and true or false end
+local function ah(p,b,d,x,y,a)local c=aJ(p,d or T);J(c,a or TL,p,x,y);c:SetText(b or"");return c end
+local function H(p,c,i,e,d,b,f,h)
+local a=aJ(p,i or T)
+if d~=nil then J(a,TL,p,e or 8,d);P2(a,TR,b or p,b and(f or TL)or TR,h or-8,b and 0 or d)
+else J(a,LT,p,e or 8,0);P2(a,RT,b or p,b and(f or LT)or RT,h or-8,0)end
+if a.SetWordWrap then a:SetWordWrap(false)end;if a.SetJustifyH then a:SetJustifyH(LT)end
+a:SetText(c or"");return a
 end
-local function MkCd(p,w,h,x,y,bg,bd)local c=CreateFrame("Frame",nil,p,BDT);c:SetSize(w,h);P1(c,TL,p,x,y);PaintBox(c,bg or PAL.cardBg,bd or PAL.stoneBorder);return c end
-local function Tip(w,tt,tb)
+local function aq(p,w,h,x,y,a,b)local c=CreateFrame("Frame",nil,p,aR);c:SetSize(w,h);J(c,TL,p,x,y);ao(c,a or Z.cardBg,b or Z.stoneBorder);return c end
+local function bA(w,a,c)
 if not w then return end
-w._osTipTitle,w._osTipBody=tt,tb
+w._osTipTitle,w._osTipBody=a,c
 w:SetScript("OnEnter",function(self)
-Theme.SetButtonHover(self,true)
+A.SetButtonHover(self,true)
 if not GameTooltip or not self._osTipTitle then return end
-local t=IsFn(self._osTipTitle)and self._osTipTitle(self)or self._osTipTitle
-local b=IsFn(self._osTipBody)and self._osTipBody(self)or self._osTipBody
+local t=E(self._osTipTitle)and self._osTipTitle(self)or self._osTipTitle
+local b=E(self._osTipBody)and self._osTipBody(self)or self._osTipBody
 if not t or t==""then return end
 GameTooltip:SetOwner(self,"ANCHOR_TOP");GameTooltip:AddLine(t,0.753,0.518,0.988)
 if b and b~=""then GameTooltip:AddLine(b,0.85,0.88,0.94,true)end;GameTooltip:Show()
 end)
-w:SetScript("OnLeave",function(self)Theme.SetButtonHover(self,false);if GameTooltip then GameTooltip:Hide()end end)
+w:SetScript("OnLeave",function(self)A.SetButtonHover(self,false);if GameTooltip then GameTooltip:Hide()end end)
 w:SetScript("OnHide",function(self)
-Theme.SetButtonHover(self,false)
-if GameTooltip and IsFn(GameTooltip.IsOwned)then local ok,o=pcall(GameTooltip.IsOwned,GameTooltip,self);if ok and not IsSec(o)and o then GameTooltip:Hide()end end
+A.SetButtonHover(self,false)
+if GameTooltip and E(GameTooltip.IsOwned)then local b,o=pcall(GameTooltip.IsOwned,GameTooltip,self);if b and not aN(o)and o then GameTooltip:Hide()end end
 end)
 end
-local function MkB(p,lbl,w,h,onC,var,tt,tb)
-local b=CreateFrame("Button",nil,p,var=="tab"and nil or BDT);b:SetSize(w,h)
-local fs=MkFS(b,FHS);fs:SetPoint(CT,0,0);fs:SetText(lbl);b.text=fs
-if onC then b:SetScript("OnClick",onC)end;Tip(b,tt or lbl,tb)
-if var=="tab"then Theme.ApplyTab(b,false)else BtnStyle(b,var or"default")end;return b
+local function I(p,c,w,h,d,a,f,i)
+local b=CreateFrame("Button",nil,p,a=="tab"and nil or aR);b:SetSize(w,h)
+local e=aJ(b,T);e:SetPoint(CT,0,0);e:SetText(c);b.text=e
+if d then b:SetScript("OnClick",d)end;bA(b,f or c,i)
+if a=="tab"then A.ApplyTab(b,false)else C(b,a or"default")end;return b
 end
-local function MkBx(p,w,h,onC)
-local b=CreateFrame("EditBox",nil,p,BDT);b:SetSize(w,h);b:SetAutoFocus(false)
+local function ai(p,w,h,a)
+local b=CreateFrame("EditBox",nil,p,aR);b:SetSize(w,h);b:SetAutoFocus(false)
 if b.SetFontObject then b:SetFontObject("ChatFontNormal")end;if b.SetTextInsets then b:SetTextInsets(6,6,2,2)end
-PaintBox(b,PAL.inputBg,PAL.stoneBorder)
-b:SetScript("OnEscapePressed",function(self)if self.ClearFocus then self:ClearFocus()end end)
-if onC then b:SetScript("OnEnterPressed",function(self)if self.ClearFocus then self:ClearFocus()end;onC(self)end);b:SetScript("OnEditFocusLost",function(self)onC(self)end)end
+ao(b,Z.inputBg,Z.stoneBorder)
+local function c(s)if s.ClearFocus then s:ClearFocus()end end;b:SetScript("OnEscapePressed",function(s)s._osEsc=true;c(s);s._osEsc=nil;if a and UI.RefreshSettings then UI.RefreshSettings()end end)
+if a then local d;b:SetScript("OnEnterPressed",function(s)d=false;c(s);if not d then a(s)end end);b:SetScript("OnEditFocusLost",function(s)if s._osEsc then s._osEsc=nil;return end;d=true;a(s)end)end
 return b
 end
-local SINGLE_BADGE={native="[|cff38bdf8OS|r]",wuber="[|cffa855f7W|r]",wyft="[|cff2dd4bfWY|r]",sumunion="[|cff34d399U|r]",chat="[|cff94a3b8Chat|r]",whisper="[|cff94a3b8Whisp|r]"}
-local BADGE_TAG={native="|cff38bdf8OS|r",wuber="|cffa855f7W|r",wyft="|cff2dd4bfWY|r",sumunion="|cff34d399U|r",chat="|cff94a3b8Chat|r",whisper="|cff94a3b8Whisp|r"}
-local function SourceBadge(d)
-local srcs=d.sources
-if not srcs then return SINGLE_BADGE[d.adapterId]or(d.adapterId and("["..d.adapterId.."]")or"[?]")end
-local n=#srcs
-if n==1 then local id=srcs[1];return SINGLE_BADGE[id]or("["..id.."]")end
+local ac={native="[|cff38bdf8OS|r]",wuber="[|cffa855f7W|r]",wyft="[|cff2dd4bfWY|r]",sumunion="[|cff34d399U|r]",chat="[|cff94a3b8Chat|r]",whisper="[|cff94a3b8Whisp|r]"}
+local bn={native="|cff38bdf8OS|r",wuber="|cffa855f7W|r",wyft="|cff2dd4bfWY|r",sumunion="|cff34d399U|r",chat="|cff94a3b8Chat|r",whisper="|cff94a3b8Whisp|r"}
+local function a5(d)
+local a=d.sources
+if not a then return ac[d.adapterId]or(d.adapterId and("["..d.adapterId.."]")or"[?]")end
+local n=#a
+if n==1 then local c=a[1];return ac[c]or("["..c.."]")end
 if n==0 then return"[?]"end
-local tags={}
-for i=1,n do local id=srcs[i];tags[i]=BADGE_TAG[id]or id end
-return"["..tconcat(tags,"+").."]"
+local b={}
+for i=1,n do local c=a[i];b[i]=bn[c]or c end
+return"["..aT(b,"+").."]"
 end
-local function StateColor(st)
-if st=="open"then return"|cff34d399available|r"
-elseif st=="busy"then return"|cfff59e0bbusy|r"
-elseif st=="paused"then return"|cfffb7185paused|r"end
-return"|cff94a3b8"..Str(st,"?").."|r"
+local function bc(a)
+if a=="open"then return"|cff34d399available|r"
+elseif a=="busy"then return"|cfff59e0bbusy|r"
+elseif a=="paused"then return"|cfffb7185paused|r"end
+return"|cff94a3b8"..O(a,"?").."|r"
 end
-local function WaitMMSS(secs)
-local s=max(0,floor(Num(secs,0)))
-return string.format("Wait %02d:%02d",floor(s/60),s%60)
+local function aZ(a)
+local s=aS(0,Q(aI(a,0)))
+return string.format("Wait %02d:%02d",Q(s/60),s%60)
 end
-local cachedSummonSpellName
-local function SummonSpellName()
-if cachedSummonSpellName then return cachedSummonSpellName end
-local fn=(IsTbl(C_Spell)and IsFn(C_Spell.GetSpellName))and C_Spell.GetSpellName or(IsFn(GetSpellInfo)and GetSpellInfo or nil)
-if fn then
-local ok,nm=pcall(fn,SUMMON_SPELL_ID)
-if ok and not IsSec(nm)and IsStr(nm)and nm~=""then cachedSummonSpellName=San(nm,48);return cachedSummonSpellName end
+local F
+local function aP()
+if F then return F end
+local a=(ag(C_Spell)and E(C_Spell.GetSpellName))and C_Spell.GetSpellName or(E(GetSpellInfo)and GetSpellInfo or nil)
+if a then
+local c,b=pcall(a,am)
+if c and not aN(b)and aV(b)and b~=""then F=ba(b,48);return F end
 end
 return"Ritual of Summoning"
 end
-local function BoolCall(fn)
-if not IsFn(fn)then return false end
-local ok,v=pcall(fn)
-return ok and not IsSec(v)and v and true or false
+local function a0(a)
+if not E(a)then return false end
+local b,v=pcall(a)
+return b and not aN(v)and v and true or false
 end
-local function FindQueueEntry(reqId)
-local q=Drv and Drv.queue
-if not reqId or not IsTbl(q)then return nil end
-for i=1,#q do if q[i].id==reqId then return q[i]end end
+local function P(a)
+local q=g and g.queue
+if not a or not ag(q)then return nil end
+for i=1,#q do if q[i].id==a then return q[i]end end
 return nil
 end
-function UI.BuildSummonMacro(entry)
-local lines={"/stopmacro [combat]"}
-if BoolCall(IsMounted)then lines[#lines+1]="/dismount"end
-if entry then
-local unit=Drv and Drv.FindUnitToken and Drv.FindUnitToken(entry.rawRider or entry.rider)or nil
-if unit then lines[#lines+1]="/target [@"..unit.."]"
+function UI.BuildSummonMacro(a)
+local b={"/stopmacro [combat]"}
+if a0(IsMounted)then b[#b+1]="/dismount"end
+if a then
+local d=g and g.FindUnitToken and g.FindUnitToken(a.rawRider or a.rider)or nil
+if d then b[#b+1]="/target [@"..d.."]"
 else
-local clean=San(entry.rider or"",48):gsub("[%[%];]","")
-if clean~=""then lines[#lines+1]="/targetexact "..clean end
+local e=ba(a.rider or"",48):gsub("[%[%];]","")
+if e~=""then b[#b+1]="/targetexact "..e end
 end
 end
-lines[#lines+1]="/cast "..SummonSpellName()
-local base=tconcat(lines,"\n")
-if entry and DDb()and DDb().partyCallout then
-local dCfg=OS.db.driver
-local tpl=Str(dCfg.partyText,"")
-if tpl~=""then
-local msg=OS.FormatTemplate(tpl,{
-rider=entry.rider,driver=OS.PlayerName(),dest=Str(dCfg.dest,""),
-price=(entry.isQuickRide or entry.adapterId=="sumunion")and FM(entry.price,"Free")or(entry.price or floor(Num(dCfg.price,0))),
+b[#b+1]="/cast "..aP()
+local c=aT(b,"\n")
+if a and L()and L().partyCallout then
+local d=OS.db.driver
+local e=O(d.partyText,"")
+if e~=""then
+local f=OS.FormatTemplate(e,{
+rider=a.rider,driver=OS.PlayerName(),dest=O(d.dest,""),
+price=(a.isQuickRide or a.adapterId=="sumunion"or a.adapterId=="wyft")and FM(a.price,"Free")or(a.price or Q(aI(d.price,0))),
 })
-local ch=BoolCall(IsInRaid)and"/ra "or"/p "
-local avail=255-#base-(#ch+1)
-if msg~=""and avail>0 then
-local trimmed=Tr(msg,avail)
-if trimmed~=""then base=base.."\n"..ch..trimmed end
+local h=a0(IsInRaid)and"/ra "or"/p "
+local i=255-#c-(#h+1)
+if f~=""and i>0 then
+local j=Tr(f,i)
+if j~=""then c=c.."\n"..h..j end
 end
 end
 end
-return#base>255 and Tr(base,255)or base
+return#c>255 and Tr(c,255)or c
 end
-local function UpAd()
-local mh=UI.miniHud;if not mh or not mh.postAdBtn then return end
-local c=Host.Get("chat");local cd=(c and c.ServicesCooldownRemaining)and c.ServicesCooldownRemaining()or 0
-local t=cd>0 and WaitMMSS(cd)or"Post Ad";if mh.postAdBtn._osLastTxt~=t then mh.postAdBtn._osLastTxt=t;mh.postAdBtn.text:SetText(t)end
+local function bM()
+local a=UI.miniHud;if not a or not a.postAdBtn then return end
+local c=G.Get("chat");local b=(c and c.ServicesCooldownRemaining)and c.ServicesCooldownRemaining()or 0
+local t=b>0 and aZ(b)or"Post Ad";if a.postAdBtn._osLastTxt~=t then a.postAdBtn._osLastTxt=t;a.postAdBtn.text:SetText(t)end
 end
-local function UpReach()
-local mh=UI.miniHud;if not mh or not mh.reachBtn or not OS.Driver or not Drv.ReachabilityStatus then return end
-local rs=Drv.ReachabilityStatus()
-mh.lastReachSummary,mh.lastReachFix=rs.summary or"Checking",rs.fixText or"Open live reachability & network diagnostics."
-mh.reachBtn.text:SetText((rs.level=="ok")and"Visible"or((rs.level=="bad")and"Fix"or"Check"))
-BtnStyle(mh.reachBtn,(rs.level=="ok")and"success"or((rs.level=="bad")and"danger"or"default"))
+local function bf()
+local a=UI.miniHud;if not a or not a.reachBtn or not OS.Driver or not g.ReachabilityStatus then return end
+local b=g.ReachabilityStatus()
+a.lastReachSummary,a.lastReachFix=b.summary or"Checking",b.fixText or"Open live reachability & network diagnostics."
+a.reachBtn.text:SetText((b.level=="ok")and"Visible"or((b.level=="bad")and"Fix"or"Check"))
+C(a.reachBtn,(b.level=="ok")and"success"or((b.level=="bad")and"danger"or"default"))
 end
-local function PosQD(mh,h)
-local dr=mh and mh.queueDrawer;if not dr then return end;dr:ClearAllPoints()
-local b=SafeNum(mh,"GetBottom")
+local function cA(a,h)
+local c=a and a.queueDrawer;if not c then return end;c:ClearAllPoints()
+local b=aL(a,"GetBottom")
 if b and b<(h+12)then
-local l,sw=SafeNum(mh,"GetLeft"),SafeNum(UIParent,"GetWidth")or 1024
-if l and(l+416)>(sw-428)and l>=420 then P2(dr,TR,mh,TL,-4,0)else P2(dr,TL,mh,TR,4,0)end
-else P2(dr,TP,mh,BM,0,-4)end
+local l,d=aL(a,"GetLeft"),aL(UIParent,"GetWidth")or 1024
+if l and(l+416)>(d-428)and l>=420 then P2(c,TR,a,TL,-4,0)else P2(c,TL,a,TR,4,0)end
+else P2(c,TP,a,BM,0,-4)end
 end
-local function OnQBtnClick(self)
+local function av(self)
 local a,r=self._qAction,self._qRow;if not(a and r and r.reqId)then return end
-local D,rid=OS.Driver,r.reqId
-if a=="accept"then D.AcceptById(rid)elseif a=="decline"then D.Decline(rid,"busy")elseif a=="invite"then D.OnInviteClicked(rid)
-elseif a=="paid"then D.MarkPaid(rid)elseif a=="trade"then D.OpenTradeWith(rid)elseif a=="done"then D.MarkDone(rid)elseif a=="kick"then D.KickRider(rid)
-elseif a=="whisper"then local c=Host.Get("chat");if c and c.OpenWhisper then c.OpenWhisper(r.rawR,r.dest)end
+local D,b=OS.Driver,r.reqId
+if a=="accept"then D.AcceptById(b)elseif a=="decline"then D.Decline(b,"busy")elseif a=="invite"then D.OnInviteClicked(b)
+elseif a=="paid"then D.MarkPaid(b)elseif a=="trade"then D.OpenTradeWith(b)elseif a=="done"then D.MarkDone(b)elseif a=="kick"then D.KickRider(b)
+elseif a=="whisper"then local c=G.Get("chat");if c and c.OpenWhisper then c.OpenWhisper(r.rawR,r.dest)end
 elseif a=="block"then
-local e,rawR,isC=FindQueueEntry(rid),r.rawR,false;local ck,cr=OS.Key(rawR),DDb()and DDb().crew
-if IsTbl(cr)then for i=1,#cr do if OS.Key(cr[i])==ck then isC=true;break end end end
-if e and ck~=""and ck~=OS.Key(OS.PlayerName())and not isC then D.Decline(rid,"blocked")end;Blk.Add(rawR,"rider","","queue_row")
+local e,f,h=P(b),r.rawR,false;local c,d=OS.Key(f),L()and L().crew
+if ag(d)then for i=1,#d do if OS.Key(d[i])==c then h=true;break end end end
+if e and c~=""and c~=OS.Key(OS.PlayerName())and not h then D.Decline(b,"blocked")end;bm.Add(f,"rider","","queue_row")
 end
 end
-local function SetQBtn(b,l,v,t,ak)if b._osLastLbl~=l then b._osLastLbl=l;b.text:SetText(l)end;b._qAction,b._osTipTitle,b._osTipBody=ak,l,t;BtnStyle(b,v);Sh(b,true)end
-local function RefQD(forcePos)
-local mh=UI.miniHud;if not mh or not mh.queueDrawer then return end
-local dr,q=mh.queueDrawer,(Drv and Drv.queue)or{}
-if not mh:IsShown()or#q==0 then UI.queueScrollOffset,dr._lastH=0,nil;dr:Hide();return end
-UI.queueScrollOffset=max(0,min(UI.queueScrollOffset,max(0,#q-MAX_QUEUE_ROWS)))
-local vis,more=min(MAX_QUEUE_ROWS,#q),(#q>MAX_QUEUE_ROWS)
-local h=12+vis*50+(more and 16 or 0)
-if forcePos or dr._lastH~=h then dr._lastH=h;dr:SetSize(416,h);PosQD(mh,h)end
-for i=1,MAX_QUEUE_ROWS do
-local row,qi=dr.rows[i],UI.queueScrollOffset+i;local e=q[qi]
+local function K(b,l,v,t,a)if b._osLastLbl~=l then b._osLastLbl=l;b.text:SetText(l)end;b._qAction,b._osTipTitle,b._osTipBody=a,l,t;C(b,v);Sh(b,true)end
+local function aW(f)
+local b=UI.miniHud;if not b or not b.queueDrawer then return end
+local a,q=b.queueDrawer,(g and g.queue)or{}
+if not b:IsShown()or#q==0 then UI.queueScrollOffset,a._lastH=0,nil;a:Hide();return end
+UI.queueScrollOffset=aS(0,a9(UI.queueScrollOffset,aS(0,#q-N)))
+local c,d=a9(N,#q),(#q>N)
+local h=12+c*50+(d and 16 or 0)
+if f or a._lastH~=h then a._lastH=h;a:SetSize(416,h);cA(b,h)end
+for i=1,N do
+local j,k=a.rows[i],UI.queueScrollOffset+i;local e=q[k]
 if e then
-local sel=(e.id==UI.selectedReqId)
-PaintBox(row,sel and PAL.cardSelected or PAL.cardBg,e.isQuickRide and PAL.goldBorder or(sel and PAL.voidPurpleLight or QUEUE_NORM_BORDER))
-row.reqId,row.rawR,row.dest=e.id,e.rawRider or e.rider,e.dest
-local stg,fl=Str(e.stage,e.status),(e.isQuickRide or e.adapterId=="sumunion")and"Free"or nil
-row.text:SetText("#"..qi.." "..(e.isQuickRide and"|cfffbbf24[QUICK]|r"or"|cff38bdf8[NORM]|r")..(SINGLE_BADGE[e.adapterId]or"").." "..Tr(e.rider,16).." · "..FM(e.price,fl).." · "..stg)
-if stg=="queued"or e.status=="pending"then SetQBtn(row.btn1,"Accept","primary","Accept request.","accept");SetQBtn(row.btn2,"Decline","default","Decline request.","decline");SetQBtn(row.btn3,"Block","danger","Block rider locally.","block")
-elseif stg=="accepted"or stg=="invited"then SetQBtn(row.btn1,"Invite","primary","Send party invite.","invite");SetQBtn(row.btn2,"Whisper","default","Open manual whisper.","whisper");SetQBtn(row.btn3,"Decline","subtle","Decline request.","decline")
-elseif stg=="arrived"then
-if floor(Num(e.price,0))>0 then SetQBtn(row.btn1,"Paid","primary","Mark payment received (manual/crew).","paid");SetQBtn(row.btn2,"Trade","default","Open trade window.","trade")
-else SetQBtn(row.btn1,"Done","primary",fl and"Mark free summon complete."or"Mark summon complete.","done");SetQBtn(row.btn2,"Whisper","default","Open manual whisper.","whisper")end
-SetQBtn(row.btn3,"Kick","danger","Remove from group.","kick")
-else SetQBtn(row.btn1,"Done","primary","Mark summon complete.","done");SetQBtn(row.btn2,"Trade","default","Open trade window.","trade");SetQBtn(row.btn3,"Kick","danger","Remove from group.","kick")end
-Sh(row,true)
-else row.reqId=nil;Sh(row,false)end
+local l=(e.id==UI.selectedReqId)
+ao(j,l and Z.cardSelected or Z.cardBg,e.isQuickRide and Z.goldBorder or(l and Z.voidPurpleLight or aD))
+j.reqId,j.rawR,j.dest=e.id,e.rawRider or e.rider,e.dest
+local m,n=O(e.stage,e.status),(e.isQuickRide or e.adapterId=="sumunion"or e.adapterId=="wyft")and"Free"or nil
+j.text:SetText("#"..k.." "..(e.isQuickRide and"|cfffbbf24[QUICK]|r"or"|cff38bdf8[NORM]|r")..(ac[e.adapterId]or"").." "..Tr(e.rider,16).." · "..FM(e.price,n).." · "..m)
+if m=="queued"or e.status=="pending"then K(j.btn1,"Accept","primary","Accept request.","accept");K(j.btn2,"Decline","default","Decline request.","decline");K(j.btn3,"Block","danger","Block rider locally.","block")
+elseif m=="accepted"or m=="invited"then K(j.btn1,"Invite","primary","Send party invite.","invite");K(j.btn2,"Whisper","default","Open manual whisper.","whisper");K(j.btn3,"Decline","subtle","Decline request.","decline")
+elseif m=="arrived"then
+if Q(aI(e.price,0))>0 then K(j.btn1,"Paid","primary","Mark payment received (manual/crew).","paid");K(j.btn2,"Trade","default","Open trade window.","trade")
+else K(j.btn1,"Done","primary",n and"Mark free summon complete."or"Mark summon complete.","done");K(j.btn2,"Whisper","default","Open manual whisper.","whisper")end
+K(j.btn3,"Kick","danger","Remove from group.","kick")
+else K(j.btn1,"Done","primary","Mark summon complete.","done");K(j.btn2,"Trade","default","Open trade window.","trade");K(j.btn3,"Kick","danger","Remove from group.","kick")end
+Sh(j,true)
+else j.reqId=nil;Sh(j,false)end
 end
-if more then dr.moreLabel:SetText("Showing "..(UI.queueScrollOffset+1).."-"..min(#q,UI.queueScrollOffset+vis).." of "..#q.." (scroll wheel)");dr.moreLabel:Show()else dr.moreLabel:Hide()end
-dr:Show()
+if d then a.moreLabel:SetText("Showing "..(UI.queueScrollOffset+1).."-"..a9(#q,UI.queueScrollOffset+c).." of "..#q.." (scroll wheel)");a.moreLabel:Show()else a.moreLabel:Hide()end
+a:Show()
 end
-local function StopMH(fromStop)
-local mh=UI.miniHud;if not mh then return end
-local was=mh._dragging;mh._dragging=false
-if InCbt()then if was then mh._stopDragOnRegen=true end;return end
-mh._stopDragOnRegen=false;if was or fromStop then pcall(mh.StopMovingOrSizing,mh)end;if fromStop then RefQD(true)end
+local function bw(b)
+local a=UI.miniHud;if not a then return end
+local c=a._dragging;a._dragging=false
+if aj()then if c then a._stopDragOnRegen=true end;return end
+a._stopDragOnRegen=false;if c or b then pcall(a.StopMovingOrSizing,a)end;if b then aW(true)end
 end
-local function RefMH()
-local mh=UI.miniHud;if not mh then return end;EnsureDB()
-local st,sh,wbOn,tp=Drv and Drv.state or"closed",Drv and Drv.GetShift and Drv.GetShift()or{},DDb()and DDb().whisperBack and true or false,IsTM()and"|cfffbbf24[TEST] |r"or""
-if st=="open"then mh.statusText:SetText(tp.."|cff34d399AVAILABLE · "..Str(sh.dest,"").." · "..FM(sh.price,(DDb()and DDb().acceptQuickRides)and"Free"or nil).."|r")
-elseif st=="paused"then mh.statusText:SetText(tp.."|cfffbbf24PAUSED"..(Drv.pauseReason and(" ("..Drv.pauseReason..")")or"").."|r")
-else mh.statusText:SetText(tp.."|cff94a3b8UNAVAILABLE|r")end
-UpReach();mh.wbBtn.text:SetText("Whisper: "..(wbOn and"ON"or"OFF"));BtnStyle(mh.wbBtn,wbOn and"primary"or"default")
-UpQr(mh.qrBtn,"QR: ON","QR: OFF");UpAd();mh.pauseBtn.text:SetText(st=="paused"and"Resume"or"Pause")
-mh.shardsText:SetText("|cffc084fc"..OS.ShardCount().." Shards|r · "..tostring(sh.seats or 0).." Seats")
-if mh.stepBar and OS.StepBar and IsFn(OS.StepBar.DriverStep)then
-local q=Drv and Drv.queue
-local pr=(q and#q>1 and Drv.NextButtonPlan)and Drv.NextButtonPlan(nil,UI.selectedReqId).reqId or nil
-local ae=(pr and FindQueueEntry(pr))or(UI.selectedReqId and FindQueueEntry(UI.selectedReqId))or(q and q[1])or nil
-local step,cap=OS.StepBar.DriverStep(ae,Drv and Drv.tradeState)
-SetSB(mh.stepBar,step,OS.StepBar.DRIVER_LABELS,(step>=5)and"green"or"purple",cap)
+local function bo()
+local a=UI.miniHud;if not a then return end;z()
+local b,c,e,d=g and g.state or"closed",g and g.GetShift and g.GetShift()or{},L()and L().whisperBack and true or false,aY()and"|cfffbbf24[TEST] |r"or""
+if b=="open"then a.statusText:SetText(d.."|cff34d399AVAILABLE · "..O(c.dest,"").." · "..FM(c.price,(L()and L().acceptQuickRides)and"Free"or nil).."|r")
+elseif b=="paused"then a.statusText:SetText(d.."|cfffbbf24PAUSED"..(g.pauseReason and(" ("..g.pauseReason..")")or"").."|r")
+else a.statusText:SetText(d.."|cff94a3b8UNAVAILABLE|r")end
+bf();a.wbBtn.text:SetText("Whisper: "..(e and"ON"or"OFF"));C(a.wbBtn,e and"primary"or"default")
+bu(a.qrBtn,"QR: ON","QR: OFF");bM();a.pauseBtn.text:SetText(b=="paused"and"Resume"or"Pause")
+a.shardsText:SetText("|cffc084fc"..OS.ShardCount().." Shards|r · "..tostring(c.seats or 0).." Seats")
+if a.stepBar and OS.StepBar and E(OS.StepBar.DriverStep)then
+local q=g and g.queue
+local i=(q and#q>1 and g.NextButtonPlan)and g.NextButtonPlan(nil,UI.selectedReqId).reqId or nil
+local j=(i and P(i))or(UI.selectedReqId and P(UI.selectedReqId))or(q and q[1])or nil
+local f,h=OS.StepBar.DriverStep(j,g and g.tradeState)
+a4(a.stepBar,f,OS.StepBar.DRIVER_LABELS,(f>=5)and"green"or"purple",h)
 end
-RefQD()
+aW()
 end
-local function BuildMH()
-if UI.miniHud or not IsFn(CreateFrame)then return UI.miniHud end
-local mh=CreateFrame("Frame","OpenSummonMiniHud",UIParent,BDT)
-mh:SetSize(416,214);P1(mh,CT,UIParent,260,-40);mh:SetFrameStrata("DIALOG");mh:SetMovable(true);mh:EnableMouse(true)
-if mh.SetClampedToScreen then mh:SetClampedToScreen(true)end;if mh.SetClampRectInsets then mh:SetClampRectInsets(0,0,72,0)end
-HookHide(mh,function()StopMH(false)end);Theme.ApplyPanelFrame(mh,PAL.stoneBorder)
-local sb=MkCd(mh,396,30,10,-10,PAL.inputBg,PAL.stoneBorder)
-mh.reachBtn=P1(MkB(sb,"Check",74,22,function()UI.ToggleReachModal()end,"default",
-function()return"Reachability: "..(mh.lastReachSummary or"Checking")end,
-function()return mh.lastReachFix or"Open live reachability & network diagnostics."end),RT,sb,-4,0)
-mh.statusText=MkCl(sb,"",FH,8,nil,mh.reachBtn,LT,-6)
-mh.stepBar=(OS.StepBar and IsFn(OS.StepBar.Create))and OS.StepBar.Create(mh,396,5,true)or nil
-if mh.stepBar then P1(mh.stepBar,TL,mh,10,-60)end
-mh.wbBtn=P1(MkB(mh,"Whisper: OFF",144,28,function()
-EnsureDB();DDb().whisperBack=not(DDb().whisperBack and true or false);RefMH()
-if FSh()then if UI.activeTab=="drive"then UI.RefreshDrive()elseif UI.activeTab=="settings"then UI.RefreshSettings()end end
-end,"default","Whisper Back","Opt-in auto-whisper for matching /Services demand (1x/player/hr, >=8s gap)."),TL,mh,10,-100)
-mh.qrBtn=P2(MkB(mh,"QR: OFF",98,28,function()EnsureDB();Drv.SetAcceptQuickRides(not(DDb().acceptQuickRides==true))end,"subtle","Quick Rides",QrTip),LT,mh.wbBtn,RT,6,0)
-if mh.qrBtn.SetMotionScriptsWhileDisabled then mh.qrBtn:SetMotionScriptsWhileDisabled(true)end
-mh.postAdBtn=P2(MkB(mh,"Post Ad",142,28,function()
-local c=Host.Get("chat")
+local function bO()
+if UI.miniHud or not E(CreateFrame)then return UI.miniHud end
+local a=CreateFrame("Frame","OpenSummonMiniHud",UIParent,aR)
+a:SetSize(416,214);J(a,CT,UIParent,260,-40);a:SetFrameStrata("DIALOG");a:SetMovable(true);a:EnableMouse(true)
+if a.SetClampedToScreen then a:SetClampedToScreen(true)end;if a.SetClampRectInsets then a:SetClampRectInsets(0,0,72,0)end
+aA(a,function()bw(false)end);A.ApplyPanelFrame(a,Z.stoneBorder)
+local e=aq(a,396,30,10,-10,Z.inputBg,Z.stoneBorder)
+a.reachBtn=J(I(e,"Check",74,22,function()UI.ToggleReachModal()end,"default",
+function()return"Reachability: "..(a.lastReachSummary or"Checking")end,
+function()return a.lastReachFix or"Open live reachability & network diagnostics."end),RT,e,-4,0)
+a.statusText=H(e,"",FH,8,nil,a.reachBtn,LT,-6)
+a.stepBar=(OS.StepBar and E(OS.StepBar.Create))and OS.StepBar.Create(a,396,5,true)or nil
+if a.stepBar then J(a.stepBar,TL,a,10,-60)end
+a.wbBtn=J(I(a,"Whisper: OFF",144,28,function()
+z();L().whisperBack=not(L().whisperBack and true or false);bo()
+if ad()then if UI.activeTab=="drive"then UI.RefreshDrive()elseif UI.activeTab=="settings"then UI.RefreshSettings()end end
+end,"default","Whisper Back","Opt-in auto-whisper for matching /Services demand (1x/player/hr, >=8s gap)."),TL,a,10,-100)
+a.qrBtn=P2(I(a,"QR: OFF",98,28,function()z();g.SetAcceptQuickRides(not(L().acceptQuickRides==true))end,"subtle","Quick Rides",bG),LT,a.wbBtn,RT,6,0)
+if a.qrBtn.SetMotionScriptsWhileDisabled then a.qrBtn:SetMotionScriptsWhileDisabled(true)end
+a.postAdBtn=P2(I(a,"Post Ad",142,28,function()
+local c=G.Get("chat")
 if c and c.PostServicesAd then
-local ok,err,rem=c.PostServicesAd()
-if ok then Print("Posted ad to /Services.")elseif err=="cooldown"and rem then Print("Services cooldown: "..WaitMMSS(rem))else Print("Ad blocked: "..Str(err,"services_only"))end;UpAd()
+local h,d,f=c.PostServicesAd()
+if h then B("Posted ad to /Services.")elseif d=="cooldown"and f then B("Services cooldown: "..aZ(f))else B("Ad blocked: "..O(d,"services_only"))end;bM()
 end
-end,"default","Post /Services","Post ad template to /Services only (cooldown enforced)."),LT,mh.qrBtn,RT,6,0)
-mh.pauseBtn=P1(MkB(mh,"Pause",100,28,function()if Drv.state=="paused"then Drv.Resume()else Drv.Pause("manual")end end,"default","Pause / Resume","Pause or resume taking new riders."),TL,mh,10,-136)
-mh.stopBtn=P1(MkB(mh,"Stop Service",124,28,function()Drv.Close()end,"danger","Stop Service","Close shift, decline queued riders, and hide Mini HUD."),TR,mh,-10,-136)
-mh.shardsText=MkFS(mh,FH);P2(mh.shardsText,LT,mh.pauseBtn,RT,4,0);P2(mh.shardsText,RT,mh.stopBtn,LT,-4,0)
-if mh.shardsText.SetJustifyH then mh.shardsText:SetJustifyH(CT)end
-mh.grip=P1(MkB(mh,"::",34,28,nil,"subtle","Drag Mini HUD","Drag to reposition (disabled in combat)."),BL,mh,10,10)
-mh.grip:RegisterForDrag("LeftButton")
-mh.grip:SetScript("OnDragStart",function()if not InCbt()then mh._dragging,mh._stopDragOnRegen=true,false;mh:StartMoving()end end)
-mh.grip:SetScript("OnDragStop",function()StopMH(true)end)
-mh.setupBtn=P2(MkB(mh,"Setup",356,28,function()UI.ShowTab("drive")end,"default","Drive Setup","Edit Destination, Price, Note, and Clicker Crew."),LT,mh.grip,RT,6,0)
-local dr=CreateFrame("Frame","OpenSummonQueueDrawer",mh,BDT)
-dr:SetSize(416,62);P2(dr,TP,mh,BM,0,-4);dr:SetFrameStrata("DIALOG")
-if dr.SetClampedToScreen then dr:SetClampedToScreen(true)end
-if dr.EnableMouseWheel then dr:EnableMouseWheel(true);dr:SetScript("OnMouseWheel",function(_,d)UI.queueScrollOffset=max(0,UI.queueScrollOffset-(d or 0));RefQD()end)end
-Theme.ApplyPanelFrame(dr,PAL.stoneBorder);dr.rows={}
-for i=1,MAX_QUEUE_ROWS do
-local row=CreateFrame("Button",nil,dr,BDT);row:SetSize(400,46);P1(row,TL,dr,8,-6-(i-1)*50);Theme.ApplyCard(row,false)
-row:SetScript("OnClick",function(self)
-if self.reqId then if Drv then Drv.pendingSummonReqId,Drv.pendingSummonAt=nil,0 end;UI.selectedReqId=self.reqId;if UI.castBtn then UI.SyncCastButton()else RefQD()end end
+end,"default","Post /Services","Post ad template to /Services only (cooldown enforced)."),LT,a.qrBtn,RT,6,0)
+a.pauseBtn=J(I(a,"Pause",100,28,function()if g.state=="paused"then g.Resume()else g.Pause("manual")end end,"default","Pause / Resume","Pause or resume taking new riders."),TL,a,10,-136)
+a.stopBtn=J(I(a,"Stop Service",124,28,function()g.Close()end,"danger","Stop Service","Close shift, decline queued riders, and hide Mini HUD."),TR,a,-10,-136)
+a.shardsText=aJ(a,FH);P2(a.shardsText,LT,a.pauseBtn,RT,4,0);P2(a.shardsText,RT,a.stopBtn,LT,-4,0)
+if a.shardsText.SetJustifyH then a.shardsText:SetJustifyH(CT)end
+a.grip=J(I(a,"::",34,28,nil,"subtle","Drag Mini HUD","Drag to reposition (disabled in combat)."),BL,a,10,10)
+a.grip:RegisterForDrag("LeftButton")
+a.grip:SetScript("OnDragStart",function()if not aj()then a._dragging,a._stopDragOnRegen=true,false;a:StartMoving()end end)
+a.grip:SetScript("OnDragStop",function()bw(true)end)
+a.setupBtn=P2(I(a,"Setup",356,28,function()UI.ShowTab("drive")end,"default","Drive Setup","Edit Destination, Price, Note, and Clicker Crew."),LT,a.grip,RT,6,0)
+local b=CreateFrame("Frame","OpenSummonQueueDrawer",a,aR)
+b:SetSize(416,62);P2(b,TP,a,BM,0,-4);b:SetFrameStrata("DIALOG")
+if b.SetClampedToScreen then b:SetClampedToScreen(true)end
+if b.EnableMouseWheel then b:EnableMouseWheel(true);b:SetScript("OnMouseWheel",function(_,d)UI.queueScrollOffset=aS(0,UI.queueScrollOffset-(d or 0));aW()end)end
+A.ApplyPanelFrame(b,Z.stoneBorder);b.rows={}
+for i=1,N do
+local c=CreateFrame("Button",nil,b,aR);c:SetSize(400,46);J(c,TL,b,8,-6-(i-1)*50);A.ApplyCard(c,false)
+c:SetScript("OnClick",function(self)
+if self.reqId then if g then g.pendingSummonReqId,g.pendingSummonAt=nil,0 end;UI.selectedReqId=self.reqId;if UI.castBtn then UI.SyncCastButton()else aW()end end
 end)
-row.text=MkCl(row,"",FHS,6,-4,nil,nil,-6)
-row.btn1=P1(MkB(row,"Accept",126,20,OnQBtnClick,"primary","Action","Contextual queue action."),BL,row,6,4);row.btn1._qRow=row
-row.btn2=P2(MkB(row,"Decline",126,20,OnQBtnClick,"default","Action","Contextual queue action."),LT,row.btn1,RT,5,0);row.btn2._qRow=row
-row.btn3=P2(MkB(row,"Block",126,20,OnQBtnClick,"subtle","Action","Contextual queue action."),LT,row.btn2,RT,5,0);row.btn3._qRow=row
-row:Hide();dr.rows[i]=row
+c.text=H(c,"",T,6,-4,nil,nil,-6)
+c.btn1=J(I(c,"Accept",126,20,av,"primary","Action","Contextual queue action."),BL,c,6,4);c.btn1._qRow=c
+c.btn2=P2(I(c,"Decline",126,20,av,"default","Action","Contextual queue action."),LT,c.btn1,RT,5,0);c.btn2._qRow=c
+c.btn3=P2(I(c,"Block",126,20,av,"subtle","Action","Contextual queue action."),LT,c.btn2,RT,5,0);c.btn3._qRow=c
+c:Hide();b.rows[i]=c
 end
-dr.moreLabel=P1(MkFS(dr,FDS),BM,dr,0,4);dr.moreLabel:Hide();dr:Hide();mh.queueDrawer=dr;mh:Hide();UI.miniHud=mh;return mh
+b.moreLabel=J(aJ(b,aH),BM,b,0,4);b.moreLabel:Hide();b:Hide();a.queueDrawer=b;a:Hide();UI.miniHud=a;return a
 end
-function UI.SyncCastButton(castOnly)
-if not UI.castBtn and not InCbt()and IsFn(BuildCast)then BuildCast()end
-local btn=UI.castBtn
-local isOpen,inC,isR=(Drv and Drv.state~="closed")and true or false,InCbt(),IsRes()
-local blk,shH=inC or isR,isOpen or(inC and btn~=nil and btn:IsShown())
-if UI.miniHud then Sh(UI.miniHud,shH);if shH and not castOnly then RefMH()elseif not shH and UI.miniHud.queueDrawer then UI.miniHud.queueDrawer:Hide()end end
-if not btn then return end
-if btn.combatText then local ct=inC and"|cfff59e0bPaused during combat|r"or"|cfff59e0bPaused (restricted)|r";if btn._osLastCbtTxt~=ct then btn._osLastCbtTxt=ct;btn.combatText:SetText(ct)end end
-Sh(btn.combatLabel,blk and shH);SetDim(btn,blk and shH)
-if inC then SetAttn(btn,false);UI.castButtonDirty=true;return end
-if not isOpen then
-UI.castButtonDirty,UI.lastDrivePlan,btn.boundReqId,btn.actionMode=false,nil,nil,"idle"
-if btn.SetAttribute and btn._osLastMacro~=""then btn._osLastMacro="";btn:SetAttribute("macrotext","")end
-SetAttn(btn,false);Sh(btn,false);return
+function UI.SyncCastButton(i)
+if not UI.castBtn and not aj()and E(at)then at()end
+local a=UI.castBtn
+local f,d,h=(g and g.state~="closed")and true or false,aj(),aE()
+local e,c=d or h,f or(d and a~=nil and a:IsShown())
+if UI.miniHud then Sh(UI.miniHud,c);if c and not i then bo()elseif not c and UI.miniHud.queueDrawer then UI.miniHud.queueDrawer:Hide()end end
+if not a then return end
+if a.combatText then local k=d and"|cfff59e0bPaused during combat|r"or"|cfff59e0bPaused (restricted)|r";if a._osLastCbtTxt~=k then a._osLastCbtTxt=k;a.combatText:SetText(k)end end
+Sh(a.combatLabel,e and c);aK(a,e and c)
+if d then W(a,false);UI.castButtonDirty=true;return end
+if not f then
+UI.castButtonDirty,UI.lastDrivePlan,a.boundReqId,a.actionMode=false,nil,nil,"idle"
+if a.SetAttribute and a._osLastMacro~=""then a._osLastMacro="";a:SetAttribute("macrotext","")end
+W(a,false);Sh(a,false);return
 end
-if isR then
-UI.castButtonDirty,btn.boundReqId,btn.actionMode=true,nil,"idle"
-if btn.SetAttribute and btn._osLastMacro~=""then btn._osLastMacro="";btn:SetAttribute("macrotext","")end
-if btn.text and btn._osLastTitle~="Paused (restricted)"then btn._osLastTitle="Paused (restricted)";btn.text:SetText("Paused (restricted)")end
-if btn.sub and btn._osLastSub~=""then btn._osLastSub="";btn.sub:SetText("")end
-SetAttn(btn,false);Sh(btn,true);return
+if h then
+UI.castButtonDirty,a.boundReqId,a.actionMode=true,nil,"idle"
+if a.SetAttribute and a._osLastMacro~=""then a._osLastMacro="";a:SetAttribute("macrotext","")end
+if a.text and a._osLastTitle~="Paused (restricted)"then a._osLastTitle="Paused (restricted)";a.text:SetText("Paused (restricted)")end
+if a.sub and a._osLastSub~=""then a._osLastSub="";a.sub:SetText("")end
+W(a,false);Sh(a,true);return
 end
-local wasD=UI.castButtonDirty;UI.castButtonDirty=false
-local pl=(Drv and Drv.NextButtonPlan)and Drv.NextButtonPlan(UI.BuildSummonMacro,UI.selectedReqId)or{mode="idle",title="Unavailable",sub="Start Summon Service in Drive",macro="",reqId=nil}
-UI.lastDrivePlan,btn.boundReqId,btn.actionMode=pl,pl.reqId,pl.mode
-if btn.SetAttribute then local m=IsTM()and""or(pl.macro or"");if wasD or btn._osLastMacro~=m then btn._osLastMacro=m;btn:SetAttribute("macrotext",m)end end
-local t,s=pl.title or"",pl.sub or""
-if btn.text and btn._osLastTitle~=t then btn._osLastTitle=t;btn.text:SetText(t)end
-if btn.sub and btn._osLastSub~=s then btn._osLastSub=s;btn.sub:SetText(s)end
-if Theme.SetSummonButtonAccent then Theme.SetSummonButtonAccent(btn,(pl.mode=="invite"and pl.isQuickRide==true)and"gold"or"purple")end
-SetAttn(btn,not blk and(pl.mode=="invite"or pl.mode=="summon"or pl.mode=="thanks"));Sh(btn,true)
+local j=UI.castButtonDirty;UI.castButtonDirty=false
+local b=(g and g.NextButtonPlan)and g.NextButtonPlan(UI.BuildSummonMacro,UI.selectedReqId)or{mode="idle",title="Unavailable",sub="Start Summon Service in Drive",macro="",reqId=nil}
+UI.lastDrivePlan,a.boundReqId,a.actionMode=b,b.reqId,b.mode
+if a.SetAttribute then local m=aY()and""or(b.macro or"");if j or a._osLastMacro~=m then a._osLastMacro=m;a:SetAttribute("macrotext",m)end end
+local t,s=b.title or"",b.sub or""
+if a.text and a._osLastTitle~=t then a._osLastTitle=t;a.text:SetText(t)end
+if a.sub and a._osLastSub~=s then a._osLastSub=s;a.sub:SetText(s)end
+if A.SetSummonButtonAccent then A.SetSummonButtonAccent(a,(b.mode=="invite"and b.isQuickRide==true)and"gold"or"purple")end
+W(a,not e and(b.mode=="invite"or b.mode=="summon"or b.mode=="thanks"));Sh(a,true)
 end
-BuildCast=function()
-if UI.castBtn or not IsFn(CreateFrame)then return UI.castBtn end
-local mh=BuildMH();if InCbt()or IsRes()then UI.castButtonDirty=true;return nil end
-local btn=CreateFrame("Button","OpenSummonCastButton",UIParent,"SecureActionButtonTemplate")
-btn:SetSize(416,66);P2(btn,BM,mh,TP,0,6);btn:SetFrameStrata("DIALOG")
-if mh.GetFrameLevel and btn.SetFrameLevel then btn:SetFrameLevel((SafeNum(mh,"GetFrameLevel")or 1)+4)end
-btn:RegisterForClicks("LeftButtonUp")
-if btn.SetAttribute then btn:SetAttribute("type","macro");btn:SetAttribute("useOnKeyDown",false);btn:SetAttribute("macrotext","");btn._osLastMacro=""end
-btn.text=MkL(btn,"Summon Portal",FNL,0,0,CT)
-Tip(btn,function()return(UI.lastDrivePlan and UI.lastDrivePlan.title)or"Summon Portal"end,function()return(UI.lastDrivePlan and UI.lastDrivePlan.sub)or"Shown while driving (bindable in Key Bindings)."end)
-Theme.ApplySummonButton(btn)
-local cov=CreateFrame("Frame",nil,btn);cov:SetAllPoints(btn)
-local clbl=P1(MkFS(cov,FNS),BM,cov,0,4);clbl:SetText("|cfff59e0bPaused during combat|r");cov:Hide()
-btn.combatLabel,btn.combatText,btn.boundReqId,btn.actionMode=cov,clbl,nil,"idle"
-btn:SetScript("PreClick",function(self,_,down)
+at=function()
+if UI.castBtn or not E(CreateFrame)then return UI.castBtn end
+local c=bO();if aj()or aE()then UI.castButtonDirty=true;return nil end
+local a=CreateFrame("Button","OpenSummonCastButton",UIParent,"SecureActionButtonTemplate")
+a:SetSize(416,66);P2(a,BM,c,TP,0,6);a:SetFrameStrata("DIALOG")
+if c.GetFrameLevel and a.SetFrameLevel then a:SetFrameLevel((aL(c,"GetFrameLevel")or 1)+4)end
+a:RegisterForClicks("LeftButtonUp")
+if a.SetAttribute then a:SetAttribute("type","macro");a:SetAttribute("useOnKeyDown",false);a:SetAttribute("macrotext","");a._osLastMacro=""end
+a.text=ah(a,"Summon Portal",bz,0,0,CT)
+bA(a,function()return(UI.lastDrivePlan and UI.lastDrivePlan.title)or"Summon Portal"end,function()return(UI.lastDrivePlan and UI.lastDrivePlan.sub)or"Shown while driving (bindable in Key Bindings)."end)
+A.ApplySummonButton(a)
+local b=CreateFrame("Frame",nil,a);b:SetAllPoints(a)
+local d=J(aJ(b,bZ),BM,b,0,4);d:SetText("|cfff59e0bPaused during combat|r");b:Hide()
+a.combatLabel,a.combatText,a.boundReqId,a.actionMode=b,d,nil,"idle"
+a:SetScript("PreClick",function(self,_,e)
 self._hasClick,self._clickReqId,self._clickMode=false,nil,nil
-if down==true or InCbt()or IsRes()then return end
+if e==true or aj()or aE()then return end
 self._hasClick,self._clickReqId,self._clickMode=true,self.boundReqId,self.actionMode
-if self.actionMode=="summon"and self.boundReqId and Drv and FindQueueEntry(self.boundReqId)then Drv.pendingSummonReqId,Drv.pendingSummonAt=self.boundReqId,OS.Now()end
+if self.actionMode=="summon"and self.boundReqId and g and P(self.boundReqId)then g.pendingSummonReqId,g.pendingSummonAt=self.boundReqId,OS.Now()end
 end)
-btn:SetScript("PostClick",function(self,_,down)
-local rid,mode=self.boundReqId,self.actionMode
-if self._hasClick then rid,mode=self._clickReqId,self._clickMode;self._hasClick,self._clickReqId,self._clickMode=false,nil,nil end
-if down==true or InCbt()or IsRes()or not rid or not FindQueueEntry(rid)then return end
-if mode=="thanks"then Drv.OnThanksClicked(rid)elseif mode=="invite"then Drv.OnInviteClicked(rid)elseif mode=="summon"then Drv.OnSummonClicked(rid)end
+a:SetScript("PostClick",function(self,_,h)
+local f,e=self.boundReqId,self.actionMode
+if self._hasClick then f,e=self._clickReqId,self._clickMode;self._hasClick,self._clickReqId,self._clickMode=false,nil,nil end
+if h==true or aj()or aE()or not f or not P(f)then return end
+if e=="thanks"then g.OnThanksClicked(f)elseif e=="invite"then g.OnInviteClicked(f)elseif e=="summon"then g.OnSummonClicked(f)end
 end)
-btn:Hide();UI.castBtn=btn;return btn
+a:Hide();UI.castBtn=a;return a
 end
-local function BuildRH()
-if UI.riderHud or not IsFn(CreateFrame)then return UI.riderHud end
-local rh=CreateFrame("Frame","OpenSummonRiderHud",UIParent,BDT)
-rh:SetSize(420,168);P1(rh,CT,UIParent,0,-140);rh:SetFrameStrata("DIALOG");rh:SetMovable(true);rh:EnableMouse(true)
-if rh.SetClampedToScreen then rh:SetClampedToScreen(true)end;rh:RegisterForDrag("LeftButton")
-rh:SetScript("OnDragStart",function(self)self:StartMoving()end);rh:SetScript("OnDragStop",function(self)self:StopMovingOrSizing()end)
-HookHide(rh,StopDrag);Theme.ApplyPanelFrame(rh,PAL.stoneBorder)
-local ab=CreateFrame("Button","OpenSummonRiderHudBtn",rh);ab:SetSize(400,62);P1(ab,TL,rh,10,-10);ab:RegisterForDrag("LeftButton")
-ab:SetScript("OnDragStart",function()rh:StartMoving()end);ab:SetScript("OnDragStop",function()rh:StopMovingOrSizing()end)
-ab.text=MkL(ab,"Waiting...",FNL,0,0,CT)
-Tip(ab,function()return(UI.lastRiderHudPlan and UI.lastRiderHudPlan.title)or"Summon Status"end,function()return(UI.lastRiderHudPlan and UI.lastRiderHudPlan.sub)or"Follow the step shown on the button."end)
-Theme.ApplySummonButton(ab);ab:SetScript("OnClick",function()if not ab._osDimmed and OS.Rider and Rdr.active then RunPlan()end end)
-rh.actionBtn=ab
-rh.cancelBtn=P1(MkB(rh,"X",20,20,function()if OS.Rider and Rdr.Cancel then Rdr.Cancel()end end,"danger","Cancel Ride","Cancel active summon request."),TR,rh,-10,-77);rh.cancelBtn:Hide()
-rh.dismissBtn=P1(MkB(rh,"X",20,20,function()if OS.Rider and Rdr.EndRide then Rdr.EndRide()end end,"subtle","Finish / Dismiss","Dismiss arrived or completed ride."),TR,rh,-10,-77);rh.dismissBtn:Hide()
-rh.infoText=MkCl(rh,"",FH,12,-79,rh.cancelBtn,LT,-8)
-rh.stepBar=(OS.StepBar and IsFn(OS.StepBar.Create))and OS.StepBar.Create(rh,400,5,false)or nil
-if rh.stepBar then P1(rh.stepBar,TL,rh,10,-104)end;rh:Hide();UI.riderHud=rh;return rh
+local function bR()
+if UI.riderHud or not E(CreateFrame)then return UI.riderHud end
+local a=CreateFrame("Frame","OpenSummonRiderHud",UIParent,aR)
+a:SetSize(420,168);J(a,CT,UIParent,0,-140);a:SetFrameStrata("DIALOG");a:SetMovable(true);a:EnableMouse(true)
+if a.SetClampedToScreen then a:SetClampedToScreen(true)end;a:RegisterForDrag("LeftButton")
+a:SetScript("OnDragStart",function(self)self:StartMoving()end);a:SetScript("OnDragStop",function(self)self:StopMovingOrSizing()end)
+aA(a,aO);A.ApplyPanelFrame(a,Z.stoneBorder)
+local b=CreateFrame("Button","OpenSummonRiderHudBtn",a);b:SetSize(400,62);J(b,TL,a,10,-10);b:RegisterForDrag("LeftButton")
+b:SetScript("OnDragStart",function()a:StartMoving()end);b:SetScript("OnDragStop",function()a:StopMovingOrSizing()end)
+b.text=ah(b,"Waiting...",bz,0,0,CT)
+bA(b,function()return(UI.lastRiderHudPlan and UI.lastRiderHudPlan.title)or"Summon Status"end,function()return(UI.lastRiderHudPlan and UI.lastRiderHudPlan.sub)or"Follow the step shown on the button."end)
+A.ApplySummonButton(b);b:SetScript("OnClick",function()if not b._osDimmed and OS.Rider and M.active then bb()end end)
+a.actionBtn=b
+a.cancelBtn=J(I(a,"X",20,20,function()if OS.Rider and M.Cancel then M.Cancel()end end,"danger","Cancel Ride","Cancel active summon request."),TR,a,-10,-77);a.cancelBtn:Hide()
+a.dismissBtn=J(I(a,"X",20,20,function()if OS.Rider and M.EndRide then M.EndRide()end end,"subtle","Finish / Dismiss","Dismiss arrived or completed ride."),TR,a,-10,-77);a.dismissBtn:Hide()
+a.infoText=H(a,"",FH,12,-79,a.cancelBtn,LT,-8)
+a.stepBar=(OS.StepBar and E(OS.StepBar.Create))and OS.StepBar.Create(a,400,5,false)or nil
+if a.stepBar then J(a.stepBar,TL,a,10,-104)end;a:Hide();UI.riderHud=a;return a
 end
 function UI.SyncRiderHud()
-if not UI.riderHud and IsFn(CreateFrame)then BuildRH()end
-local rh=UI.riderHud;if not rh then return end
-local a=OS.Rider and Rdr.active
-if not a or FSh()then SetAttn(rh.actionBtn,false);Sh(rh,false);return end
-local pl=(Rdr.NextButtonPlan and Rdr.NextButtonPlan())or{kind="wait",title="Requested",sub="",enabled=false};UI.lastRiderHudPlan=pl
-if rh.actionBtn then if rh.actionBtn.text then rh.actionBtn.text:SetText(pl.title or"Summon")end;if rh.actionBtn.sub then rh.actionBtn.sub:SetText(pl.sub or"")end;SetDim(rh.actionBtn,not pl.enabled)end
-local ar,rk=(Rdr.STAGE_RANK and Rdr.STAGE_RANK.arrived)or 8,(Rdr.STAGE_RANK and Rdr.STAGE_RANK[a.stage])or 0
-Sh(rh.cancelBtn,rk<ar);Sh(rh.dismissBtn,rk>=ar)
-local step,cap=1,Str(a.stage,a.status)
-if OS.StepBar and IsFn(OS.StepBar.RiderStep)then step,cap=OS.StepBar.RiderStep(a,Rdr.pendingInviteFrom,Rdr.pendingSummon)end
-local pZ=(Rdr.PriceZeroLabel and Rdr.PriceZeroLabel(a))or((a.isQuickRide or a.adapterId=="sumunion"or a.gifted)and"Free"or nil)
-if rh.infoText then rh.infoText:SetText((a.isQuickRide and"|cfffbbf24[QUICK]|r "or"|cff38bdf8[NORMAL]|r ")..Str(a.dest,"").." ("..FM(a.price,pZ)..") · "..Str(cap,""))end
-if rh.stepBar then SetSB(rh.stepBar,step,OS.StepBar.RIDER_LABELS,(step>=5)and"green"or"purple",nil);Sh(rh.stepBar,true)end
-SetAttn(rh.actionBtn,pl.enabled and true or false);Sh(rh,true)
+if not UI.riderHud and E(CreateFrame)then bR()end
+local b=UI.riderHud;if not b then return end
+local a=OS.Rider and M.active
+if not a or ad()then W(b.actionBtn,false);Sh(b,false);return end
+local d=(M.NextButtonPlan and M.NextButtonPlan())or{kind="wait",title="Requested",sub="",enabled=false};UI.lastRiderHudPlan=d
+if b.actionBtn then if b.actionBtn.text then b.actionBtn.text:SetText(d.title or"Summon")end;if b.actionBtn.sub then b.actionBtn.sub:SetText(d.sub or"")end;aK(b.actionBtn,not d.enabled)end
+local f,h=(M.STAGE_RANK and M.STAGE_RANK.arrived)or 8,(M.STAGE_RANK and M.STAGE_RANK[a.stage])or 0
+Sh(b.cancelBtn,h<f);Sh(b.dismissBtn,h>=f)
+local c,e=1,O(a.stage,a.status)
+if OS.StepBar and E(OS.StepBar.RiderStep)then c,e=OS.StepBar.RiderStep(a,M.pendingInviteFrom,M.pendingSummon)end
+local i=(M.PriceZeroLabel and M.PriceZeroLabel(a))or((a.isQuickRide or a.adapterId=="sumunion"or a.gifted)and"Free"or nil)
+if b.infoText then b.infoText:SetText((a.isQuickRide and"|cfffbbf24[QUICK]|r "or"|cff38bdf8[NORMAL]|r ")..O(a.dest,"").." ("..FM(a.price,i)..") · "..O(e,""))end
+if b.stepBar then a4(b.stepBar,c,OS.StepBar.RIDER_LABELS,(c>=5)and"green"or"purple",nil);Sh(b.stepBar,true)end
+W(b.actionBtn,d.enabled and true or false);Sh(b,true)
 end
-local function BuildRide(p)
-p.modeListBtn=P1(MkB(p,"List",152,24,function()UI.SetRideMode("drivers")end,"default","List","Browse all active summon drivers."),TL,p,8,-6)
-p.modeMapBtn=P2(MkB(p,"Map",152,24,function()UI.SetRideMode("qb_map")end,"default","Map","View active summon hubs on the Azeroth map."),LT,p.modeListBtn,RT,4,0)
-p.modeQuickBtn=P2(MkB(p,"Quick Ride",152,24,function()UI.SetRideMode("qb_list")end,"default","Quick Ride","Fair-price Quick Ride hub list."),LT,p.modeMapBtn,RT,4,0)
-local cw=CreateFrame("Frame",nil,p);cw:SetSize(464,404);P1(cw,TL,p,8,-40)
-MkL(cw,"|cfff8fafcChoose how to find a summon|r",FNL,0,-10,TP)
-local sIcon=Theme.WOW.iconQuick
-local tf=(IsTbl(C_Spell)and IsFn(C_Spell.GetSpellTexture)and C_Spell.GetSpellTexture)or(IsFn(GetSpellTexture)and GetSpellTexture)or nil
-if tf then local okT,tx=pcall(tf,SUMMON_SPELL_ID);tx=okT and OS.Plain(tx,nil)or nil;if tx and tx~=""then sIcon=tx end end
-local chs={
-{key="list",title="List",sub="Browse every active driver and price",mode="drivers",icon=Theme.WOW.iconList,accent="purple",w=396,h=90,y=-42},
-{key="map",title="Map",sub="Pick a hub on the Azeroth map",mode="qb_map",icon=Theme.WOW.iconMap,accent="purple",w=396,h=90,y=-144},
-{key="quick",title="Quick Ride",sub="Fair-price hubs · Free or 10s - 2g",mode="qb_list",icon=sIcon,accent="gold",w=464,h=126,y=-250},
+local function bp(p)
+p.modeListBtn=J(I(p,"List",152,24,function()UI.SetRideMode("drivers")end,"default","List","Browse all active summon drivers."),TL,p,8,-6)
+p.modeMapBtn=P2(I(p,"Map",152,24,function()UI.SetRideMode("qb_map")end,"default","Map","View active summon hubs on the Azeroth map."),LT,p.modeListBtn,RT,4,0)
+p.modeQuickBtn=P2(I(p,"Quick Ride",152,24,function()UI.SetRideMode("qb_list")end,"default","Quick Ride","Fair-price Quick Ride hub list."),LT,p.modeMapBtn,RT,4,0)
+local f=CreateFrame("Frame",nil,p);f:SetSize(464,404);J(f,TL,p,8,-40)
+ah(f,"|cfff8fafcChoose how to find a summon|r",bz,0,-10,TP)
+local o=A.WOW.iconQuick
+local q=(ag(C_Spell)and E(C_Spell.GetSpellTexture)and C_Spell.GetSpellTexture)or(E(GetSpellTexture)and GetSpellTexture)or nil
+if q then local d,c=pcall(q,am);c=d and OS.Plain(c,nil)or nil;if c and c~=""then o=c end end
+local t={
+{key="list",title="List",sub="Browse every active driver and price",mode="drivers",icon=A.WOW.iconList,accent="purple",w=396,h=90,y=-42},
+{key="map",title="Map",sub="Pick a hub on the Azeroth map",mode="qb_map",icon=A.WOW.iconMap,accent="purple",w=396,h=90,y=-144},
+{key="quick",title="Quick Ride",sub="Fair-price hubs · Free or 10s - 2g",mode="qb_list",icon=o,accent="gold",w=464,h=126,y=-250},
 }
-cw.btns={}
-for i=1,#chs do
-local ch=chs[i];local cb=CreateFrame("Button",nil,cw);cb:SetSize(ch.w,ch.h);P1(cb,TP,cw,0,ch.y)
-cb:SetScript("OnClick",function()UI.SetRideMode(ch.mode)end);Tip(cb,ch.title,ch.sub);Theme.ApplyChoiceCard(cb,ch.accent,ch);cw.btns[ch.key]=cb
+f.btns={}
+for i=1,#t do
+local c=t[i];local d=CreateFrame("Button",nil,f);d:SetSize(c.w,c.h);J(d,TP,f,0,c.y)
+d:SetScript("OnClick",function()UI.SetRideMode(c.mode)end);bA(d,c.title,c.sub);A.ApplyChoiceCard(d,c.accent,c);f.btns[c.key]=d
 end
-cw:Hide();p.chooseWrap=cw
-local fc=MkCd(p,464,34,8,-34);p.filterCard=fc
-p.filterBox=P1(MkBx(fc,206,22),TL,fc,8,-6);p.filterHint=MkL(p.filterBox,"|cff64748bWhere to?|r",FHS,8,-5)
+f:Hide();p.chooseWrap=f
+local h=aq(p,464,34,8,-34);p.filterCard=h
+p.filterBox=J(ai(h,206,22),TL,h,8,-6);p.filterHint=ah(p.filterBox,"|cff64748bWhere to?|r",T,8,-5)
 p.filterBox:SetScript("OnTextChanged",function(self)
 if(self:GetText()or"")~=""then p.filterHint:Hide()else p.filterHint:Show()end
 if not p._suppressFilterChange then UI.driverScrollOffset,UI.qbScrollOffset=0,0;UI.RefreshRide(true)end
 end)
 p.filterBox:SetScript("OnEnterPressed",function(self)if self.ClearFocus then self:ClearFocus()end;UI.RefreshRide(true)end)
-p.clearFilterBtn=P2(MkB(fc,"X",22,22,function()
+p.clearFilterBtn=P2(I(h,"X",22,22,function()
 p._suppressFilterChange=true;p.filterBox:SetText("");p._suppressFilterChange=false
 if p.filterHint then p.filterHint:Show()end;UI.driverScrollOffset,UI.qbScrollOffset=0,0;UI.RefreshRide(true)
 end,"subtle","Clear Filter","Reset destination search."),LT,p.filterBox,RT,2,0)
-p.pingBtn=P2(MkB(fc,"Refresh",78,22,function()
-local s,rem=Host.PingAll();if s>0 then Print("Refreshed active networks for drivers.")elseif rem and rem>0 then Print("Refresh cooldown: "..rem.."s.")end;UI.RefreshRide(true)
+p.pingBtn=P2(I(h,"Refresh",78,22,function()
+local s,c=G.PingAll();if s>0 then B("Refreshed active networks for drivers.")elseif c and c>0 then B("Refresh cooldown: "..c.."s.")end;UI.RefreshRide(true)
 end,"default","Refresh Networks","Refresh active summon networks (20s cooldown)."),LT,p.clearFilterBtn,RT,6,0)
-p.countLabel=MkCl(fc,"",FDS,328,nil,fc,RT,-8);if p.countLabel.SetJustifyH then p.countLabel:SetJustifyH(RT)end
-local b=MkCd(p,464,58,8,-72,PAL.bannerBg,PAL.voidPurpleLight)
-b.actionBtn=P1(MkB(b,"Cancel",58,18,function(self)if self._isDismiss then if Rdr.EndRide then Rdr.EndRide()end else Rdr.Cancel()end end,"danger","Cancel Ride","Cancel active summon request."),TR,b,-6,-4);b.actionBtn:Hide()
-b.text=MkCl(b,"",FHS,10,-7,nil,nil,-10)
-b.stepBar=(OS.StepBar and IsFn(OS.StepBar.Create))and OS.StepBar.Create(b,444,5,true)or nil
-if b.stepBar then P1(b.stepBar,BL,b,10,2);b.stepBar:Hide()end;b:Hide();p.banner=b
-local lf=CreateFrame("Frame",nil,p);lf:SetSize(464,300);P1(lf,TL,p,8,-72)
-local function EntL()UI.listHovering=true end
-local function LvL()if lf.IsMouseOver and lf:IsMouseOver()then return end;UI.listHovering=false;if UI.listDirty then UI.listDirty=false;if lf:IsShown()then UI.RefreshRide(true)end end end
-if lf.EnableMouse then lf:EnableMouse(true)end;lf:SetScript("OnEnter",EntL);lf:SetScript("OnLeave",LvL)
-lf:SetScript("OnHide",function()UI.listHovering,UI.listDirty=false,false end)
-if lf.EnableMouseWheel then lf:EnableMouseWheel(true);lf:SetScript("OnMouseWheel",function(_,d)UI.driverScrollOffset=max(0,UI.driverScrollOffset-(d or 0));UI.RefreshRide(true)end)end
-p.listFrame,p.rows=lf,{}
-p.driverScroll=P1(Theme.CreateScrollbar(lf,8,297,function(off)UI.driverScrollOffset=off;UI.RefreshRide(true)end),TR,lf,0,0)
-if p.driverScroll.HookScript then p.driverScroll:HookScript("OnLeave",LvL)end
-for i=1,MAX_DRIVER_ROWS do
-local row=CreateFrame("Button",nil,lf,BDT);row:SetSize(464,27);P1(row,TL,lf,0,-(i-1)*30);Theme.ApplyCard(row,false)
-row._lastW,row._lastSel,row._lastRo,row._lastFav,row._lastLine=464,false,false,false,""
-row:SetScript("OnEnter",EntL);row:SetScript("OnLeave",LvL)
-row:SetScript("OnClick",function(self)
+p.countLabel=H(h,"",aH,328,nil,h,RT,-8);if p.countLabel.SetJustifyH then p.countLabel:SetJustifyH(RT)end
+local b=aq(p,464,58,8,-72,Z.bannerBg,Z.voidPurpleLight)
+b.actionBtn=J(I(b,"Cancel",58,18,function(self)if self._isDismiss then if M.EndRide then M.EndRide()end else M.Cancel()end end,"danger","Cancel Ride","Cancel active summon request."),TR,b,-6,-4);b.actionBtn:Hide()
+b.text=H(b,"",T,10,-7,nil,nil,-10)
+b.stepBar=(OS.StepBar and E(OS.StepBar.Create))and OS.StepBar.Create(b,444,5,true)or nil
+if b.stepBar then J(b.stepBar,BL,b,10,2);b.stepBar:Hide()end;b:Hide();p.banner=b
+local a=CreateFrame("Frame",nil,p);a:SetSize(464,300);J(a,TL,p,8,-72)
+local function n()UI.listHovering=true end
+local function m()if a.IsMouseOver and a:IsMouseOver()then return end;UI.listHovering=false;if UI.listDirty then UI.listDirty=false;if a:IsShown()then UI.RefreshRide(true)end end end
+if a.EnableMouse then a:EnableMouse(true)end;a:SetScript("OnEnter",n);a:SetScript("OnLeave",m)
+a:SetScript("OnHide",function()UI.listHovering,UI.listDirty=false,false end)
+if a.EnableMouseWheel then a:EnableMouseWheel(true);a:SetScript("OnMouseWheel",function(_,d)UI.driverScrollOffset=aS(0,UI.driverScrollOffset-(d or 0));UI.RefreshRide(true)end)end
+p.listFrame,p.rows=a,{}
+p.driverScroll=J(A.CreateScrollbar(a,8,297,function(c)UI.driverScrollOffset=c;UI.RefreshRide(true)end),TR,a,0,0)
+if p.driverScroll.HookScript then p.driverScroll:HookScript("OnLeave",m)end
+for i=1,R do
+local l=CreateFrame("Button",nil,a,aR);l:SetSize(464,27);J(l,TL,a,0,-(i-1)*30);A.ApplyCard(l,false)
+l._lastW,l._lastSel,l._lastRo,l._lastFav,l._lastLine=464,false,false,false,""
+l:SetScript("OnEnter",n);l:SetScript("OnLeave",m)
+l:SetScript("OnClick",function(self)
 local k=self.driverKey;if not k or UI.selectedDriverKey==k then return end
-local pv=UI.selectedDriverKey;UI.selectedDriverKey=k
-for j=1,MAX_DRIVER_ROWS do local r=p.rows[j];if r and r.driverKey then if r.driverKey==pv and r._lastSel~=false then r._lastSel=false;Theme.ApplyCard(r,false)elseif r.driverKey==k and r._lastSel~=true then r._lastSel=true;Theme.ApplyCard(r,true)end end end
+local c=UI.selectedDriverKey;UI.selectedDriverKey=k
+for j=1,R do local r=p.rows[j];if r and r.driverKey then if r.driverKey==c and r._lastSel~=false then r._lastSel=false;A.ApplyCard(r,false)elseif r.driverKey==k and r._lastSel~=true then r._lastSel=true;A.ApplyCard(r,true)end end end
 end)
-row.blockBtn=P1(MkB(row,"Block",42,20,function(self)if self.driver then Blk.Add(self.driver.name,"driver","","ride_row")end end,"subtle","Block Driver","Hide driver locally."),RT,row,-6,0)
-row.favBtn=P2(MkB(row,"Fav",42,20,function(self)if self.driver then Rdr.ToggleFav(self.driver.name);UI.RefreshRide(true)end end,"default","Favorite","Pin driver locally."),RT,row.blockBtn,LT,-4,0)
-row.actBtn=P2(MkB(row,"Book",56,20,function(self)
+l.blockBtn=J(I(l,"Block",42,20,function(self)if self.driver then bm.Add(self.driver.name,"driver","","ride_row")end end,"subtle","Block Driver","Hide driver locally."),RT,l,-6,0)
+l.favBtn=P2(I(l,"Fav",42,20,function(self)if self.driver then M.ToggleFav(self.driver.name);UI.RefreshRide(true)end end,"default","Favorite","Pin driver locally."),RT,l.blockBtn,LT,-4,0)
+l.actBtn=P2(I(l,"Book",56,20,function(self)
 local d=self.driver;if not d then return end
-if d.readOnly then local c=Host.Get("chat");if c and c.OpenWhisper then c.OpenWhisper(d.name,d.dest)end
-else local ok,err=Rdr.BookDriver(d);if not ok then Print("Book failed: "..Str(err,"error"))end end
-end,"primary","Book / Whisper","Book driver or whisper [Chat] listing."),RT,row.favBtn,LT,-4,0)
-for _,bt in ipairs({row.actBtn,row.favBtn,row.blockBtn})do if bt.HookScript then bt:HookScript("OnEnter",EntL);bt:HookScript("OnLeave",LvL)end end
-row.text=MkCl(row,"",FHS,8,nil,row.actBtn,LT,-6);row:Hide();p.rows[i]=row
+if d.readOnly then local c=G.Get("chat");if c and c.OpenWhisper then c.OpenWhisper(d.name,d.dest)end
+else local j,c=M.BookDriver(d);if not j then B("Book failed: "..O(c,"error"))end end
+end,"primary","Book / Whisper","Book driver or whisper [Chat] listing."),RT,l.favBtn,LT,-4,0)
+for _,c in ipairs({l.actBtn,l.favBtn,l.blockBtn})do if c.HookScript then c:HookScript("OnEnter",n);c:HookScript("OnLeave",m)end end
+l.text=H(l,"",T,8,nil,l.actBtn,LT,-6);l:Hide();p.rows[i]=l
 end
-p.emptyLabel=MkCl(p,"No drivers heard yet. Click Refresh or open Quick Ride.",FDS,16,-94,nil,nil,-16)
-p.moreLabel=MkCl(p,"",FDS,16,-380,nil,nil,-16)
-local rb=CreateFrame("Button","OpenSummonRideActionBtn",p);rb:SetSize(436,46);P1(rb,TL,p,22,-408)
-rb.text=MkL(rb,"Quick Ride Summons",FNL,0,0,CT)
-Tip(rb,function()return(UI.lastRidePlan and UI.lastRidePlan.title)or"Quick Ride Summons"end,function()return(UI.lastRidePlan and UI.lastRidePlan.sub)or"Select bookings with fair drivers."end)
-Theme.ApplySummonButton(rb);if rb.sub then rb.sub:SetText("Select bookings with fair drivers")end
-rb:SetScript("OnClick",function()
-if rb._osDimmed then return end;if Rdr.active then RunPlan();return end
+p.emptyLabel=H(p,"No drivers heard yet. Click Refresh or open Quick Ride.",aH,16,-94,nil,nil,-16)
+p.moreLabel=H(p,"",aH,16,-380,nil,nil,-16)
+local e=CreateFrame("Button","OpenSummonRideActionBtn",p);e:SetSize(436,46);J(e,TL,p,22,-408)
+e.text=ah(e,"Quick Ride Summons",bz,0,0,CT)
+bA(e,function()return(UI.lastRidePlan and UI.lastRidePlan.title)or"Quick Ride Summons"end,function()return(UI.lastRidePlan and UI.lastRidePlan.sub)or"Select bookings with fair drivers."end)
+A.ApplySummonButton(e);if e.sub then e.sub:SetText("Select bookings with fair drivers")end
+e:SetScript("OnClick",function()
+if e._osDimmed then return end;if M.active then bb();return end
 if UI.rideMode=="qb_list"or UI.rideMode=="qb_map"then
-local l=QBM()and QBM().lastLoc;if l and l.qrAvailable then Rdr.QuickRideLocation(l.key,l.qrPrice)elseif l and l.canBookNormal then Rdr.QuickBookLocation(l.key,l.normalBookPrice)end;return
+local l=ap()and ap().lastLoc;if l and l.qrAvailable then M.QuickRideLocation(l.key,l.qrPrice)elseif l and l.canBookNormal then M.QuickBookLocation(l.key,l.normalBookPrice)end;return
 end
 UI.SetRideMode("qb_list")
 end)
-p.rideActionBtn=rb
+p.rideActionBtn=e
 end
-local function ClrDFoc(p)for _,b in ipairs({p.destBox,p.priceBox,p.noteBox,p.crewBox})do if b and IsFn(b.ClearFocus)then pcall(b.ClearFocus,b)end end end
-local function BuildDrive(p)
-local sc=MkCd(p,464,184,8,-6);MkL(sc,"|cffc084fcShift Setup|r",FNS,10,-8)
-MkL(sc,"Destination:",FHS,10,-35);p.destBox=P1(MkBx(sc,224,22),TL,sc,100,-30)
-p.currentLocBtn=P2(MkB(sc,"Current Location",122,22,function()
-local cur=OS.Places.Current();if cur and cur~=""then p.destBox:SetText(cur);Drv.UpdateShiftFields(cur,nil,nil)else Print("Could not read your current zone.")end
+local function bU(t)for _,b in ipairs(t)do if b and E(b.ClearFocus)then pcall(b.ClearFocus,b)end end end
+local function bh(p)
+local a=aq(p,464,184,8,-6);ah(a,"|cffc084fcShift Setup|r",bZ,10,-8)
+ah(a,"Destination:",T,10,-35);p.destBox=J(ai(a,224,22),TL,a,100,-30)
+p.currentLocBtn=P2(I(a,"Current Location",122,22,function()
+local e=OS.Places.Current();if e and e~=""then p.destBox:SetText(e);g.UpdateShiftFields(e,nil,nil)else B("Could not read your current zone.")end
 end,"default","Use Current Location","Fill Destination with your current WoW zone or subzone."),LT,p.destBox,RT,6,0)
-MkL(sc,"Price:",FHS,10,-65);p.priceBox=P1(MkBx(sc,102,22),TL,sc,100,-60);MkCl(sc,"e.g. 1g, 1g 50s, 0 = free",FDS,210,-65,nil,nil,-10)
-MkL(sc,"Note:",FHS,10,-95);p.noteBox=P1(MkBx(sc,352,22),TL,sc,100,-90)
-MkL(sc,"Quick Rides:",FHS,10,-125);MkCl(sc,"Quick Ride pool: Free or 10s - 2g",FDS,100,-125,nil,nil,-112)
-p.qrOptInBtn=P1(MkB(sc,"OFF",96,22,function()EnsureDB();Drv.SetAcceptQuickRides(not(DDb().acceptQuickRides==true));UpQr(p.qrOptInBtn,"ON","OFF")end,"subtle","Quick Rides",QrTip),TR,sc,-10,-120)
+ah(a,"Price:",T,10,-65);p.priceBox=J(ai(a,102,22),TL,a,100,-60);H(a,"e.g. 1g, 1g 50s, 0 = free",aH,210,-65,nil,nil,-10)
+ah(a,"Note:",T,10,-95);p.noteBox=J(ai(a,352,22),TL,a,100,-90)
+ah(a,"Quick Rides:",T,10,-125);H(a,"Quick Ride pool: Free or 10s - 2g",aH,100,-125,nil,nil,-112)
+p.qrOptInBtn=J(I(a,"OFF",96,22,function()z();g.SetAcceptQuickRides(not(L().acceptQuickRides==true));bu(p.qrOptInBtn,"ON","OFF")end,"subtle","Quick Rides",bG),TR,a,-10,-120)
 if p.qrOptInBtn.SetMotionScriptsWhileDisabled then p.qrOptInBtn:SetMotionScriptsWhileDisabled(true)end
-MkL(sc,"Whisper back:",FHS,10,-155);MkCl(sc,"Auto-reply once/hr to /Services demand",FDS,100,-155,nil,nil,-112)
-p.wbSetupBtn=P1(MkB(sc,"OFF",96,22,function()EnsureDB();DDb().whisperBack=not(DDb().whisperBack and true or false);UI.RefreshDrive()end,"default","Whisper Back","Opt-in auto-whisper to matching /Services demand (1x/player/hr, >=8s gap)."),TR,sc,-10,-150)
-local cc=MkCd(p,464,140,8,-198);MkL(cc,"|cffc084fcClicker Crew|r",FNS,10,-10)
-p.inviteCrewBtn=P1(MkB(cc,"Invite Crew",96,20,function()
-local n,err=Drv.InviteCrew();if n and n>0 then Print("Invited "..n.." crew member(s).")elseif err then Print("Invite Crew failed: "..err)end
-end,"default","Invite Crew","Invite listed clicker crew to party/raid."),TR,cc,-10,-6)
-local function AddC()local ok,err=Drv.AddCrew(p.crewBox:GetText());if ok then p.crewBox:SetText("")else Print("Crew add failed: "..Str(err,"error"))end end
-p.crewBox=P1(MkBx(cc,386,22),TL,cc,10,-32)
-p.crewBox:SetScript("OnEnterPressed",function(self)AddC();if self.ClearFocus then self:ClearFocus()end end)
-p.addCrewBtn=P2(MkB(cc,"Add",52,22,AddC,"default","Add Crew","Add clicker character name (max 3)."),LT,p.crewBox,RT,6,0)
-p.crewEmptyLabel=MkCl(cc,"Add up to 3 clicker names (Friends/Guild for pre-invite online status).",FDS,12,-74,nil,nil,-12)
+ah(a,"Whisper back:",T,10,-155);H(a,"Auto-reply once/hr to /Services demand",aH,100,-155,nil,nil,-112)
+p.wbSetupBtn=J(I(a,"OFF",96,22,function()z();L().whisperBack=not(L().whisperBack and true or false);UI.RefreshDrive()end,"default","Whisper Back","Opt-in auto-whisper to matching /Services demand (1x/player/hr, >=8s gap)."),TR,a,-10,-150)
+local c=aq(p,464,140,8,-198);ah(c,"|cffc084fcClicker Crew|r",bZ,10,-10)
+p.inviteCrewBtn=J(I(c,"Invite Crew",96,20,function()
+local n,e=g.InviteCrew();if n and n>0 then B("Invited "..n.." crew member(s).")elseif e then B("Invite Crew failed: "..e)end
+end,"default","Invite Crew","Invite listed clicker crew to party/raid."),TR,c,-10,-6)
+local function d()local f,e=g.AddCrew(p.crewBox:GetText());if f then p.crewBox:SetText("")else B("Crew add failed: "..O(e,"error"))end end
+p.crewBox=J(ai(c,386,22),TL,c,10,-32)
+p.crewBox:SetScript("OnEnterPressed",function(self)d();if self.ClearFocus then self:ClearFocus()end end)
+p.addCrewBtn=P2(I(c,"Add",52,22,d,"default","Add Crew","Add clicker character name (max 3)."),LT,p.crewBox,RT,6,0)
+p.crewEmptyLabel=H(c,"Add up to 3 clicker names (Friends/Guild for pre-invite online status).",aH,12,-74,nil,nil,-12)
 p.crewRows={}
-for i=1,MAX_CREW_ROWS do
-local row=MkCd(cc,444,22,10,-60-(i-1)*26,PAL.cardSubBg,PAL.btnBorder)
-row.rmBtn=P1(MkB(row,"x",20,16,function(self)if self.crewName then Drv.RemoveCrew(self.crewName)end end,"danger","Remove Crew","Remove clicker from list."),RT,row,-3,0)
-row.statusBadge=P2(MkFS(row,FHS),RT,row.rmBtn,LT,-8,0);row.text=MkCl(row,"",FHS,8,nil,row.statusBadge,LT,-8);row:Hide();p.crewRows[i]=row
+for i=1,ax do
+local e=aq(c,444,22,10,-60-(i-1)*26,Z.cardSubBg,Z.btnBorder)
+e.rmBtn=J(I(e,"x",20,16,function(self)if self.crewName then g.RemoveCrew(self.crewName)end end,"danger","Remove Crew","Remove clicker from list."),RT,e,-3,0)
+e.statusBadge=P2(aJ(e,T),RT,e.rmBtn,LT,-8,0);e.text=H(e,"",T,8,nil,e.statusBadge,LT,-8);e:Hide();p.crewRows[i]=e
 end
-local sb=CreateFrame("Button",nil,p);sb:SetSize(436,46);P1(sb,TL,p,22,-402)
-sb.text=MkL(sb,"Start Summon Service",FNL,0,0,CT);Tip(sb,"Start / Return","Open the Mini HUD as your only active shift window.")
-Theme.ApplySummonButton(sb);if sb.sub then sb.sub:SetText("Opens Mini HUD & Summon Portal")end
-sb:SetScript("OnClick",function()
-local rd,rp,nt=San(p.destBox:GetText(),40),San(p.priceBox:GetText(),24),San(p.noteBox:GetText(),48)
-if rd==""then Print("Enter a Destination or click Current Location first.");return end
-local pp,lp=OS.ParseMoney(rp),rp:lower()
-local zOk=lp==""or lp:find("^0+%.?0*%s*[gsc]?$")~=nil or lp:find("^0+%s*g%s+0+%s*s$")~=nil or lp:find("free",1,true)~=nil or lp:find("ask",1,true)~=nil
-if pp==0 and not zOk then Print("Invalid Price '"..rp.."' — use e.g. 1g, 1g 50s, or 0 for free.");return end
-ClrDFoc(p);p._lastDbDest,p._lastDbPrice,p._lastDbNote=nil,nil,nil;if UI.frame then UI.frame:Hide()end
-if Drv.state=="closed"then Drv.Open(rd,pp,nil,nt)elseif not Drv.UpdateShiftFields(rd,pp,nt)then UI.SyncCastButton()end
+local b=CreateFrame("Button",nil,p);b:SetSize(436,46);J(b,TL,p,22,-402)
+b.text=ah(b,"Start Summon Service",bz,0,0,CT);bA(b,"Start / Return","Open the Mini HUD as your only active shift window.")
+A.ApplySummonButton(b);if b.sub then b.sub:SetText("Opens Mini HUD & Summon Portal")end
+b:SetScript("OnClick",function()
+local f,h,j=ba(p.destBox:GetText(),40),ba(p.priceBox:GetText(),24),ba(p.noteBox:GetText(),48)
+if f==""then B("Enter a Destination or click Current Location first.");return end
+local i,e=OS.ParseMoney(h),h:lower()
+local k=e==""or e:find("^0+%.?0*%s*[gsc]?$")~=nil or e:find("^0+%s*g%s+0+%s*s$")~=nil or e:find("free",1,true)~=nil or e:find("ask",1,true)~=nil
+if i==0 and not k then B("Invalid Price '"..h.."' — use e.g. 1g, 1g 50s, or 0 for free.");return end
+bU({p.destBox,p.priceBox,p.noteBox,p.crewBox});p._lastDbDest,p._lastDbPrice,p._lastDbNote=nil,nil,nil;if UI.frame then UI.frame:Hide()end
+if g.state=="closed"then g.Open(f,i,nil,j)elseif not g.UpdateShiftFields(f,i,j)then UI.SyncCastButton()end
 end)
-p.startServiceBtn=sb
+p.startServiceBtn=b
 end
-local function GetHealth()
-if Host and IsFn(Host.ConnectionHealth)then local ok,h=pcall(Host.ConnectionHealth);if ok and IsTbl(h)then return h end end
+local function aF()
+if G and E(G.ConnectionHealth)then local a,h=pcall(G.ConnectionHealth);if a and ag(h)then return h end end
 return{level="loading",summary="Checking networks...",rows={},primaryFix=nil}
 end
-local lastHAt=-1
-local function RefHealth(force)
-local sm=UI.reachModal and UI.reachModal:IsShown();if not(FSh()or sm)then return end
-local now=OS.Now()
-if not force and not sm and UI.connBtn and UI.connBtn._osLastConnLbl=="OK"and lastHAt>=0 and now>=lastHAt and(now-lastHAt)<1 then return end
-lastHAt=now;local h=UI.RefreshConnectionBadge();if sm then UI.RefreshReachModal(h)end
+local ay=-1
+local function aw(a)
+local c=UI.reachModal and UI.reachModal:IsShown();if not(ad()or c)then return end
+local b=OS.Now()
+if not a and not c and UI.connBtn and UI.connBtn._osLastConnLbl=="OK"and ay>=0 and b>=ay and(b-ay)<1 then return end
+ay=b;local h=UI.RefreshConnectionBadge();if c then UI.RefreshReachModal(h)end
 end
-local function RunFix(fix)if not fix then return end;if Host and IsFn(Host.RunFix)then Host.RunFix(fix)end;RefHealth(true);if FSh()then UI.RefreshAll()end end
-local function BuildNets(p)
+local function a6(a)if not a then return end;if G and E(G.RunFix)then G.RunFix(a)end;aw(true);if ad()then UI.RefreshAll()end end
+local function bq(p)
 p.rows={}
-for i=1,MAX_NET_ROWS do
-local row=MkCd(p,464,48,8,-8-(i-1)*53)
-row.toggleBtn=P1(MkB(row,"Toggle",72,24,function(self)
+for i=1,aC do
+local a=aq(p,464,48,8,-8-(i-1)*53)
+a.toggleBtn=J(I(a,"Toggle",72,24,function(self)
 if not self.adapterId then return end
-if InCbt()or IsRes()then Print("Finish combat/restriction before toggling networks.");return end
-Host.SetEnabled(self.adapterId,not Host.IsEnabled(self.adapterId))
-end,"default","Toggle Adapter","Enable or disable network adapter."),RT,row,-10,0)
-row.fixBtn=P2(MkB(row,"Fix",54,24,function(self)if self.fix then RunFix(self.fix)end end,"warn","Fix Network","Run one-click fix for this network."),RT,row.toggleBtn,LT,-6,0)
-row.fixBtn:Hide();row.title=MkCl(row,"",FN,10,-8,nil,nil,-148);row.meta=MkCl(row,"",FDS,10,-27,nil,nil,-148);row._lastHasFix=true;row:Hide();p.rows[i]=row
+if aj()or aE()then B("Finish combat/restriction before toggling networks.");return end
+G.SetEnabled(self.adapterId,not G.IsEnabled(self.adapterId))
+end,"default","Toggle Adapter","Enable or disable network adapter."),RT,a,-10,0)
+a.chBtn=P2(I(a,"CH",34,24,function(self)local b=self.adapterId or a.aid;if b then UI.ToggleChannelsModal(b)end end,"default","Channels","Inspect live/next channels, WoW slots, and activity."),RT,a.toggleBtn,LT,-6,0)
+a.chBtn:Hide()
+a.fixBtn=P2(I(a,"Fix",54,24,function(self)if self.fix then a6(self.fix)end end,"warn","Fix Network","Run one-click fix for this network."),RT,a.chBtn,LT,-6,0)
+a.fixBtn:Hide();a.title=H(a,"",FN,10,-8,nil,nil,-188);a.meta=H(a,"",aH,10,-27,nil,nil,-188);a._lastRI=-188;a:Hide();p.rows[i]=a
 end
 end
-local function BuildBlk(p)
-local fc=MkCd(p,464,62,8,-6)
-MkL(fc,"Name:",FHS,8,-13);p.nameBox=P1(MkBx(fc,156,22),TL,fc,50,-8);MkL(fc,"Role:",FHS,214,-13)
-p.roleBtn=P1(MkB(fc,"both",68,22,function()UI.blockRoleIdx=(UI.blockRoleIdx%#BLOCK_ROLES)+1;p.roleBtn.text:SetText(BLOCK_ROLES[UI.blockRoleIdx])end,"default","Block Role","Cycle both / driver / rider."),TL,fc,248,-8)
-p.addBtn=P1(MkB(fc,"Add Block",132,22,function()
-local ok,err=Blk.Add(p.nameBox:GetText(),BLOCK_ROLES[UI.blockRoleIdx]or"both",p.noteBox:GetText(),"manual")
-if ok then p.nameBox:SetText("");p.noteBox:SetText("")else Print("Block failed: "..Str(err,"invalid"))end
-end,"primary","Add Block","Add player to local blocklist (silent drop)."),TL,fc,324,-8)
-MkL(fc,"Note:",FHS,8,-39);p.noteBox=P1(MkBx(fc,266,22),TL,fc,50,-34)
-p.clearLetDownBtn=P1(MkB(fc,"Clear Let-Downs",132,22,function()Rdr.ClearLetDown();Print("Cleared local let-down penalties.");UI.RefreshBlocklist()end,"subtle","Clear Let-Downs","Clear active 24h let-down penalties."),TL,fc,324,-34)
-p.letDownLabel=MkCl(p,"",FDS,10,-76,nil,nil,-10)
-local lf=CreateFrame("Frame",nil,p);lf:SetSize(464,290);P1(lf,TL,p,8,-96)
-if lf.EnableMouseWheel then lf:EnableMouseWheel(true);lf:SetScript("OnMouseWheel",function(_,d)UI.blockScrollOffset=max(0,UI.blockScrollOffset-(d or 0));UI.RefreshBlocklist()end)end
+local function bD(p)
+local a=aq(p,464,62,8,-6)
+ah(a,"Name:",T,8,-13);p.nameBox=J(ai(a,156,22),TL,a,50,-8);ah(a,"Role:",T,214,-13)
+p.roleBtn=J(I(a,"both",68,22,function()UI.blockRoleIdx=(UI.blockRoleIdx%#as)+1;p.roleBtn.text:SetText(as[UI.blockRoleIdx])end,"default","Block Role","Cycle both / driver / rider."),TL,a,248,-8)
+p.addBtn=J(I(a,"Add Block",132,22,function()
+local d,c=bm.Add(p.nameBox:GetText(),as[UI.blockRoleIdx]or"both",p.noteBox:GetText(),"manual")
+if d then p.nameBox:SetText("");p.noteBox:SetText("")else B("Block failed: "..O(c,"invalid"))end
+end,"primary","Add Block","Add player to local blocklist (silent drop)."),TL,a,324,-8)
+ah(a,"Note:",T,8,-39);p.noteBox=J(ai(a,266,22),TL,a,50,-34)
+p.clearLetDownBtn=J(I(a,"Clear Let-Downs",132,22,function()M.ClearLetDown();B("Cleared local let-down penalties.");UI.RefreshBlocklist()end,"subtle","Clear Let-Downs","Clear active 24h let-down penalties."),TL,a,324,-34)
+p.letDownLabel=H(p,"",aH,10,-76,nil,nil,-10)
+local b=CreateFrame("Frame",nil,p);b:SetSize(464,290);J(b,TL,p,8,-96)
+if b.EnableMouseWheel then b:EnableMouseWheel(true);b:SetScript("OnMouseWheel",function(_,d)UI.blockScrollOffset=aS(0,UI.blockScrollOffset-(d or 0));UI.RefreshBlocklist()end)end
 p.rows={}
-for i=1,MAX_BLOCK_ROWS do
-local row=MkCd(lf,464,28,0,-(i-1)*32)
-row.unblockBtn=P1(MkB(row,"Unblock",66,20,function(self)if self.entryKey or self.entryName then Blk.Remove(self.entryKey or self.entryName)end end,"default","Unblock","Remove from blocklist."),RT,row,-6,0)
-row.text=MkCl(row,"",FHS,8,nil,row.unblockBtn,LT,-6);row:Hide();p.rows[i]=row
+for i=1,U do
+local c=aq(b,464,28,0,-(i-1)*32)
+c.unblockBtn=J(I(c,"Unblock",66,20,function(self)if self.entryKey or self.entryName then bm.Remove(self.entryKey or self.entryName)end end,"default","Unblock","Remove from blocklist."),RT,c,-6,0)
+c.text=H(c,"",T,8,nil,c.unblockBtn,LT,-6);c:Hide();p.rows[i]=c
 end
-p.emptyLabel=MkCl(p,"Blocklist is empty.",FDS,16,-110,nil,nil,-16);p.moreLabel=MkCl(p,"",FDS,24,-418,nil,nil,-24)
+p.emptyLabel=H(p,"Blocklist is empty.",aH,16,-110,nil,nil,-16);p.moreLabel=H(p,"",aH,24,-418,nil,nil,-24)
 end
-local function BuildSet(p)
-local sc=MkCd(p,464,436,8,-2);MkCl(sc,"OpenSummons Settings (saved locally per account):",FN,12,-6,nil,nil,-12)
-local function AddT(y,l,tip,gF,sF)MkCl(sc,l,FHS,12,y-3,nil,nil,-108);return P1(MkB(sc,"ON",78,17,function()sF(not gF());UI.RefreshSettings()end,"default",l,tip),TR,sc,-12,y)end
-p.autoInviteBtn=AddT(-22,"Auto-Invite Riders","Invite incoming riders automatically when Available.",function()return DDb().autoInvite~=false end,function(v)if Drv and Drv.SetAutoInvite then Drv.SetAutoInvite(v)else DDb().autoInvite=v;UI.SyncCastButton()end;if UI.panels and UI.panels.drive then UpQr(UI.panels.drive.qrOptInBtn,"ON","OFF")end end)
-p.whisperBackBtn=AddT(-40,"Whisper-Back /Services","Reply once/hr to matching public requests (opt-in).",function()return DDb().whisperBack and true or false end,function(v)DDb().whisperBack=v;if UI.miniHud and UI.miniHud:IsShown()then RefMH()end end)
-p.autoThankBtn=AddT(-58,"Auto-Thank Driver (Rider)","Whisper thanks on Thank & Leave click.",function()return OS.db.rider.autoThank~=false end,function(v)OS.db.rider.autoThank=v end)
-p.soundsBtn=AddT(-76,"Alert Sounds & Flash","Sound & flash on request, invite, summon.",function()return DDb().sounds and true or false end,function(v)DDb().sounds=v end)
-p.autoPauseBtn=AddT(-94,"Auto-Pause Driver Shift","Auto-pause on combat, death, shards, AFK, taxi, instance.",function()return DDb().autoPause and true or false end,function(v)DDb().autoPause=v;Drv.EvaluateAutoPause()end)
-p.autoLeaveBtn=AddT(-112,"Auto-Leave Party on Cancel","Leave group automatically when clicking Cancel.",function()return OS.db.rider.autoLeaveOnCancel and true or false end,function(v)OS.db.rider.autoLeaveOnCancel=v end)
-p.partyCalloutBtn=AddT(-130,"Party Callout in Macro","Append /p callout trimmed first to <=255B.",function()return DDb().partyCallout and true or false end,function(v)DDb().partyCallout=v;UI.SyncCastButton()end)
-p.minimapBtn=AddT(-148,"Show Minimap Button","Show/hide minimap icon (/os minimap).",function()return OS.db.ui.showMinimap~=false end,function(v)if OS.MinimapButton then OS.MinimapButton.SetShown(v)else OS.db.ui.showMinimap=v end end)
-p.mapPinsBtn=AddT(-166,"Show World Map Pins","Show OpenSummons logo pins on World Map (/os mappins).",function()return OS.db.ui.showMapPins~=false end,function(v)OS.db.ui.showMapPins=v;if OS.WorldMapPins and OS.WorldMapPins.Refresh then OS.WorldMapPins.Refresh()end end)
-MkCl(sc,"Realm Ruleset",FHS,12,-188,nil,nil,-108)
-p.rulesetBtn=P1(MkB(sc,"Auto",78,20,function()
-EnsureDB();local cur,nxt=Str(DDb().ruleset,""),RULESETS[1]
-for i=1,#RULESETS do if RULESETS[i]:lower()==cur:lower()then nxt=RULESETS[(i%#RULESETS)+1];break end end
-DDb().ruleset=nxt
+local function bE(p)
+local a=aq(p,464,436,8,-2);H(a,"OpenSummons Settings (saved locally per account):",FN,12,-6,nil,nil,-12)
+local function b(c,y,l,d,i,k)H(a,l,T,c==0 and 12 or 237,y-3,nil,nil,c==0 and-288 or-63);local m=I(a,"ON",46,17,function()k(not i());UI.RefreshSettings()end,"default",l,d);return c==0 and J(m,TL,a,181,y)or J(m,TR,a,-12,y)end
+p.autoInviteBtn=b(0,-22,"Auto-Invite Riders","Invite incoming riders automatically when Available.",function()return L().autoInvite~=false end,function(v)if g and g.SetAutoInvite then g.SetAutoInvite(v)else L().autoInvite=v;UI.SyncCastButton()end;if UI.panels and UI.panels.drive then bu(UI.panels.drive.qrOptInBtn,"ON","OFF")end end)
+p.whisperBackBtn=b(1,-22,"Whisper-Back /Services","Reply once/hr to matching public requests (opt-in).",function()return L().whisperBack and true or false end,function(v)L().whisperBack=v;if UI.miniHud and UI.miniHud:IsShown()then bo()end end)
+p.autoThankBtn=b(0,-41,"Auto-Thank Driver (Rider)","Whisper thanks on Thank & Leave click.",function()return OS.db.rider.autoThank~=false end,function(v)OS.db.rider.autoThank=v end)
+p.soundsBtn=b(1,-41,"Alert Sounds & Flash","Sound & flash on request, invite, summon.",function()return L().sounds and true or false end,function(v)L().sounds=v end)
+p.autoPauseBtn=b(0,-60,"Auto-Pause Driver Shift","Auto-pause on combat, death, shards, AFK, taxi, instance.",function()return L().autoPause and true or false end,function(v)L().autoPause=v;g.EvaluateAutoPause()end)
+p.autoLeaveBtn=b(1,-60,"Auto-Leave Party on Cancel","Leave group automatically when clicking Cancel.",function()return OS.db.rider.autoLeaveOnCancel and true or false end,function(v)OS.db.rider.autoLeaveOnCancel=v end)
+p.partyCalloutBtn=b(0,-79,"Party Callout in Macro","Append /p callout trimmed first to <=255B.",function()return L().partyCallout and true or false end,function(v)L().partyCallout=v;UI.SyncCastButton()end)
+p.minimapBtn=b(1,-79,"Show Minimap Button","Show/hide minimap icon (/os minimap).",function()return OS.db.ui.showMinimap~=false end,function(v)if OS.MinimapButton then OS.MinimapButton.SetShown(v)else OS.db.ui.showMinimap=v end end)
+p.mapPinsBtn=b(0,-98,"Show World Map Pins","Show OpenSummons logo pins on World Map (/os mappins).",function()return OS.db.ui.showMapPins~=false end,function(v)OS.db.ui.showMapPins=v;if OS.WorldMapPins and OS.WorldMapPins.Refresh then OS.WorldMapPins.Refresh()end end)
+H(a,"Map icon size",T,237,-101,nil,nil,-112)
+p.mapIconSizeBtn=J(I(a,"Large Pin",94,17,function()
+z();local s=O(OS.db.ui.mapIconSize,"large"):lower()
+OS.db.ui.mapIconSize=(s=="small")and"logo"or((s=="logo")and"large"or"small")
+if OS.WorldMapPins and OS.WorldMapPins.Refresh then OS.WorldMapPins.Refresh()end;UI.RefreshSettings()
+end,"default","Map icon size","Cycle World Map pin style: Large Pin / Small Pin / Logo."),TR,a,-12,-98)
+H(a,"Realm Ruleset",T,12,-124,nil,nil,-108)
+p.rulesetBtn=J(I(a,"Auto",78,20,function()
+z();local l,k=O(L().ruleset,""),an[1]
+for i=1,#an do if an[i]:lower()==l:lower()then k=an[(i%#an)+1];break end end
+L().ruleset=k
 if OS.ClearOtherRuleset then OS.ClearOtherRuleset()end
-if Host and Host.RemoveDriver then for _,d in ipairs(Host.GetDrivers("",true))do local rn=d.rawName or d.name;for _,id in ipairs({"native","wuber","wyft","sumunion"})do Host.RemoveDriver(id,rn)end end end
-if Host and Host.PingAll then Host.PingAll(true)end
-if Drv.IsBroadcasting()then Host.BroadcastShift(Drv.GetShift())end;UI.RefreshSettings()
-end,"default","Realm Ruleset","Cycle Auto / EU-PvE..US-HC ruleset code."),TR,sc,-12,-186)
-MkCl(sc,"Seats Mode",FHS,12,-210,nil,nil,-168)
-p.seatsModeBtn=P1(MkB(sc,"Auto",78,20,function()
-EnsureDB();local cur,nxt=Str(DDb().seatsMode,"auto"):lower(),SEATS_MODES[1]
-for i=1,#SEATS_MODES do if SEATS_MODES[i]==cur then nxt=SEATS_MODES[(i%#SEATS_MODES)+1];break end end
-Drv.SetSeatsMode(nxt);UI.RefreshSettings()
-end,"default","Seats Mode","Auto detects party (5) / raid (40); Manual uses the count beside it."),TR,sc,-62,-208)
-p.seatsBox=P1(MkBx(sc,42,20,function(self)local n=floor(Num(self:GetText(),-1));if n>=0 then Drv.SetSeats(n)end;UI.RefreshSettings()end),TR,sc,-12,-208)
-local function SvSh()EnsureDB();DDb().minShards=max(0,floor(Num(p.minShardsBox:GetText(),1)));Drv.EvaluateAutoPause()end
-local function SvCd()EnsureDB();DDb().adCooldown=max(300,min(1800,floor(Num(p.adCooldownBox:GetText(),900))))end
-local function SvKw()EnsureDB();local kw=San(p.kwBox:GetText(),20);if kw~=""then DDb().whisperKeyword=kw end end
-local function SvAd()EnsureDB();local s=San(p.adTextBox:GetText(),180);if s~=""then DDb().adText=s end end
-local function SvPt()EnsureDB();DDb().partyText=San(p.partyTextBox:GetText(),160);UI.SyncCastButton()end
-MkL(sc,"Min Shards:",FHS,12,-237);p.minShardsBox=P1(MkBx(sc,38,20,function()SvSh();UI.RefreshSettings()end),TL,sc,84,-234)
-MkL(sc,"CD(s):",FHS,132,-237);p.adCooldownBox=P1(MkBx(sc,52,20,function()SvCd();UI.RefreshSettings()end),TL,sc,170,-234)
-MkL(sc,"Whisper word:",FHS,232,-237);p.kwBox=P1(MkBx(sc,134,20,function()SvKw();UI.RefreshSettings();UI.SyncCastButton()end),TR,sc,-12,-234)
-MkCl(sc,"/Services Ad Template ({dest}, {price}):",FHS,12,-259,nil,nil,-12);p.adTextBox=P1(MkBx(sc,440,22,SvAd),TL,sc,12,-274)
-MkCl(sc,"Party Callout Template ({rider}, {dest}, {price}):",FHS,12,-301,nil,nil,-12);p.partyTextBox=P1(MkBx(sc,440,22,SvPt),TL,sc,12,-316)
-P1(MkB(sc,"Save Settings",112,24,function()SvSh();SvCd();SvKw();SvAd();SvPt();Print("Settings saved.");UI.RefreshAll()end,"primary","Save Settings","Apply numeric and template settings."),TL,sc,12,-345)
-p.historyLabel=MkCl(sc,"",FNS,136,-351,nil,nil,-12)
-MkCl(sc,"Test Mode (UI Sandbox)",FHS,12,-380,nil,nil,-108)
-p.testModeBtn=P1(MkB(sc,"OFF",78,20,function()OS.TestMode.SetEnabled(not IsTM())end,"subtle","Test Mode (UI Sandbox)","Seed local synthetic drivers to test UI without sending network traffic (/os testmode)."),TR,sc,-12,-376)
-MkCl(sc,"Keybindings: ESC -> Key Bindings -> AddOns -> OpenSummons",FDS,12,-405,nil,nil,-12)
+if G and G.RemoveDriver then for _,d in ipairs(G.GetDrivers("",true))do local i=d.rawName or d.name;for _,m in ipairs({"native","wuber","wyft","sumunion"})do G.RemoveDriver(m,i)end end end
+if G and G.PingAll then G.PingAll(true)end
+if g.IsBroadcasting()then G.BroadcastShift(g.GetShift())end;UI.RefreshSettings()
+end,"default","Realm Ruleset","Cycle Auto / EU-PvE..US-HC ruleset code."),TR,a,-12,-120)
+H(a,"Seats Mode",T,12,-148,nil,nil,-168)
+p.seatsModeBtn=J(I(a,"Auto",78,20,function()
+z();local k,d=O(L().seatsMode,"auto"):lower(),V[1]
+for i=1,#V do if V[i]==k then d=V[(i%#V)+1];break end end
+g.SetSeatsMode(d);UI.RefreshSettings()
+end,"default","Seats Mode","Auto detects party (5) / raid (40); Manual uses the count beside it."),TR,a,-62,-144)
+local q={};local function m(...)local b=ai(...);q[#q+1]=b;return b end
+p.seatsBox=J(m(a,42,20,function(self)local n=Q(aI(self:GetText(),-1));if n>=0 then g.SetSeats(n)end;UI.RefreshSettings()end),TR,a,-12,-144)
+local function c()z();L().minShards=aS(0,Q(aI(p.minShardsBox:GetText(),1)));g.EvaluateAutoPause()end
+local function e()z();L().adCooldown=aS(300,a9(1800,Q(aI(p.adCooldownBox:GetText(),900))))end
+local function f()z();local d=ba(p.kwBox:GetText(),20);if d~=""then L().whisperKeyword=d end end
+local function h()z();local s=ba(p.adTextBox:GetText(),180);if s~=""then L().adText=s end end
+local function j()z();L().partyText=ba(p.partyTextBox:GetText(),160);UI.SyncCastButton()end
+local function k(r)z();local x,t,d=r and p.riderThanksBox or p.driverThanksBox,r and OS.db.rider or L(),r and OS.DEFAULTS.rider.thanksText or OS.DEFAULTS.driver.thanksText;local s=ba(x:GetText(),180);if s==""then s=d end;t.thanksText=s;if not aa(x)then x:SetText(s)end;if not r then UI.SyncCastButton()end end
+ah(a,"Min Shards:",T,12,-172);p.minShardsBox=J(m(a,38,20,function()c();UI.RefreshSettings()end),TL,a,84,-169)
+ah(a,"CD(s):",T,132,-172);p.adCooldownBox=J(m(a,52,20,function()e();UI.RefreshSettings()end),TL,a,170,-169)
+ah(a,"Whisper word:",T,232,-172);p.kwBox=J(m(a,134,20,function()f();UI.RefreshSettings();UI.SyncCastButton()end),TR,a,-12,-169)
+H(a,"/Services Ad Template ({dest}, {price}):",T,12,-194,nil,nil,-12);p.adTextBox=J(m(a,440,22,h),TL,a,12,-208)
+H(a,"Party Callout Template ({rider}, {dest}, {price}):",T,12,-234,nil,nil,-12);p.partyTextBox=J(m(a,440,22,j),TL,a,12,-248)
+H(a,"Rider Thank-You ({driver}, {dest}, {price}):",T,12,-274,nil,nil,-12);p.riderThanksBox=J(m(a,440,22,function()k(true)end),TL,a,12,-288)
+H(a,"Driver Thank-You ({rider}, {dest}, {price}):",T,12,-314,nil,nil,-12);p.driverThanksBox=J(m(a,440,22,function()k()end),TL,a,12,-328)
+p.saveBtn=J(I(a,"Save Settings",112,24,function()bU(q);c();e();f();h();j();k(true);k();B("Settings saved.");UI.RefreshAll()end,"primary","Save Settings","Apply numeric and template settings."),TL,a,12,-356)
+p.historyLabel=H(a,"",bZ,136,-362,nil,nil,-12)
+H(a,"Test Mode (UI Sandbox)",T,12,-390,nil,nil,-108)
+p.testModeBtn=J(I(a,"OFF",78,20,function()OS.TestMode.SetEnabled(not aY())end,"subtle","Test Mode (UI Sandbox)","Seed local synthetic drivers to test UI without sending network traffic (/os testmode)."),TR,a,-12,-386)
+H(a,"Keybindings: ESC -> Key Bindings -> AddOns -> OpenSummons",aH,12,-414,nil,nil,-12)
 end
-local function UpNav()
+local function a7()
 if not UI.tabs then return end
-local cnt=(OS.Block and Blk.Count)and Blk.Count()or 0
-if UI.tabs.blocklist and UI.tabs.blocklist.text and UI._lastBlockCnt~=cnt then UI._lastBlockCnt=cnt;UI.tabs.blocklist.text:SetText("Blocklist ("..cnt..")")end
-for id,btn in pairs(UI.tabs)do Theme.ApplyTab(btn,id==UI.activeTab)end
+local a=(OS.Block and bm.Count)and bm.Count()or 0
+if UI.tabs.blocklist and UI.tabs.blocklist.text and UI._lastBlockCnt~=a then UI._lastBlockCnt=a;UI.tabs.blocklist.text:SetText("Blocklist ("..a..")")end
+for c,b in pairs(UI.tabs)do A.ApplyTab(b,c==UI.activeTab)end
 end
-function UI.RefreshTestBadge()Sh(UI.testBadge,IsTM())end
-function UI.RefreshConnectionBadge(health)
-if not UI.connBtn then return health end
-lastHAt=OS.Now();local h=health or GetHealth();local lvl=h and h.level or"loading"
-local var,lbl=(lvl=="ok")and"success"or((lvl=="error")and"danger"or"warn"),(lvl=="ok")and"OK"or((lvl=="error")and"!"or"..")
-if UI.connBtn._osLastConnLbl~=lbl then UI.connBtn._osLastConnLbl=lbl;UI.connBtn.text:SetText(lbl)end
-BtnStyle(UI.connBtn,var);UI.connBtn._osTipTitle="Connection: "..Str(h and h.summary,lvl)
+function UI.RefreshTestBadge()Sh(UI.testBadge,aY())end
+function UI.RefreshConnectionBadge(a)
+if not UI.connBtn then return a end
+ay=OS.Now();local h=a or aF();local c=h and h.level or"loading"
+local d,b=(c=="ok")and"success"or((c=="error")and"danger"or"warn"),(c=="ok")and"OK"or((c=="error")and"!"or"..")
+if UI.connBtn._osLastConnLbl~=b then UI.connBtn._osLastConnLbl=b;UI.connBtn.text:SetText(b)end
+C(UI.connBtn,d);UI.connBtn._osTipTitle="Connection: "..O(h and h.summary,c)
 UI.connBtn._osTipBody=(h and h.primaryFix and h.primaryFix.label)and("Click to open diagnostics · Fix: "..h.primaryFix.label)or"Click to open Connection & Fix diagnostics."
 return h
 end
-function UI.RefreshRide(force)
-local p=UI.panels and UI.panels.ride;if not p then return end;EnsureDB()
-local pr=Host.PingCooldownRemaining and Host.PingCooldownRemaining()or 0
-local pt=pr>0 and("Refresh "..pr.."s")or"Refresh";if p.pingBtn._osLastTxt~=pt then p.pingBtn._osLastTxt=pt;p.pingBtn.text:SetText(pt)end
-local a,mode=Rdr.active,UI.rideMode or"choose";if mode=="choose"and a then mode,UI.rideMode="drivers","drivers"end
-if p._lastMode~=mode then
-p._lastMode=mode
-if p.modeListBtn then BtnStyle(p.modeListBtn,mode=="drivers"and"tabActive"or"default")end
-if p.modeMapBtn then BtnStyle(p.modeMapBtn,mode=="qb_map"and"tabActive"or"default")end
-if p.modeQuickBtn then BtnStyle(p.modeQuickBtn,mode=="qb_list"and"tabActive"or"default")end
+function UI.RefreshRide(c)
+local p=UI.panels and UI.panels.ride;if not p then return end;z()
+local m=G.PingCooldownRemaining and G.PingCooldownRemaining()or 0
+local h=m>0 and("Refresh "..m.."s")or"Refresh";if p.pingBtn._osLastTxt~=h then p.pingBtn._osLastTxt=h;p.pingBtn.text:SetText(h)end
+local a,b=M.active,UI.rideMode or"choose";if b=="choose"and a then b,UI.rideMode="drivers","drivers"end
+if p._lastMode~=b then
+p._lastMode=b
+if p.modeListBtn then C(p.modeListBtn,b=="drivers"and"tabActive"or"default")end
+if p.modeMapBtn then C(p.modeMapBtn,b=="qb_map"and"tabActive"or"default")end
+if p.modeQuickBtn then C(p.modeQuickBtn,b=="qb_list"and"tabActive"or"default")end
 end
-if mode=="choose"then
+if b=="choose"then
 Sh(p.chooseWrap,true);Sh(p.filterCard,false);p.banner:Hide();p.listFrame:Hide();p.emptyLabel:Hide();p.moreLabel:Hide();Sh(p.rideActionBtn,false)
-if QBM()and QBM().HideAll then QBM().HideAll()end;return
+if ap()and ap().HideAll then ap().HideAll()end;return
 end
 Sh(p.chooseWrap,false);Sh(p.filterCard,true);Sh(p.rideActionBtn,true)
-local listY=a and-134 or-72
+local f=a and-134 or-72
 if a then
-local sr=Rdr.STAGE_RANK or{};local isArr=(sr[a.stage]or 0)>=(sr.arrived or 8)
-local step,cap=1,Str(a.stage,a.status)
-if OS.StepBar and IsFn(OS.StepBar.RiderStep)then step,cap=OS.StepBar.RiderStep(a,Rdr.pendingInviteFrom,Rdr.pendingSummon)end
-local qi=(Num(a.queuePos,0)>0 and(" Q#"..floor(a.queuePos))or"")..(Num(a.eta,0)>0 and(" ~"..floor(a.eta).."s")or"")
-if p.banner._lastIsArr~=isArr then
-p.banner._lastIsArr,p.banner.actionBtn._isDismiss=isArr,isArr
-p.banner.actionBtn.text:SetText(isArr and"Dismiss"or"Cancel");BtnStyle(p.banner.actionBtn,isArr and"subtle"or"danger")
-p.banner.actionBtn._osTipTitle=isArr and"Finish / Dismiss"or"Cancel Ride"
-p.banner.actionBtn._osTipBody=isArr and"Dismiss arrived or completed ride."or"Cancel active summon request."
-p.banner.text:ClearAllPoints();P1(p.banner.text,TL,p.banner,10,-7);P1(p.banner.text,TR,p.banner,-70,-7)
+local s=M.STAGE_RANK or{};local i=(s[a.stage]or 0)>=(s.arrived or 8)
+local d,r=1,O(a.stage,a.status)
+if OS.StepBar and E(OS.StepBar.RiderStep)then d,r=OS.StepBar.RiderStep(a,M.pendingInviteFrom,M.pendingSummon)end
+local t=(aI(a.queuePos,0)>0 and(" Q#"..Q(a.queuePos))or"")..(aI(a.eta,0)>0 and(" ~"..Q(a.eta).."s")or"")
+if p.banner._lastIsArr~=i then
+p.banner._lastIsArr,p.banner.actionBtn._isDismiss=i,i
+p.banner.actionBtn.text:SetText(i and"Dismiss"or"Cancel");C(p.banner.actionBtn,i and"subtle"or"danger")
+p.banner.actionBtn._osTipTitle=i and"Finish / Dismiss"or"Cancel Ride"
+p.banner.actionBtn._osTipBody=i and"Dismiss arrived or completed ride."or"Cancel active summon request."
+p.banner.text:ClearAllPoints();J(p.banner.text,TL,p.banner,10,-7);J(p.banner.text,TR,p.banner,-70,-7)
 end
-local pZ=(Rdr.PriceZeroLabel and Rdr.PriceZeroLabel(a))or((a.isQuickRide or a.adapterId=="sumunion"or a.gifted)and"Free"or nil)
-p.banner.text:SetText((a.isQuickRide and"|cfffbbf24[QUICK]|r "or"|cff38bdf8[NORMAL]|r ")..a.driver.." -> "..a.dest.." ("..FM(a.price,pZ)..") · "..cap..qi)
+local u=(M.PriceZeroLabel and M.PriceZeroLabel(a))or((a.isQuickRide or a.adapterId=="sumunion"or a.gifted)and"Free"or nil)
+p.banner.text:SetText((a.isQuickRide and"|cfffbbf24[QUICK]|r "or"|cff38bdf8[NORMAL]|r ")..a.driver.." -> "..a.dest.." ("..FM(a.price,u)..") · "..r..t)
 Sh(p.banner.actionBtn,true)
 if p.banner.stepBar then
 if p.banner.stepBar._osLastLayoutW~=444 then p.banner.stepBar._osLastLayoutW=444;p.banner.stepBar:Layout(444)end
-SetSB(p.banner.stepBar,step,OS.StepBar.RIDER_LABELS,(step>=5)and"green"or"purple",nil);Sh(p.banner.stepBar,true)
+a4(p.banner.stepBar,d,OS.StepBar.RIDER_LABELS,(d>=5)and"green"or"purple",nil);Sh(p.banner.stepBar,true)
 end
 Sh(p.banner,true)
 elseif p.banner:IsShown()then
-p.banner.actionBtn:Hide();if p.banner.stepBar then SetSB(p.banner.stepBar,0,OS.StepBar.RIDER_LABELS,"purple",nil);p.banner.stepBar:Hide()end;p.banner:Hide()
+p.banner.actionBtn:Hide();if p.banner.stepBar then a4(p.banner.stepBar,0,OS.StepBar.RIDER_LABELS,"purple",nil);p.banner.stepBar:Hide()end;p.banner:Hide()
 end
-if p._lastListY~=listY then
-p._lastListY=listY;if QBM()and QBM().SetTopOffset then QBM().SetTopOffset(listY)end
-p.listFrame:ClearAllPoints();P1(p.listFrame,TL,p,8,listY);p.listFrame:SetSize(464,a and 240 or 300)
-p.emptyLabel:ClearAllPoints();P1(p.emptyLabel,TL,p,16,listY-16);P1(p.emptyLabel,TR,p,-16,listY-16)
+if p._lastListY~=f then
+p._lastListY=f;if ap()and ap().SetTopOffset then ap().SetTopOffset(f)end
+p.listFrame:ClearAllPoints();J(p.listFrame,TL,p,8,f);p.listFrame:SetSize(464,a and 240 or 300)
+p.emptyLabel:ClearAllPoints();J(p.emptyLabel,TL,p,16,f-16);J(p.emptyLabel,TR,p,-16,f-16)
 end
-local flt=p.filterBox and p.filterBox:GetText()or""
-if mode=="qb_list"or mode=="qb_map"then
+local n=p.filterBox and p.filterBox:GetText()or""
+if b=="qb_list"or b=="qb_map"then
 p.listFrame:Hide();p.emptyLabel:Hide();p.moreLabel:Hide()
-local sl,mt=nil,nil;if QBM()and QBM().Refresh then sl,mt=QBM().Refresh(mode,flt,force)end
-local ct=(mt and mt.totalLocations or 0).." hubs · |cfffbbf24"..(mt and mt.qrLocations or 0).." Quick|r"
-if p._lastCountTxt~=ct then p._lastCountTxt=ct;p.countLabel:SetText(ct)end
+local d,i=nil,nil;if ap()and ap().Refresh then d,i=ap().Refresh(b,n,c)end
+local r=(i and i.totalLocations or 0).." hubs · |cfffbbf24"..(i and i.qrLocations or 0).." Quick|r"
+if p._lastCountTxt~=r then p._lastCountTxt=r;p.countLabel:SetText(r)end
 if p.rideActionBtn then
-local ic=InCbt()or IsRes()
-if a then local rp=Rdr.NextButtonPlan();SetCta(p.rideActionBtn,rp,rp.title or"Ride",rp.sub or"",not rp.enabled)
-elseif sl and sl.qrAvailable then local s="Quick Ride · "..sl.qrCount.." open";SetCta(p.rideActionBtn,{title="Quick Ride: "..sl.name,sub=s,enabled=not ic},"Quick Ride: "..Tr(sl.name,16).." ("..FM(sl.qrPrice,"Free")..")",s,ic)
-elseif sl and sl.canBookNormal then local s="No Quick Ride available · normal list";SetCta(p.rideActionBtn,{title="Book Normal: "..sl.name,sub=s,enabled=not ic},"Book Normal: "..Tr(sl.name,14).." ("..FM(sl.normalBookPrice)..")",s,ic)
-else SetCta(p.rideActionBtn,{title="Select a hub",sub="",enabled=false},"Select a hub","",true)end
-SetAttn(p.rideActionBtn,(a~=nil and UI.lastRidePlan and UI.lastRidePlan.enabled)and true or false)
+local t=aj()or aE()
+if a then local s=M.NextButtonPlan();aB(p.rideActionBtn,s,s.title or"Ride",s.sub or"",not s.enabled)
+elseif d and d.qrAvailable then local s="Quick Ride · "..d.qrCount.." open";aB(p.rideActionBtn,{title="Quick Ride: "..d.name,sub=s,enabled=not t},"Quick Ride: "..Tr(d.name,16).." ("..FM(d.qrPrice,"Free")..")",s,t)
+elseif d and d.canBookNormal then local s="No Quick Ride available · normal list";aB(p.rideActionBtn,{title="Book Normal: "..d.name,sub=s,enabled=not t},"Book Normal: "..Tr(d.name,14).." ("..FM(d.normalBookPrice)..")",s,t)
+else aB(p.rideActionBtn,{title="Select a hub",sub="",enabled=false},"Select a hub","",true)end
+W(p.rideActionBtn,(a~=nil and UI.lastRidePlan and UI.lastRidePlan.enabled)and true or false)
 end
 return
 end
-if QBM()and QBM().HideAll then QBM().HideAll()end
+if ap()and ap().HideAll then ap().HideAll()end
 if p.listFrame:IsShown()then
 if UI.listHovering and p.listFrame.IsMouseOver and not p.listFrame:IsMouseOver()then UI.listHovering=false end
-if not force and UI.listHovering then UI.listDirty=true;return end
+if not c and UI.listHovering then UI.listDirty=true;return end
 end
-if force then UI.listDirty=false end;p.listFrame:Show();p.moreLabel:Show()
-local drivers,vis=Host.GetDrivers(flt,false),a and 8 or MAX_DRIVER_ROWS
-UI.driverScrollOffset=min(UI.driverScrollOffset,max(0,#drivers-vis))
-local hasS=false;if p.driverScroll then p.driverScroll:SetHeight(vis*30-3);hasS=p.driverScroll:Update(UI.driverScrollOffset,vis,#drivers)end
-local rw,favs=hasS and 452 or 464,(OS.db and OS.db.rider and OS.db.rider.favs)or{}
-Sh(p.emptyLabel,#drivers==0)
-local ct=#drivers..(#drivers==1 and" driver"or" drivers");if p._lastCountTxt~=ct then p._lastCountTxt=ct;p.countLabel:SetText(ct)end
-for i=1,MAX_DRIVER_ROWS do
-local row,d=p.rows[i],(i<=vis)and drivers[UI.driverScrollOffset+i]or nil
+if c then UI.listDirty=false end;p.listFrame:Show();p.moreLabel:Show()
+local X,e=G.GetDrivers(n,false),a and 8 or R
+UI.driverScrollOffset=a9(UI.driverScrollOffset,aS(0,#X-e))
+local o=false;if p.driverScroll then p.driverScroll:SetHeight(e*30-3);o=p.driverScroll:Update(UI.driverScrollOffset,e,#X)end
+local j,q=o and 452 or 464,(OS.db and OS.db.rider and OS.db.rider.favs)or{}
+Sh(p.emptyLabel,#X==0)
+local k=#X..(#X==1 and" driver"or" drivers");if p._lastCountTxt~=k then p._lastCountTxt=k;p.countLabel:SetText(k)end
+for i=1,R do
+local r,d=p.rows[i],(i<=e)and X[UI.driverScrollOffset+i]or nil
 if d then
-if row._lastW~=rw then row._lastW=rw;row:SetWidth(rw)end
-local sel=(d.key==UI.selectedDriverKey);if row._lastSel~=sel then row._lastSel=sel;Theme.ApplyCard(row,sel)end
-local ak=OS.AltRealmlessKey and OS.AltRealmlessKey(d.key)or nil
-local fav=(favs[d.key]or(ak and favs[ak]))and true or false
-if row._lastDrv~=d or row._lastFav~=fav then
-row._lastDrv,row.driverKey=d,d.key;local ro=d.readOnly and true or false
-local ln=(fav and"|cfffbbf24*|r "or"")..d.name.." - "..d.dest.."  "..FM(d.price,d.quickRide and"Free"or nil).."  "..StateColor(d.state)..((d.seats~=nil and d.seats==0)and" |cfffb7185FULL|r"or"").." Q:"..d.queue.." "..SourceBadge(d)
-if row._lastLine~=ln then row._lastLine=ln;row.text:SetText(ln)end
-row.actBtn.driver,row.favBtn.driver,row.blockBtn.driver=d,d,d
-if row._lastRo~=ro then row._lastRo=ro;row.actBtn.text:SetText(ro and"Whisper"or"Book");BtnStyle(row.actBtn,ro and"default"or"primary")end
-if row._lastFav~=fav then row._lastFav=fav;row.favBtn.text:SetText(fav and"Unfav"or"Fav")end
+if r._lastW~=j then r._lastW=j;r:SetWidth(j)end
+local s=(d.key==UI.selectedDriverKey);if r._lastSel~=s then r._lastSel=s;A.ApplyCard(r,s)end
+local u=OS.AltRealmlessKey and OS.AltRealmlessKey(d.key)or nil
+local t=(q[d.key]or(u and q[u]))and true or false
+if r._lastDrv~=d or r._lastFav~=t then
+r._lastDrv,r.driverKey=d,d.key;local v=d.readOnly and true or false
+local w=(t and"|cfffbbf24*|r "or"")..d.name.." - "..d.dest.."  "..FM(d.price,d.quickRide and"Free"or nil).."  "..bc(d.state)..((d.seats~=nil and d.seats==0)and" |cfffb7185FULL|r"or"").." Q:"..d.queue.." "..a5(d)
+if r._lastLine~=w then r._lastLine=w;r.text:SetText(w)end
+r.actBtn.driver,r.favBtn.driver,r.blockBtn.driver=d,d,d
+if r._lastRo~=v then r._lastRo=v;r.actBtn.text:SetText(v and"Whisper"or"Book");C(r.actBtn,v and"default"or"primary")end
+if r._lastFav~=t then r._lastFav=t;r.favBtn.text:SetText(t and"Unfav"or"Fav")end
 end
-if not row:IsShown()then row:Show()end
-else row.driverKey,row._lastDrv=nil,nil;if row:IsShown()then row:Hide()end end
+if not r:IsShown()then r:Show()end
+else r.driverKey,r._lastDrv=nil,nil;if r:IsShown()then r:Hide()end end
 end
-local mt=#drivers>vis and("Showing "..(UI.driverScrollOffset+1).."-"..min(#drivers,UI.driverScrollOffset+vis).." of "..#drivers)or""
-if p._lastMoreTxt~=mt then p._lastMoreTxt=mt;p.moreLabel:SetText(mt)end
+local l=#X>e and("Showing "..(UI.driverScrollOffset+1).."-"..a9(#X,UI.driverScrollOffset+e).." of "..#X)or""
+if p._lastMoreTxt~=l then p._lastMoreTxt=l;p.moreLabel:SetText(l)end
 if p.rideActionBtn then
-if a and Rdr.NextButtonPlan then local rp=Rdr.NextButtonPlan();SetCta(p.rideActionBtn,rp,rp.title or"Quick Ride Summons",rp.sub or"",not rp.enabled)
-else SetCta(p.rideActionBtn,{title="Quick Ride Summons",sub="Select bookings with fair drivers",enabled=true},"Quick Ride Summons","Select bookings with fair drivers",false)end
-SetAttn(p.rideActionBtn,(a~=nil and UI.lastRidePlan and UI.lastRidePlan.enabled)and true or false)
+if a and M.NextButtonPlan then local d=M.NextButtonPlan();aB(p.rideActionBtn,d,d.title or"Quick Ride Summons",d.sub or"",not d.enabled)
+else aB(p.rideActionBtn,{title="Quick Ride Summons",sub="Select bookings with fair drivers",enabled=true},"Quick Ride Summons","Select bookings with fair drivers",false)end
+W(p.rideActionBtn,(a~=nil and UI.lastRidePlan and UI.lastRidePlan.enabled)and true or false)
 end
 end
 function UI.RefreshDrive()
-local p=UI.panels and UI.panels.drive;if not p then return end;EnsureDB()
-local dD,pr,dN=DDb().dest or"Orgrimmar",floor(Num(DDb().price,0)),DDb().note or"";local dP=pr>0 and FM(pr)or"0"
-if not HasFoc(p.destBox)and p._lastDbDest~=dD then p._lastDbDest=dD;p.destBox:SetText(dD)end
-if not HasFoc(p.priceBox)and p._lastDbPrice~=dP then p._lastDbPrice=dP;p.priceBox:SetText(dP)end
-if not HasFoc(p.noteBox)and p._lastDbNote~=dN then p._lastDbNote=dN;p.noteBox:SetText(dN)end
-UpQr(p.qrOptInBtn,"ON","OFF")
-if p.wbSetupBtn then local on=DDb().whisperBack and true or false;p.wbSetupBtn.text:SetText(on and"ON"or"OFF");BtnStyle(p.wbSetupBtn,on and"primary"or"default")end
-local crew=Drv.CrewList();Sh(p.crewEmptyLabel,#crew==0)
-for i=1,MAX_CREW_ROWS do
-local row,c=p.crewRows[i],crew[i]
-if c then row.text:SetText(Tr(c.name,26));row.statusBadge:SetText((c.status=="group")and"|cff34d399In Group|r"or((c.status=="online")and"|cff38bdf8Online|r"or"|cff94a3b8Offline|r"));row.rmBtn.crewName=c.name;row:Show()
-else row:Hide()end
+local p=UI.panels and UI.panels.drive;if not p then return end;z()
+local a,e,b=L().dest or"Orgrimmar",Q(aI(L().price,0)),L().note or"";local d=e>0 and FM(e)or"0"
+if not aa(p.destBox)and p._lastDbDest~=a then p._lastDbDest=a;p.destBox:SetText(a)end
+if not aa(p.priceBox)and p._lastDbPrice~=d then p._lastDbPrice=d;p.priceBox:SetText(d)end
+if not aa(p.noteBox)and p._lastDbNote~=b then p._lastDbNote=b;p.noteBox:SetText(b)end
+bu(p.qrOptInBtn,"ON","OFF")
+if p.wbSetupBtn then local c=L().whisperBack and true or false;p.wbSetupBtn.text:SetText(c and"ON"or"OFF");C(p.wbSetupBtn,c and"primary"or"default")end
+local f=g.CrewList();Sh(p.crewEmptyLabel,#f==0)
+for i=1,ax do
+local h,c=p.crewRows[i],f[i]
+if c then h.text:SetText(Tr(c.name,26));h.statusBadge:SetText((c.status=="group")and"|cff34d399In Group|r"or((c.status=="online")and"|cff38bdf8Online|r"or"|cff94a3b8Offline|r"));h.rmBtn.crewName=c.name;h:Show()
+else h:Hide()end
 end
-if p.startServiceBtn then local op=Drv.state~="closed";p.startServiceBtn.text:SetText(op and"Return to Mini HUD"or"Start Summon Service");if p.startServiceBtn.sub then p.startServiceBtn.sub:SetText(op and"Show active shift Mini HUD"or"Opens Mini HUD & Summon Portal")end end
+if p.startServiceBtn then local c=g.state~="closed";p.startServiceBtn.text:SetText(c and"Return to Mini HUD"or"Start Summon Service");if p.startServiceBtn.sub then p.startServiceBtn.sub:SetText(c and"Show active shift Mini HUD"or"Opens Mini HUD & Summon Portal")end end
 if UI.reachModal and UI.reachModal:IsShown()then UI.RefreshReachModal()end;UI.SyncCastButton()
 end
-local function HCol(l)return l=="ok"and"|cff34d399"or(l=="error"and"|cfffb7185"or(l=="loading"and"|cfff59e0b"or"|cff94a3b8"))end
-function UI.RefreshReachModal(health)
+local function cu(l)return l=="ok"and"|cff34d399"or(l=="error"and"|cfffb7185"or(l=="loading"and"|cfff59e0b"or"|cff94a3b8"))end
+function UI.RefreshReachModal(a)
 local m=UI.reachModal;if not m then return end
-local h=health or GetHealth();local rows=(h and IsTbl(h.rows))and h.rows or{}
-if m.subText then m.subText:SetText(HCol(h and h.level)..Str(h and h.summary,"Checking connection...").."|r")end
-for i=1,MAX_CONN_ROWS do
-local r,d=m.rows[i],rows[i]
+local h=a or aF();local e=(h and ag(h.rows))and h.rows or{}
+if m.subText then m.subText:SetText(cu(h and h.level)..O(h and h.summary,"Checking connection...").."|r")end
+for i=1,af do
+local r,d=m.rows[i],e[i]
 if r and d then
-r.lbl:SetText(Str(d.label,""));r.val:SetText(HCol(d.level)..Str(d.value,"").."|r");r.val:ClearAllPoints()
-if d.fix then r.fixBtn.fix,r.fixBtn._osTipTitle,r.fixBtn._osTipBody=d.fix,Str(d.fix.label,"Fix"),"Run one-click fix for "..Str(d.label,"issue")..".";r.fixBtn.text:SetText(Str(d.fix.label,"Fix"));r.fixBtn:Show();P2(r.val,RT,r.fixBtn,LT,-6,0)
-else r.fixBtn.fix=nil;r.fixBtn:Hide();P1(r.val,RT,r,-8,0)end;r:Show()
+r.lbl:SetText(O(d.label,""));r.val:SetText(cu(d.level)..O(d.value,"").."|r");r.val:ClearAllPoints()
+if d.fix then r.fixBtn.fix,r.fixBtn._osTipTitle,r.fixBtn._osTipBody=d.fix,O(d.fix.label,"Fix"),"Run one-click fix for "..O(d.label,"issue")..".";r.fixBtn.text:SetText(O(d.fix.label,"Fix"));r.fixBtn:Show();P2(r.val,RT,r.fixBtn,LT,-6,0)
+else r.fixBtn.fix=nil;r.fixBtn:Hide();J(r.val,RT,r,-8,0)end;r:Show()
 elseif r then r.fixBtn.fix=nil;r.fixBtn:Hide();r:Hide()end
 end
-local rc=max(1,min(MAX_CONN_ROWS,#rows));m.fixCard:ClearAllPoints();P1(m.fixCard,TL,m,14,-(56+rc*24))
-local shF=false
+local b=aS(1,a9(af,#e));m.fixCard:ClearAllPoints();J(m.fixCard,TL,m,14,-(56+b*24))
+local c=false
 if h and h.primaryFix then
-shF=true;m.primaryFixBtn.fix,m.primaryFixBtn._osTipTitle,m.primaryFixBtn._osTipBody=h.primaryFix,Str(h.primaryFix.label,"Fix"),"Apply recommended one-click fix."
-m.primaryFixBtn.text:SetText(Str(h.primaryFix.label,"Fix"));m.primaryFixBtn:Show();m.fixText:ClearAllPoints();P1(m.fixText,LT,m.fixCard,10,0);P2(m.fixText,RT,m.primaryFixBtn,LT,-8,0);m.fixText:SetText("Fix first: "..Str(h.primaryFix.label,h.summary))
+c=true;m.primaryFixBtn.fix,m.primaryFixBtn._osTipTitle,m.primaryFixBtn._osTipBody=h.primaryFix,O(h.primaryFix.label,"Fix"),"Apply recommended one-click fix."
+m.primaryFixBtn.text:SetText(O(h.primaryFix.label,"Fix"));m.primaryFixBtn:Show();m.fixText:ClearAllPoints();J(m.fixText,LT,m.fixCard,10,0);P2(m.fixText,RT,m.primaryFixBtn,LT,-8,0);m.fixText:SetText("Fix first: "..O(h.primaryFix.label,h.summary))
 elseif h and h.level~="ok"and h.summary and h.summary~=""then
-shF=true;m.primaryFixBtn.fix=nil;m.primaryFixBtn:Hide();m.fixText:ClearAllPoints();P1(m.fixText,LT,m.fixCard,10,0);P1(m.fixText,RT,m.fixCard,-10,0);m.fixText:SetText(h.summary)
+c=true;m.primaryFixBtn.fix=nil;m.primaryFixBtn:Hide();m.fixText:ClearAllPoints();J(m.fixText,LT,m.fixCard,10,0);J(m.fixText,RT,m.fixCard,-10,0);m.fixText:SetText(h.summary)
 else m.primaryFixBtn.fix=nil;m.primaryFixBtn:Hide()end
-if shF then PaintBox(m.fixCard,PAL.bannerBg,(h.level=="error")and PAL.dangerBorder or((h.level=="loading")and PAL.warnBorder or PAL.stoneBorder));m.fixCard:Show();m:SetSize(380,148+rc*24)
-else m.fixCard:Hide();m:SetSize(380,100+rc*24)end
+if c then ao(m.fixCard,Z.bannerBg,(h.level=="error")and Z.dangerBorder or((h.level=="loading")and Z.warnBorder or Z.stoneBorder));m.fixCard:Show();m:SetSize(380,148+b*24)
+else m.fixCard:Hide();m:SetSize(380,100+b*24)end
+end
+local function dM(a,w,h)
+local m=CreateFrame("Frame",a,UIParent,aR)
+m:SetSize(w,h);J(m,CT,UIParent,0,0);m:SetFrameStrata("FULLSCREEN_DIALOG");m:SetMovable(true);m:EnableMouse(true);m:RegisterForDrag("LeftButton")
+if m.SetClampedToScreen then m:SetClampedToScreen(true)end
+m:SetScript("OnDragStart",function(s)s:StartMoving()end);m:SetScript("OnDragStop",function(s)s:StopMovingOrSizing()end)
+aA(m,aO);A.ApplyPanelFrame(m,Z.voidPurpleLight);return m
 end
 function UI.ToggleReachModal()
 if not UI.reachModal then
-if not IsFn(CreateFrame)then return end
-local m=CreateFrame("Frame","OpenSummonReachModal",UIParent,BDT)
-m:SetSize(380,296);P1(m,CT,UIParent,0,0);m:SetFrameStrata("FULLSCREEN_DIALOG");m:SetMovable(true);m:EnableMouse(true);m:RegisterForDrag("LeftButton")
-if m.SetClampedToScreen then m:SetClampedToScreen(true)end
-m:SetScript("OnDragStart",function(self)self:StartMoving()end);m:SetScript("OnDragStop",function(self)self:StopMovingOrSizing()end)
-HookHide(m,StopDrag);Theme.ApplyPanelFrame(m,PAL.voidPurpleLight)
-MkL(m,"|cfff8fafcConnection & Diagnostics|r",FNL,14,-12);m.subText=MkCl(m,"|cff94a3b8Checking network status...|r",FDS,14,-32,nil,nil,-14);m.rows={}
-for i=1,MAX_CONN_ROWS do
-local r=MkCd(m,352,22,14,-52-(i-1)*24,PAL.cardBg,PAL.stoneBorder)
-r.fixBtn=P1(MkB(r,"Fix",64,18,function(self)if self.fix then RunFix(self.fix)end end,"warn","Fix","Run one-click fix."),RT,r,-4,0)
-r.fixBtn:Hide();r.lbl=MkCl(r,"",FHS,8,nil,nil,nil,-175);r.val=P1(MkFS(r,FHS),RT,r,-8,0);r:Hide();m.rows[i]=r
+if not E(CreateFrame)then return end
+local m=dM("OpenSummonReachModal",380,296)
+ah(m,"|cfff8fafcConnection & Diagnostics|r",bz,14,-12);m.subText=H(m,"|cff94a3b8Checking network status...|r",aH,14,-32,nil,nil,-14);m.rows={}
+for i=1,af do
+local r=aq(m,352,22,14,-52-(i-1)*24,Z.cardBg,Z.stoneBorder)
+r.fixBtn=J(I(r,"Fix",64,18,function(self)if self.fix then a6(self.fix)end end,"warn","Fix","Run one-click fix."),RT,r,-4,0)
+r.fixBtn:Hide();r.lbl=H(r,"",T,8,nil,nil,nil,-175);r.val=J(aJ(r,T),RT,r,-8,0);r:Hide();m.rows[i]=r
 end
-m.fixCard=MkCd(m,352,42,14,-200,PAL.bannerBg,PAL.dangerBorder)
-m.primaryFixBtn=P1(MkB(m.fixCard,"Fix",72,22,function(self)if self.fix then RunFix(self.fix)end end,"warn","Fix","Run recommended one-click fix."),RT,m.fixCard,-8,0);m.primaryFixBtn:Hide()
-m.fixText=P1(P1(MkFS(m.fixCard,FHS),LT,m.fixCard,10,0),RT,m.fixCard,-10,0)
+m.fixCard=aq(m,352,42,14,-200,Z.bannerBg,Z.dangerBorder)
+m.primaryFixBtn=J(I(m.fixCard,"Fix",72,22,function(self)if self.fix then a6(self.fix)end end,"warn","Fix","Run recommended one-click fix."),RT,m.fixCard,-8,0);m.primaryFixBtn:Hide()
+m.fixText=J(J(aJ(m.fixCard,T),LT,m.fixCard,10,0),RT,m.fixCard,-10,0)
 if m.fixText.SetWordWrap then m.fixText:SetWordWrap(true)end;if m.fixText.SetJustifyH then m.fixText:SetJustifyH(LT)end
-P1(MkB(m,"Check again",170,26,function()if Drv and Drv.CheckReachabilityNow then Drv.CheckReachabilityNow()end;if Host and Host.PingAll then Host.PingAll()end;UI.RefreshReachModal(UI.RefreshConnectionBadge())end,"primary","Check Again","Send a fresh beacon and ping now."),BL,m,14,12)
-P1(MkB(m,"Close",170,26,function()m:Hide()end,"default","Close","Close diagnostics."),BR,m,-14,12)
+J(I(m,"Check again",170,26,function()if g and g.CheckReachabilityNow then g.CheckReachabilityNow()end;if G and G.PingAll then G.PingAll()end;UI.RefreshReachModal(UI.RefreshConnectionBadge())end,"primary","Check Again","Send a fresh beacon and ping now."),BL,m,14,12)
+J(I(m,"Close",170,26,function()m:Hide()end,"default","Close","Close diagnostics."),BR,m,-14,12)
 m:Hide();UI.reachModal=m
 end
 if UI.reachModal:IsShown()then UI.reachModal:Hide()else UI.RefreshReachModal(UI.RefreshConnectionBadge());UI.reachModal:Show()end
 end
-local function FindFix(a,on,health)
-if not a or a.isStub then return nil end
-local lbl=Str(a.label or a.name,a.id);if not on then return{label="Enable "..lbl,kind="enable_nets",target=a.id}end
-if IsFn(a.NeedsManualJoin)and a.NeedsManualJoin()then
-local rawCh=IsFn(a.ActiveChannelName)and a.ActiveChannelName()or""
-local ch=(IsStr(rawCh)and rawCh~="")and rawCh or(a.id=="sumunion"and"SummonersUnion"or a.id)
-return{label="Join "..ch,kind="join",target=ch}
+local function dA(s)s=aS(0,Q(aI(s,0)));return s<60 and(s.."s")or(s<3600 and(Q(s/60).."m")or(Q(s/3600).."h"))end
+local function dS(v,b,c)
+local s=(v~=nil and not aN(v))and(O(v,""):match("^%s*(.-)%s*$")or"")or""
+return s~=""and s or((b~=nil or c~=nil)and dS(b,c)or"")
 end
-if health and IsTbl(health.rows)then
-local idL,lbL=Str(a.id,""):lower(),lbl:lower()
-for i=1,#health.rows do
-local hr=health.rows[i]
-if hr and hr.fix and hr.level~="ok"then
-local rl,tl=Str(hr.label,""):lower(),Str(hr.fix.target,""):lower()
-if(hr.adapterId and hr.adapterId==a.id)or(idL~=""and(rl:find(idL,1,true)or tl==idL))or(idL=="native"and(rl:find("opensummon",1,true)or rl:find("opensum",1,true)))or(lbL~=""and rl:find(lbL,1,true))then return hr.fix end
+function UI.RefreshChannelsModal(kr)
+local m=UI.channelsModal;if not m then return end
+local b=dS(m.adapterId,UI.channelsAdapterId,"wuber"):lower()
+m.adapterId,UI.channelsAdapterId=b,b
+local a,Y=(G and E(G.Get))and G.Get(b)or nil,(G and E(G.IsEnabled))and G.IsEnabled(b)and true or false
+m.titleText:SetText("|cfff8fafc"..dS(a and a.label,a and a.name,b).." - Channels|r")
+local nw,l,j,w,f=OS.Now(),"|cff34d399","|cfff59e0b","|cfffb7185","|cff94a3b8"
+if not kr or not m.lastRefreshAt then m.lastRefreshAt=nw end
+local ra,n=aS(0,Q(nw-m.lastRefreshAt)),E(OS.GetChannelSlotStats)and OS.GetChannelSlotStats()or nil
+local o=ag(n)and Q(aI(n.count,0))or(E(OS.CountChannels)and Q(aI(OS.CountChannels(),0))or 0)
+local p=ag(n)and Q(aI(n.cap,20))or(E(OS.GetChannelCap)and Q(aI(OS.GetChannelCap(),20))or Q(aI(OS.channelCap,20)))
+local h=ag(n)and Q(aI(n.disabled,0))or 0
+if h==0 and E(OS.ListDisabledChannels)then local c=OS.ListDisabledChannels();if ag(c)then h=#c end end
+m.subText:SetText(f.."Updated "..(ra<2 and"just now"or(dA(ra).." ago")).." · WoW slots: |r"..(o>=p and w or f)..o.."/"..p.."|r"..(h>0 and(" "..j.."("..h.." disabled)|r")or""))
+local d,k=(a and E(a.ReachFacts))and a.ReachFacts()or nil,(a and E(a.Stats))and a:Stats()or nil
+if not ag(d)then d=nil end;if not ag(k)then k=nil end
+local gN,x,gD,gA=E(OS.GetChannelIdByName)and OS.GetChannelIdByName,E(OS.GetChannelIdBySubstr)and OS.GetChannelIdBySubstr,E(OS.IsChannelDisabled)and OS.IsChannelDisabled,E(OS.GetChanAct)and OS.GetChanAct
+local q=dS(a and E(a.ActiveChannelName)and a.ActiveChannelName()or nil,d and d.channel,k and k.channel)
+if q==""then if b=="sumunion"then q="SummonersUnion"elseif b=="chat"then local _,c=x and x("services");q=dS(c,"Services")end end
+local e,t,D,cf={},{},(b=="wuber"or b=="wyft"),d and(d.addonConflict or d.wuberConflict or d.wyftConflict)
+local function u(r,s,i,mn,vc)
+if#e>=3 then return end;local c=i:lower()
+if c~=""then if t[c]then return end;t[c]=true end
+e[#e+1]={r=r,cl=s,ch=i,mn=mn,vc=vc}
+end
+if D then
+u("LIVE",cf and j or l,q,true)
+local c=dS(d and d.nextChannel,a and E(a.NextChannelName)and a.NextChannelName()or nil,k and(k.nextChannel or k.nx))
+if c~=""then local r=d and not aN(d.nextVoice)and d.nextVoice==true;u(r and"Most Active"or"NEXT",r and"|cfffbbf24"or"|cff38bdf8",c,false,r)end
+local i=dS(d and d.lookChannel);if i~=""then u("LOOK",f,i)end
+if Y and#e<3 and E(OS.ScanChanList)then
+local r=b=="wuber"and"wuber"or"wyft"
+OS.ScanChanList(function(ci,nm,ds)if#e<3 and not ds and type(ci)=="number"and ci>0 then local s=dS(nm);if s~=""and s:lower():sub(1,#r)==r then u("OTHER",f,s)end end end)
+end
+else u("Active","|cff38bdf8",q,true)end
+local X=#e
+for i=1,3 do
+local c,r=m.cards[i],e[i]
+if r then
+local s,ci=r.ch,0
+if s~=""and gN then ci=Q(aI(gN(s),0))end
+if ci<=0 and b=="chat"and x then local sc,sn=x("services");sc=Q(aI(sc,0));if sc>0 then ci=sc;local cs=dS(sn);if cs~=""then s=cs end end end
+c.channel,c.role,c.chatNum=s,r.r,ci
+c.head:SetText(r.cl.."["..r.r.."]|r "..(s~=""and s or(f.."(none)|r")))
+c.slot:SetText(ci>0 and(l.."/"..ci.."|r")or(f.."not joined|r"))
+local dc,sT,hT,hB=(s~=""and gD and gD(s))and true or false,nil,nil,nil
+if not Y then sT=f.."Disabled|r"
+elseif aY()then sT=l.."Test Mode|r"
+elseif r.mn then
+if cf then local ex=b=="wyft"and"Wyft"or"Wuber";hT=ex.." & OpenSummons Both Loaded";hB="OpenSummons paused its "..ex.." sender so both addons do not fight over chat channels. Disable the "..ex.." addon and /reload for full OpenSummons control, or keep "..ex.." enabled and open for refreshes."
+elseif d and d.tsuConflict then hT="Summoners Union & OpenSummons Both Loaded";hB="OpenSummons paused its Summoners Union sender so both addons do not collide. Disable Summoners Union and /reload for full control, or keep it enabled."end
+sT=cf and(ci>0 and j.."Addon conflict (paused)|r"or w.."Addon conflict|r")
+or(d and d.tsuConflict)and(j.."TSU active|r")
+or(d and d.channelCapHit)and(w.."Channels full|r")
+or(d and d.refusedReason)and(w..dS(E(OS.RefusalText)and OS.RefusalText(d.refusedReason)or d.refusedReason).."|r")
+or(d and d.needsManualJoin)and(j.."Manual /join needed|r")
+or(ci>0)and((d and d.locked)and(l.."Live (locked)|r")or(D and(j.."Joined (checking)|r")or(l.."Joined|r")))
+or(dc and(j.."Disabled slot|r"))or(d and d.loginDeferred and(j.."Joining...|r"))or(j.."Not joined|r")
+else sT=ci>0 and(l..(r.vc and"Joined (voice)|r"or"Joined|r"))or(j..(dc and"Disabled slot|r"or"Not joined|r"))end
+c.status:SetText(sT)
+if c.helpBtn then
+if hT then c.helpBtn._osTipTitle,c.helpBtn._osTipBody=hT,hB;c.helpBtn:Show()else c.helpBtn:Hide()end
+if E(c.status.ClearAllPoints)then c.status:ClearAllPoints()end
+J(c.status,TL,c,hT and 30 or 10,-27);P2(c.status,TR,c.act,TL,-8,0)
+end
+local ac=(s~=""and gA)and gA(b,s,60)or nil
+local dn,rn,av=ag(ac)and Q(aI(ac.drv,0))or 0,ag(ac)and Q(aI(ac.rdr,0))or 0,ag(ac)and OS.OptNum(ac.age)or nil
+local ab=av and(dA(av).." ago")or"idle"
+c.act:SetText(((dn>0 or rn>0)and"|cffe2e8f0"or f)..(b=="chat"and(dn.." WTS · "..rn.." WTB · "..ab)or(dn.." drv · "..rn.." rdr · "..ab)).."|r");c:Show()
+else c.channel,c.role,c.chatNum=nil,nil,nil;if c.helpBtn then c.helpBtn:Hide()end;c:Hide()end
+end
+local v,y,et=m.extBtn,m.extCard,m.extText
+if D then
+local c=b=="wuber"and"Wuber Ch"or"Wyft Ch"
+v.text:SetText(c);v._osTipTitle=c;v._osTipBody="Cross-check external addon channel."
+y:ClearAllPoints();J(y,TL,m,14,-(60+X*52))
+et:SetText((m._extRes and m._extRes.aid==b)and m._extRes.text or(f.."Click "..c.." to cross-check external addon.|r"))
+v:Show();y:Show();m:SetSize(400,152+X*52)
+else v:Hide();y:Hide();m:SetSize(400,104+X*52)end
+end
+function UI.ToggleChannelsModal(b)
+if not UI.channelsModal then
+if not E(CreateFrame)then return end
+local m=dM("OpenSummonChannelsModal",400,256)
+m.titleText=H(m,"|cfff8fafcChannels|r",bz,14,-12,nil,nil,-14);m.subText=H(m,"",aH,14,-34,nil,nil,-14);m.cards={}
+for i=1,3 do
+local c=aq(m,372,48,14,-56-(i-1)*52,Z.cardBg,Z.stoneBorder)
+c.slot=J(aJ(c,T),TR,c,-10,-8);c.head=H(c,"",FN,10,-7,c.slot,TL,-8)
+c.act=J(aJ(c,T),TR,c,-10,-27);c.status=H(c,"",aH,10,-27,c.act,TL,-8);c.helpBtn=J(I(c,"?",16,16,nil,"default"),TL,c,10,-25);c.helpBtn:Hide();c:Hide();m.cards[i]=c
+end
+local d=aq(m,372,44,14,-164,Z.bannerBg,Z.stoneBorder);m.extCard=d
+local f=J(I(d,"Wuber Ch",76,22,function()
+local p=m.adapterId or"wuber"
+local c=E(OS.ReadExternalAddonChannel)and OS.ReadExternalAddonChannel(p)or nil
+if not ag(c)then c={loaded=false,hint="unavailable"}end
+local s,k,h,i=(not aN(c.loaded))and c.loaded==true,dS(c.name),dS(c.channel),dS(c.hint)
+if k==""then k=p=="wyft"and"Wyft"or"Wuber"end
+local q,j,t,u=OS.OptNum(c.slot),OS.OptNum(c.chatNum),nil,nil
+if(not j or j<=0)and h~=""and E(OS.GetChannelIdByName)then j=Q(aI(OS.GetChannelIdByName(h),0))end
+if not aN(c.joined)then t=c.joined end;if not aN(c.speaking)then u=c.speaking end
+local o,l,n=(j and j>0)and("/"..Q(j))or"not joined",nil,nil
+if s and h~=""then
+local r=((q and q>0)and(" #"..Q(q))or"")..(u==true and" · speaking"or(t==false and j and j>0 and" · not joined"or""))..(i~=""and(" · "..i)or"")
+l="|cff34d399"..k.."|r: "..h.." ("..o..")"..r;n=k.." channel: "..h.." ("..o..")"..r.."."
+elseif s then local r=i~=""and i or(k.." loaded (no channel)");l="|cfff59e0b"..r.."|r";n=r.."."
+elseif h~=""then local r=i~=""and i or(k.." not loaded");l="|cff94a3b8"..r.."|r · "..h.." ("..o..")";n=r.." ("..h.." "..o..")."
+else local r=i~=""and i or(k.." not loaded");l="|cff94a3b8"..r.."|r";n=r.."."end
+m._extRes={aid=p,text=l,res=c};m.extText:SetText(l);B(n)
+end,"default","Wuber Ch","Cross-check external addon."),RT,d,-8,0)
+local e=P2(J(aJ(d,T),LT,d,10,0),RT,f,LT,-8,0)
+if e.SetWordWrap then e:SetWordWrap(true)end;if e.SetJustifyH then e:SetJustifyH(LT)end
+m.extBtn,m.extText,d.btn,d.text=f,e,f,e;d:Hide()
+m.refreshBtn=J(I(m,"Refresh",180,26,function()m.lastRefreshAt=OS.Now();UI.RefreshChannelsModal()end,"primary","Refresh","Refresh channels."),BL,m,14,12)
+m.closeBtn=J(I(m,"Close",180,26,function()m:Hide()end,"default","Close","Close channels."),BR,m,-14,12)
+m:Hide();UI.channelsModal=m
+end
+local m,a=UI.channelsModal,dS(b):lower()
+if a==""then if m:IsShown()then m:Hide();return end;a=m.adapterId or"wuber"
+elseif m:IsShown()and m.adapterId==a then m:Hide();return end
+if not m:IsShown()or m.adapterId~=a then m._extRes=nil end
+m.adapterId,UI.channelsAdapterId,m.lastRefreshAt=a,a,OS.Now();UI.RefreshChannelsModal();m:Show()
+end
+local function bX(a,d,b)
+if not a or a.isStub then return nil end
+local c=O(a.label or a.name,a.id);if not d then return{label="Enable "..c,kind="enable_nets",target=a.id}end
+if E(a.NeedsManualJoin)and a.NeedsManualJoin()then
+local e=E(a.ActiveChannelName)and a.ActiveChannelName()or""
+local f=(aV(e)and e~="")and e or(a.id=="sumunion"and"SummonersUnion"or a.id)
+if OS.GetChannelIdByName(f)<=0 then return{label="Join "..f,kind="join",target=f}end
+end
+if b and ag(b.rows)then
+local e,f=O(a.id,""):lower(),c:lower()
+for i=1,#b.rows do
+local h=b.rows[i]
+if h and h.fix and h.level~="ok"then
+local j,k=O(h.label,""):lower(),O(h.fix.target,""):lower()
+if(h.adapterId and h.adapterId==a.id)or(e~=""and(j:find(e,1,true)or k==e))or(e=="native"and(j:find("opensummon",1,true)or j:find("opensum",1,true)))or(f~=""and j:find(f,1,true))then return h.fix end
 end
 end
 end
 return nil
 end
 function UI.RefreshNetworks()
-local p=UI.panels and UI.panels.networks;if not p then return end;EnsureDB()
-local stDB,list,health=OS.db.stats or{},Host.List(),GetHealth()
-for i=1,MAX_NET_ROWS do
-local row,a=p.rows[i],list[i]
+local p=UI.panels and UI.panels.networks;if not p then return end;z()
+local c,d,b=OS.db.stats or{},G.List(),aF()
+for i=1,aC do
+local e,a=p.rows[i],d[i]
 if a then
-local on,st,lbl=Host.IsEnabled(a.id),IsFn(a.Stats)and a:Stats()or{},Str(a.label or a.name,a.id)
-local tag=(not a.isStub)and SINGLE_BADGE[a.id]or nil
-row.title:SetText(lbl..(tag and(" "..tag)or"").."  "..(on and"|cff34d399ON|r"or"|cff94a3b8OFF|r"))
-if a.isStub then row.meta:SetText(a.stubNote or"Stub")
-elseif a.id=="chat"then row.meta:SetText("RX: "..(st.rx or 0).."  Seen: "..(st.seen or 0).."  Ads: "..(stDB.chatAdsSeen or 0).."  /Services: "..(stDB.servicesPosts or 0))
+local k,f,j=G.IsEnabled(a.id),E(a.Stats)and a:Stats()or{},O(a.label or a.name,a.id)
+local m=(not a.isStub)and ac[a.id]or nil
+e.title:SetText(j..(m and(" "..m)or"").."  "..(k and"|cff34d399ON|r"or"|cff94a3b8OFF|r"))
+if a.isStub then e.meta:SetText(a.stubNote or"Stub")
+elseif a.id=="chat"then e.meta:SetText("RX: "..(f.rx or 0).."  Seen: "..(f.seen or 0).."  Ads: "..(c.chatAdsSeen or 0).."  /Services: "..(c.servicesPosts or 0))
 elseif a.id=="native"or a.id=="wuber"or a.id=="wyft"or a.id=="sumunion"then
-local rf=IsFn(a.ReachFacts)and a.ReachFacts()or nil
-local rawCh=(IsFn(a.ActiveChannelName)and a.ActiveChannelName())or(rf and rf.channel)or""
-local chN=(IsStr(rawCh)and rawCh~="")and rawCh or(a.id=="sumunion"and"SummonersUnion"or nil)
-local man=(IsFn(a.NeedsManualJoin)and a.NeedsManualJoin())or(rf and rf.needsManualJoin)or false
-local jnd=on and((rf and rf.joined)or(chN and chN~=""and OS.GetChannelIdByName(chN)>0))
-local cs=""
-if on and chN and chN~=""then
-if rf and rf.channelCapHit then cs="  |cfffb7185Channels full|r"
-elseif rf and rf.refusedReason then cs="  |cfffb7185"..OS.RefusalText(rf.refusedReason).."|r"
-elseif man then cs="  |cfff59e0bFix: /join "..chN.."|r"
-elseif jnd then cs="  Ch: "..chN
-elseif OS.IsChannelDisabled(chN)then cs="  |cfff59e0bDisabled slot|r"
-elseif rf and rf.loginDeferred then cs="  |cfff59e0bJoining...|r"
-else cs="  |cfff59e0bNot joined|r"end
+local q=E(a.ReachFacts)and a.ReachFacts()or nil
+local r=(E(a.ActiveChannelName)and a.ActiveChannelName())or(q and q.channel)or""
+local t=(aV(r)and r~="")and r or(a.id=="sumunion"and"SummonersUnion"or nil)
+local u=(E(a.NeedsManualJoin)and a.NeedsManualJoin())or(q and q.needsManualJoin)or false
+local v=k and((q and q.joined)or(t and t~=""and OS.GetChannelIdByName(t)>0))
+local s=""
+if k and t and t~=""then
+if q and q.channelCapHit then s="  |cfffb7185Channels full|r"
+elseif q and q.refusedReason then s="  |cfffb7185"..OS.RefusalText(q.refusedReason).."|r"
+elseif v then s="  Ch: "..t
+elseif u then s="  |cfff59e0bFix: /join "..t.."|r"
+elseif OS.IsChannelDisabled(t)then s="  |cfff59e0bDisabled slot|r"
+elseif q and q.loginDeferred then s="  |cfff59e0bJoining...|r"
+else s="  |cfff59e0bNot joined|r"end
 end
-local nt=(a.id=="sumunion"and not(on and(man or(rf and(rf.refusedReason or rf.channelCapHit)))))and(cs~=""and" · Passive; ignores flag sync"or"  Passive; ignores flag sync")or""
-row.meta:SetText("RX:"..(st.rx or 0).." TX:"..(st.tx or 0).." Seen:"..(st.seen or 0)..cs..nt)
-else row.meta:SetText("RX: "..(st.rx or 0).."  TX: "..(st.tx or 0).."  Seen: "..(st.seen or 0).."  Dropped: "..(st.dropped or 0))end
-row.toggleBtn.adapterId=a.id;row.toggleBtn.text:SetText(on and"Disable"or"Enable")
-row.toggleBtn._osTipBody=a.id=="sumunion"and"Enable or disable Summoners Union (Passive; ignores flag sync)."or"Enable or disable network adapter."
-local fix=FindFix(a,on,health);local hf=fix~=nil
-if row._lastHasFix~=hf then row._lastHasFix=hf;row.meta:ClearAllPoints();P1(row.meta,TL,row,10,-27);P1(row.meta,TR,row,hf and-148 or-88,-27)end
-if fix then row.fixBtn.fix,row.fixBtn._osTipTitle,row.fixBtn._osTipBody=fix,Str(fix.label,"Fix Network"),"Run one-click fix for "..lbl..".";row.fixBtn:Show()else row.fixBtn.fix=nil;row.fixBtn:Hide()end
-row:Show()
-else row:Hide()end
+local w=(a.id=="sumunion"and not(k and(u or(q and(q.refusedReason or q.channelCapHit)))))and(s~=""and" · Passive; ignores flag sync"or"  Passive; ignores flag sync")or""
+e.meta:SetText("RX:"..(f.rx or 0).." TX:"..(f.tx or 0).." Seen:"..(f.seen or 0)..s..w)
+else e.meta:SetText("RX: "..(f.rx or 0).."  TX: "..(f.tx or 0).."  Seen: "..(f.seen or 0).."  Dropped: "..(f.dropped or 0))end
+e.aid,e.toggleBtn.adapterId=a.id,a.id;e.toggleBtn.text:SetText(k and"Disable"or"Enable")
+e.toggleBtn._osTipBody=a.id=="sumunion"and"Enable or disable Summoners Union (Passive; ignores flag sync)."or"Enable or disable network adapter."
+local n=not a.isStub
+if n then e.chBtn.adapterId,e.chBtn._osTipTitle=a.id,j.." - Channels";e.chBtn:Show()else e.chBtn.adapterId=nil;e.chBtn:Hide()end
+local h=bX(a,k,b);local o=h~=nil
+local l=o and-188 or(n and-128 or-88)
+if e._lastRI~=l then
+e._lastRI=l
+e.title:ClearAllPoints();J(e.title,TL,e,10,-8);J(e.title,TR,e,l,-8)
+e.meta:ClearAllPoints();J(e.meta,TL,e,10,-27);J(e.meta,TR,e,l,-27)
+end
+if h then e.fixBtn.fix,e.fixBtn._osTipTitle,e.fixBtn._osTipBody=h,O(h.label,"Fix Network"),"Run one-click fix for "..j..".";e.fixBtn:Show()else e.fixBtn.fix=nil;e.fixBtn:Hide()end
+e:Show()
+else e.aid,e.chBtn.adapterId,e.fixBtn.fix=nil,nil,nil;e:Hide()end
 end
 end
 function UI.RefreshBlocklist()
-local p=UI.panels and UI.panels.blocklist;if not p then return end;EnsureDB()
-local entries=Blk.List();UI.blockScrollOffset=min(UI.blockScrollOffset,max(0,#entries-MAX_BLOCK_ROWS))
-local nowE,ld=OS.Epoch(),{}
-for k,v in pairs(OS.db.rider.letDown or{})do if OS.FairSort.IsLetDownActive(v,nowE)then ld[#ld+1]=k end end;table.sort(ld)
-p.letDownLabel:SetText(#ld>0 and("Active let-downs ("..#ld.."): "..tconcat(ld,", "))or"Active let-downs (24h local penalty): none.")
-Sh(p.emptyLabel,#entries==0)
-for i=1,MAX_BLOCK_ROWS do
-local row,e=p.rows[i],entries[UI.blockScrollOffset+i]
-if e then row.text:SetText(e.name.." |cffa855f7["..e.role.."]|r"..((e.note and e.note~="")and(" - "..e.note)or""));row.unblockBtn.entryKey,row.unblockBtn.entryName=e.key,e.name;row:Show()else row:Hide()end
+local p=UI.panels and UI.panels.blocklist;if not p then return end;z()
+local b=bm.List();UI.blockScrollOffset=a9(UI.blockScrollOffset,aS(0,#b-U))
+local d,a=OS.Epoch(),{}
+for k,v in pairs(OS.db.rider.letDown or{})do if OS.FairSort.IsLetDownActive(v,d)then a[#a+1]=k end end;table.sort(a)
+p.letDownLabel:SetText(#a>0 and("Active let-downs ("..#a.."): "..aT(a,", "))or"Active let-downs (24h local penalty): none.")
+Sh(p.emptyLabel,#b==0)
+for i=1,U do
+local f,e=p.rows[i],b[UI.blockScrollOffset+i]
+if e then f.text:SetText(e.name.." |cffa855f7["..e.role.."]|r"..((e.note and e.note~="")and(" - "..e.note)or""));f.unblockBtn.entryKey,f.unblockBtn.entryName=e.key,e.name;f:Show()else f:Hide()end
 end
-local rem=#entries-(UI.blockScrollOffset+MAX_BLOCK_ROWS)
-p.moreLabel:SetText(rem>0 and("+"..rem.." more blocked (scroll wheel)")or("Total blocked: "..#entries))
+local c=#b-(UI.blockScrollOffset+U)
+p.moreLabel:SetText(c>0 and("+"..c.." more blocked (scroll wheel)")or("Total blocked: "..#b))
 end
-local function PaintBtn(b,on)b.text:SetText(on and"ON"or"OFF");BtnStyle(b,on and"primary"or"subtle")end
-local function SyncTMB()local b=UI.panels and UI.panels.settings and UI.panels.settings.testModeBtn;if not b then return end;local tm=IsTM();b.text:SetText(tm and"ON"or"OFF");BtnStyle(b,tm and"warn"or"subtle")end
+local function S(b,a)b.text:SetText(a and"ON"or"OFF");C(b,a and"primary"or"subtle")end
+local function bj()local b=UI.panels and UI.panels.settings and UI.panels.settings.testModeBtn;if not b then return end;local a=aY();b.text:SetText(a and"ON"or"OFF");C(b,a and"warn"or"subtle")end
 function UI.RefreshSettings()
-local p=UI.panels and UI.panels.settings;if not p then return end;EnsureDB()
-local d,r,h=OS.db.driver,OS.db.rider,OS.db.history or{}
-PaintBtn(p.autoInviteBtn,d.autoInvite~=false);PaintBtn(p.whisperBackBtn,d.whisperBack and true or false);PaintBtn(p.autoThankBtn,r.autoThank~=false)
-PaintBtn(p.soundsBtn,d.sounds and true or false);PaintBtn(p.autoPauseBtn,d.autoPause and true or false);PaintBtn(p.autoLeaveBtn,r.autoLeaveOnCancel and true or false)
-PaintBtn(p.partyCalloutBtn,d.partyCallout and true or false);PaintBtn(p.minimapBtn,OS.db.ui.showMinimap~=false)
-if p.mapPinsBtn then PaintBtn(p.mapPinsBtn,OS.db.ui.showMapPins~=false)end
-local det=OS.DetectRuleset()or""
-p.rulesetBtn.text:SetText((d.ruleset and d.ruleset~="")and d.ruleset or(det~=""and("Auto ("..det..")")or"Auto"))
+local p=UI.panels and UI.panels.settings;if not p then return end;z()
+local d,r,h,D=OS.db.driver,OS.db.rider,OS.db.history or{},OS.DEFAULTS
+S(p.autoInviteBtn,d.autoInvite~=false);S(p.whisperBackBtn,d.whisperBack and true or false);S(p.autoThankBtn,r.autoThank~=false)
+S(p.soundsBtn,d.sounds and true or false);S(p.autoPauseBtn,d.autoPause and true or false);S(p.autoLeaveBtn,r.autoLeaveOnCancel and true or false)
+S(p.partyCalloutBtn,d.partyCallout and true or false);S(p.minimapBtn,OS.db.ui.showMinimap~=false)
+if p.mapPinsBtn then S(p.mapPinsBtn,OS.db.ui.showMapPins~=false)end
+if p.mapIconSizeBtn then local s=O(OS.db.ui.mapIconSize,"large"):lower();p.mapIconSizeBtn.text:SetText(s=="small"and"Small Pin"or(s=="logo"and"Logo"or"Large Pin"))end
+local a=OS.DetectRuleset()or""
+p.rulesetBtn.text:SetText((d.ruleset and d.ruleset~="")and d.ruleset or(a~=""and("Auto ("..a..")")or"Auto"))
 if p.seatsModeBtn then
-local m=Str(d.seatsMode,"auto"):lower();p.seatsModeBtn.text:SetText(m:sub(1,1):upper()..m:sub(2))
-if p.seatsBox and not HasFoc(p.seatsBox)then p.seatsBox:SetText(tostring(floor(Num(d.seats,3))))end
+local m=O(d.seatsMode,"auto"):lower();p.seatsModeBtn.text:SetText(m:sub(1,1):upper()..m:sub(2))
+if p.seatsBox and not aa(p.seatsBox)then p.seatsBox:SetText(tostring(Q(aI(d.seats,3))))end
 if p.seatsBox and p.seatsBox.SetEnabled then p.seatsBox:SetEnabled(m=="manual")end
 end
-if not HasFoc(p.minShardsBox)then p.minShardsBox:SetText(tostring(floor(Num(d.minShards,1))))end
-if not HasFoc(p.adCooldownBox)then p.adCooldownBox:SetText(tostring(floor(Num(d.adCooldown,900))))end
-if not HasFoc(p.kwBox)then p.kwBox:SetText(Str(d.whisperKeyword,"summon"))end
-if not HasFoc(p.adTextBox)then p.adTextBox:SetText(Str(d.adText,""))end
-if not HasFoc(p.partyTextBox)then p.partyTextBox:SetText(Str(d.partyText,""))end
-SyncTMB();if p.historyLabel then p.historyLabel:SetText("Local history: "..floor(Num(h.rides,0)).." rides | "..floor(Num(h.summons,0)).." summons")end
+if not aa(p.minShardsBox)then p.minShardsBox:SetText(tostring(Q(aI(d.minShards,1))))end
+if not aa(p.adCooldownBox)then p.adCooldownBox:SetText(tostring(Q(aI(d.adCooldown,900))))end
+if not aa(p.kwBox)then p.kwBox:SetText(O(d.whisperKeyword,"summon"))end
+if not aa(p.adTextBox)then p.adTextBox:SetText(O(d.adText,""))end
+if not aa(p.partyTextBox)then p.partyTextBox:SetText(O(d.partyText,""))end
+if p.riderThanksBox and not aa(p.riderThanksBox)then local t=ba(r.thanksText,180);p.riderThanksBox:SetText(t~=""and t or D.rider.thanksText)end
+if p.driverThanksBox and not aa(p.driverThanksBox)then local t=ba(d.thanksText,180);p.driverThanksBox:SetText(t~=""and t or D.driver.thanksText)end
+bj();if p.historyLabel then p.historyLabel:SetText("Local history: "..Q(aI(h.rides,0)).." rides | "..Q(aI(h.summons,0)).." summons")end
 end
-local function RefTab(t,f)
+local function by(t,f)
 if t=="ride"then UI.RefreshRide(f)elseif t=="drive"then UI.RefreshDrive()elseif t=="networks"then UI.RefreshNetworks()
 elseif t=="blocklist"then UI.RefreshBlocklist()elseif t=="settings"then UI.RefreshSettings()end
 end
-function UI.RefreshAll()if not FSh()then return end;UpNav();UI.RefreshTestBadge();UI.RefreshConnectionBadge();RefTab(UI.activeTab,true)end
-function UI.SetRideMode(mode)
-UI.rideMode=(mode=="qb_list"or mode=="qb_map"or mode=="choose")and mode or"drivers"
-UI.qbScrollOffset,UI.listHovering,UI.listDirty=0,false,false;if OS.QuickBookMenu then QBM().hovering,QBM().dirty=false,false end
-if UI.panels and UI.panels.ride then if FSh()and UI.activeTab=="ride"then UI.RefreshRide(true)else UI.ShowTab("ride")end end
+function UI.RefreshAll()if not ad()then return end;a7();UI.RefreshTestBadge();UI.RefreshConnectionBadge();by(UI.activeTab,true)end
+function UI.SetRideMode(a)
+UI.rideMode=(a=="qb_list"or a=="qb_map"or a=="choose")and a or"drivers"
+UI.qbScrollOffset,UI.listHovering,UI.listDirty=0,false,false;if OS.QuickBookMenu then ap().hovering,ap().dirty=false,false end
+if UI.panels and UI.panels.ride then if ad()and UI.activeTab=="ride"then UI.RefreshRide(true)else UI.ShowTab("ride")end end
 end
-function UI.OpenDriversFiltered(dest,driverKey)
-if not UI.frame then UI.Create()end;UI.rideMode,UI.selectedDriverKey="drivers",driverKey
-local rp=UI.panels and UI.panels.ride
-if rp and rp.filterBox and dest~=nil then local t=Str(dest,"");rp._suppressFilterChange=true;rp.filterBox:SetText(t);rp._suppressFilterChange=false;Sh(rp.filterHint,t=="");UI.driverScrollOffset=0 end
+function UI.OpenDriversFiltered(b,c)
+if not UI.frame then UI.Create()end;UI.rideMode,UI.selectedDriverKey="drivers",c
+local a=UI.panels and UI.panels.ride
+if a and a.filterBox and b~=nil then local t=O(b,"");a._suppressFilterChange=true;a.filterBox:SetText(t);a._suppressFilterChange=false;Sh(a.filterHint,t=="");UI.driverScrollOffset=0 end
 if UI.ShowTab then UI.ShowTab("ride")end
 end
-function UI.ShowTab(name)
+function UI.ShowTab(a)
 if not UI.frame then UI.Create()end;if not UI.frame then return end
-local t=Str(name,"ride"):lower();if not UI.panels[t]then t="ride"end
-local ws=UI.frame:IsShown();UI.activeTab=t;EnsureDB();OS.db.ui.activeTab=t
-if t=="drive"and Drv and Drv.RequestCrewExternalRefresh then Drv.RequestCrewExternalRefresh()end
+local t=O(a,"ride"):lower();if not UI.panels[t]then t="ride"end
+local b=UI.frame:IsShown();UI.activeTab=t;z();OS.db.ui.activeTab=t
+if t=="drive"and g and g.RequestCrewExternalRefresh then g.RequestCrewExternalRefresh()end
 for k,p in pairs(UI.panels)do if k==t then p:Show()else p:Hide()end end
-UI.frame:Show();UI.SyncRiderHud();UpNav();if not ws then UI.RefreshTestBadge();UI.RefreshConnectionBadge()end;RefTab(t,true)
+UI.frame:Show();UI.SyncRiderHud();a7();if not b then UI.RefreshTestBadge();UI.RefreshConnectionBadge()end;by(t,true)
 end
 function UI.Toggle()
 if not UI.frame then UI.Create()end;if not UI.frame then return end
 if UI.frame:IsShown()then UI.frame:Hide();UI.SyncCastButton();UI.SyncRiderHud()else UI.ShowTab(OS.db and OS.db.ui and OS.db.ui.activeTab or"ride")end
 end
-local V_ANC={TOPLEFT=true,TOP=true,TOPRIGHT=true,LEFT=true,CENTER=true,RIGHT=true,BOTTOMLEFT=true,BOTTOM=true,BOTTOMRIGHT=true}
-local function ApplyPos(f)
+local bY={TOPLEFT=true,TOP=true,TOPRIGHT=true,LEFT=true,CENTER=true,RIGHT=true,BOTTOMLEFT=true,BOTTOM=true,BOTTOMRIGHT=true}
+local function a3(f)
 if not f then return end
 local u=OS.db and OS.db.ui
-local pt=(IsTbl(u)and not IsSec(u.point)and IsStr(u.point)and V_ANC[u.point])and u.point or CT
-local x,y=OS.OptNum(IsTbl(u)and u.x or nil)or 0,OS.OptNum(IsTbl(u)and u.y or nil)or 0
-if math.abs(x)>4000 or math.abs(y)>4000 then pt,x,y=CT,0,0 end;f:ClearAllPoints();P1(f,pt,UIParent,x,y)
+local a=(ag(u)and not aN(u.point)and aV(u.point)and bY[u.point])and u.point or CT
+local x,y=OS.OptNum(ag(u)and u.x or nil)or 0,OS.OptNum(ag(u)and u.y or nil)or 0
+if math.abs(x)>4000 or math.abs(y)>4000 then a,x,y=CT,0,0 end;f:ClearAllPoints();J(f,a,UIParent,x,y)
 end
-local function SavePos(f)
-if not f or not IsFn(f.GetPoint)then return end
-local ok,pt,_,_,x,y=pcall(f.GetPoint,f,1);if not ok or IsSec(pt)or not IsStr(pt)or not V_ANC[pt]then return end
-local fx,fy=OS.OptNum(x),OS.OptNum(y);if not fx or not fy or math.abs(fx)>4000 or math.abs(fy)>4000 then return end
-EnsureDB();OS.db.ui.point,OS.db.ui.x,OS.db.ui.y=pt,floor(fx+0.5),floor(fy+0.5)
+local function bk(f)
+if not f or not E(f.GetPoint)then return end
+local d,a,_,_,x,y=pcall(f.GetPoint,f,1);if not d or aN(a)or not aV(a)or not bY[a]then return end
+local b,c=OS.OptNum(x),OS.OptNum(y);if not b or not c or math.abs(b)>4000 or math.abs(c)>4000 then return end
+z();OS.db.ui.point,OS.db.ui.x,OS.db.ui.y=a,Q(b+0.5),Q(c+0.5)
 end
 function UI.Create()
-if UI.frame or not IsFn(CreateFrame)then return UI.frame end
-local f=CreateFrame("Frame","OpenSummonMainFrame",UIParent,BDT)
-f:SetSize(520,580);ApplyPos(f);f:SetFrameStrata("DIALOG");f:SetMovable(true);f:EnableMouse(true)
+if UI.frame or not E(CreateFrame)then return UI.frame end
+local f=CreateFrame("Frame","OpenSummonMainFrame",UIParent,aR)
+f:SetSize(520,580);a3(f);f:SetFrameStrata("DIALOG");f:SetMovable(true);f:EnableMouse(true)
 if f.SetClampedToScreen then f:SetClampedToScreen(true)end;f:RegisterForDrag("LeftButton")
 f:SetScript("OnDragStart",function(self)self._dragging=true;self:StartMoving()end)
-f:SetScript("OnDragStop",function(self)self._dragging=false;self:StopMovingOrSizing();SavePos(self)end)
-HookHide(f,function(self)local w=self._dragging;self._dragging=false;StopDrag(self);if w then SavePos(self)end end)
-Theme.ApplyWindowChrome(f);Theme.ApplyHeader(f)
-local tb=CreateFrame("Frame",nil,f,BDT);tb:SetSize(48,18)
-if f._osHeader and f._osHeader.title then P2(tb,LT,f._osHeader.title,RT,8,0)else P1(tb,TL,f,240,-30)end
-PaintBox(tb,PAL.warnBg,PAL.warnBorder);tb.text=MkL(tb,"|cfffbbf24[TEST]|r",FHS,0,0,CT);tb:Hide();UI.testBadge=tb
-UI.connBtn=P1(MkB(f,"..",24,24,function()UI.ToggleReachModal()end,"warn","Connection Status","Click to open Connection & Fix diagnostics."),TR,f,-74,-27)
-P1(MkB(f,"X",24,24,function()f:Hide();UI.SyncCastButton();UI.SyncRiderHud()end,"danger","Close","Hide OpenSummons."),TR,f,-44,-27)
-local strip=f:CreateTexture(nil,"BACKGROUND",nil,-3);Theme.SetSolid(strip,{0.06,0.055,0.048,1})
-P1(strip,TL,f,18,-61);P1(strip,TR,f,-18,-61);strip:SetHeight(34);UI.tabStrip=strip
-local sdiv=f:CreateTexture(nil,"BORDER",nil,1);Theme.SetSolid(sdiv,{0.62,0.52,0.30,0.90})
-P1(sdiv,TL,f,18,-95);P1(sdiv,TR,f,-18,-95);sdiv:SetHeight(1);UI.tabDivider=sdiv
+f:SetScript("OnDragStop",function(self)self._dragging=false;self:StopMovingOrSizing();bk(self)end)
+aA(f,function(self)local w=self._dragging;self._dragging=false;aO(self);if w then bk(self)end end)
+A.ApplyWindowChrome(f);A.ApplyHeader(f)
+local a=CreateFrame("Frame",nil,f,aR);a:SetSize(48,18)
+if f._osHeader and f._osHeader.title then P2(a,LT,f._osHeader.title,RT,8,0)else J(a,TL,f,240,-30)end
+ao(a,Z.warnBg,Z.warnBorder);a.text=ah(a,"|cfffbbf24[TEST]|r",T,0,0,CT);a:Hide();UI.testBadge=a
+UI.connBtn=J(I(f,"..",24,24,function()UI.ToggleReachModal()end,"warn","Connection Status","Click to open Connection & Fix diagnostics."),TR,f,-74,-27)
+J(I(f,"X",24,24,function()f:Hide();UI.SyncCastButton();UI.SyncRiderHud()end,"danger","Close","Hide OpenSummons."),TR,f,-44,-27)
+local b=f:CreateTexture(nil,"BACKGROUND",nil,-3);A.SetSolid(b,{0.06,0.055,0.048,1})
+J(b,TL,f,18,-61);J(b,TR,f,-18,-61);b:SetHeight(34);UI.tabStrip=b
+local c=f:CreateTexture(nil,"BORDER",nil,1);A.SetSolid(c,{0.62,0.52,0.30,0.90})
+J(c,TL,f,18,-95);J(c,TR,f,-18,-95);c:SetHeight(1);UI.tabDivider=c
 UI.tabs,UI.panels={},{}
-local navs={{"ride","Ride",26,54,"Browse drivers and book summons."},{"drive","Drive",86,58,"Run a Warlock shift, crew, and queue."},{"networks","Networks",150,78,"Enable or disable summon networks."},{"blocklist","Blocklist (0)",322,96,"Manage local blocklist and let-downs."},{"settings","Settings",424,68,"Configure alerts, ruleset, and templates."}}
-for i=1,#navs do
-local nd=navs[i];UI.tabs[nd[1]]=P1(MkB(f,nd[2],nd[4],32,function()UI.ShowTab(nd[1])end,"tab",nd[2],nd[5]),TL,f,nd[3],-62)
-local pan=CreateFrame("Frame",nil,f);pan:SetSize(480,462);P1(pan,TL,f,20,-98);pan:Hide();UI.panels[nd[1]]=pan
+local d={{"ride","Ride",26,54,"Browse drivers and book summons."},{"drive","Drive",86,58,"Run a Warlock shift, crew, and queue."},{"networks","Networks",150,78,"Enable or disable summon networks."},{"blocklist","Blocklist (0)",322,96,"Manage local blocklist and let-downs."},{"settings","Settings",424,68,"Configure alerts, ruleset, and templates."}}
+for i=1,#d do
+local e=d[i];UI.tabs[e[1]]=J(I(f,e[2],e[4],32,function()UI.ShowTab(e[1])end,"tab",e[2],e[5]),TL,f,e[3],-62)
+local h=CreateFrame("Frame",nil,f);h:SetSize(480,462);J(h,TL,f,20,-98);h:Hide();UI.panels[e[1]]=h
 end
-BuildRide(UI.panels.ride);if QBM()and QBM().Build then QBM().Build(UI.panels.ride)end
-BuildDrive(UI.panels.drive);BuildNets(UI.panels.networks);BuildBlk(UI.panels.blocklist);BuildSet(UI.panels.settings)
-f:Hide();UI.frame=f;BuildCast();UI.SyncRiderHud();UpNav();UI.RefreshTestBadge();UI.RefreshConnectionBadge();return f
+bp(UI.panels.ride);if ap()and ap().Build then ap().Build(UI.panels.ride)end
+bh(UI.panels.drive);bq(UI.panels.networks);bD(UI.panels.blocklist);bE(UI.panels.settings)
+f:Hide();UI.frame=f;at();UI.SyncRiderHud();a7();UI.RefreshTestBadge();UI.RefreshConnectionBadge();return f
 end
-local drPend=false
-local function RunDrRef()drPend=false;if not(FSh()or(UI.reachModal and UI.reachModal:IsShown()))then return end;RefHealth();if FSh()and UI.activeTab=="ride"then UI.RefreshRide()end end
-OS.On("DRIVERS_CHANGED",function()if drPend then return end;if not(FSh()or(UI.reachModal and UI.reachModal:IsShown()))then return end;drPend=true;OS.After(0.2,RunDrRef)end)
-OS.On("DEMAND_CHANGED",function()if FSh()and UI.activeTab=="ride"and(UI.rideMode=="qb_list"or UI.rideMode=="qb_map")then UI.RefreshRide()end end)
+local a8=false
+local function bF()a8=false;if not(ad()or(UI.reachModal and UI.reachModal:IsShown()))then return end;aw();if ad()and UI.activeTab=="ride"then UI.RefreshRide()end end
+OS.On("DRIVERS_CHANGED",function()if UI.channelsModal and UI.channelsModal:IsShown()then UI.RefreshChannelsModal()end;if a8 then return end;if not(ad()or(UI.reachModal and UI.reachModal:IsShown()))then return end;a8=true;OS.After(0.2,bF)end)
+OS.On("DEMAND_CHANGED",function()if ad()and UI.activeTab=="ride"and(UI.rideMode=="qb_list"or UI.rideMode=="qb_map")then UI.RefreshRide()end end)
 OS.On("RIDER_CHANGED",function()
-if OS.QuickBookMenu then QBM()._cache=nil end
-local na=(OS.Rider and Rdr.active~=nil)and true or false;if na and not UI.hadActiveRide and FSh()then UI.frame:Hide()end
-UI.hadActiveRide=na;UI.SyncRiderHud();if FSh()and UI.activeTab=="ride"then UI.RefreshRide(true)end
+if OS.QuickBookMenu then ap()._cache=nil end
+local a=(OS.Rider and M.active~=nil)and true or false;if a and not UI.hadActiveRide and ad()then UI.frame:Hide()end
+UI.hadActiveRide=a;UI.SyncRiderHud();if ad()and UI.activeTab=="ride"then UI.RefreshRide(true)end
 end)
-OS.On("DRIVER_CHANGED",function()RefHealth();if FSh()and UI.activeTab=="drive"then UI.RefreshDrive()else UI.SyncCastButton()end end)
-OS.On("NETWORKS_CHANGED",function()RefHealth(true);if FSh()and UI.activeTab=="networks"then UI.RefreshNetworks()end end)
-OS.On("TESTMODE_CHANGED",function()UI.SyncCastButton();UI.SyncRiderHud();SyncTMB();if FSh()then UI.RefreshAll()else UI.RefreshTestBadge()end end)
-OS.On("BLOCKLIST_CHANGED",function()UpNav();if FSh()then if UI.activeTab=="blocklist"then UI.RefreshBlocklist()elseif UI.activeTab=="ride"then UI.RefreshRide(true)end end end)
-OS.On("DB_READY",function()UI.hadActiveRide=(OS.Rider and Rdr.active~=nil)and true or false;if UI.frame then ApplyPos(UI.frame)end;UI.SyncCastButton();UI.SyncRiderHud();if FSh()then UI.RefreshAll()end end)
-RegEv("PLAYER_REGEN_DISABLED",function()
+OS.On("DRIVER_CHANGED",function()aw();if ad()and UI.activeTab=="drive"then UI.RefreshDrive()else UI.SyncCastButton()end end)
+OS.On("NETWORKS_CHANGED",function()aw(true);if ad()and UI.activeTab=="networks"then UI.RefreshNetworks()end;if UI.channelsModal and UI.channelsModal:IsShown()then UI.RefreshChannelsModal()end end)
+OS.On("TESTMODE_CHANGED",function()UI.SyncCastButton();UI.SyncRiderHud();bj();if ad()then UI.RefreshAll()else UI.RefreshTestBadge()end end)
+OS.On("BLOCKLIST_CHANGED",function()a7();if ad()then if UI.activeTab=="blocklist"then UI.RefreshBlocklist()elseif UI.activeTab=="ride"then UI.RefreshRide(true)end end end)
+OS.On("DB_READY",function()UI.hadActiveRide=(OS.Rider and M.active~=nil)and true or false;if UI.frame then a3(UI.frame)end;UI.SyncCastButton();UI.SyncRiderHud();if ad()then UI.RefreshAll()end end)
+aU("PLAYER_REGEN_DISABLED",function()
 if UI.castBtn then
 UI.castButtonDirty=true
 if UI.castBtn.combatText and UI.castBtn._osLastCbtTxt~="|cfff59e0bPaused during combat|r"then UI.castBtn._osLastCbtTxt="|cfff59e0bPaused during combat|r";UI.castBtn.combatText:SetText("|cfff59e0bPaused during combat|r")end
-if UI.castBtn.combatLabel and(UI.castBtn:IsShown()or(Drv and Drv.state~="closed"))then UI.castBtn.combatLabel:Show()end
-SetDim(UI.castBtn,true);SetAttn(UI.castBtn,false)
+if UI.castBtn.combatLabel and(UI.castBtn:IsShown()or(g and g.state~="closed"))then UI.castBtn.combatLabel:Show()end
+aK(UI.castBtn,true);W(UI.castBtn,false)
 end
-UI.SyncRiderHud();if FSh()and UI.activeTab=="ride"then UI.RefreshRide(true)end
+UI.SyncRiderHud();if ad()and UI.activeTab=="ride"then UI.RefreshRide(true)end
 end)
-RegEv("PLAYER_REGEN_ENABLED",function()
-if UI.miniHud and UI.miniHud._stopDragOnRegen then UI.miniHud._stopDragOnRegen=false;pcall(UI.miniHud.StopMovingOrSizing,UI.miniHud);RefQD(true)end
-if UI.castBtn then if UI.castBtn.combatLabel then UI.castBtn.combatLabel:Hide()end;SetDim(UI.castBtn,false);if UI.castButtonDirty then UI.castBtn._osLastMacro=nil end end
-if UI.castButtonDirty or(Drv and Drv.state~="closed")then UI.SyncCastButton()end
-UI.SyncRiderHud();if FSh()and UI.activeTab=="ride"then UI.RefreshRide(true)end
+aU("PLAYER_REGEN_ENABLED",function()
+if UI.miniHud and UI.miniHud._stopDragOnRegen then UI.miniHud._stopDragOnRegen=false;pcall(UI.miniHud.StopMovingOrSizing,UI.miniHud);aW(true)end
+if UI.castBtn then if UI.castBtn.combatLabel then UI.castBtn.combatLabel:Hide()end;aK(UI.castBtn,false);if UI.castButtonDirty then UI.castBtn._osLastMacro=nil end end
+if UI.castButtonDirty or(g and g.state~="closed")then UI.SyncCastButton()end
+UI.SyncRiderHud();if ad()and UI.activeTab=="ride"then UI.RefreshRide(true)end
 end)
-RegEv("ADDON_RESTRICTION_STATE_CHANGED",function()UI.SyncCastButton();UI.SyncRiderHud();if FSh()and UI.activeTab=="ride"then UI.RefreshRide(true)end end)
-RegEv("PLAYER_MOUNT_DISPLAY_CHANGED",function()if Drv and Drv.state~="closed"then UI.SyncCastButton()end end)
+aU("ADDON_RESTRICTION_STATE_CHANGED",function()UI.SyncCastButton();UI.SyncRiderHud();if ad()and UI.activeTab=="ride"then UI.RefreshRide(true)end end)
+aU("PLAYER_MOUNT_DISPLAY_CHANGED",function()if g and g.state~="closed"then UI.SyncCastButton()end end)
 OS.Every(1,function()
-if UI.miniHud and UI.miniHud:IsShown()then UpAd()end
-if Drv and Drv.HasPendingQuickRide and Drv.HasPendingQuickRide()and not InCbt()and not IsRes()then UI.SyncCastButton(true)end
-local now=OS.Now()
-if(now-UI.lastReachTick)>=5 then
-UI.lastReachTick=now;if UI.miniHud and UI.miniHud:IsShown()then UpReach()end
-local h=(UI.connBtn and FSh())and UI.RefreshConnectionBadge()or nil
+if UI.miniHud and UI.miniHud:IsShown()then bM()end
+if g and g.HasPendingQuickRide and g.HasPendingQuickRide()and not aj()and not aE()then UI.SyncCastButton(true)end
+local a=OS.Now()
+if(a-UI.lastReachTick)>=5 then
+UI.lastReachTick=a;if UI.miniHud and UI.miniHud:IsShown()then bf()end
+local h=(UI.connBtn and ad())and UI.RefreshConnectionBadge()or nil
 if UI.reachModal and UI.reachModal:IsShown()then UI.RefreshReachModal(h)end
+if UI.channelsModal and UI.channelsModal:IsShown()then UI.RefreshChannelsModal(true)end
 end
-if FSh()and UI.activeTab=="ride"and UI.panels and UI.panels.ride and UI.panels.ride.pingBtn then
-local pb=UI.panels.ride.pingBtn;local rem=Host.PingCooldownRemaining and Host.PingCooldownRemaining()or 0
-local txt=rem>0 and("Refresh "..rem.."s")or"Refresh";if pb._osLastTxt~=txt then pb._osLastTxt=txt;pb.text:SetText(txt)end
+if ad()and UI.activeTab=="ride"and UI.panels and UI.panels.ride and UI.panels.ride.pingBtn then
+local d=UI.panels.ride.pingBtn;local c=G.PingCooldownRemaining and G.PingCooldownRemaining()or 0
+local b=c>0 and("Refresh "..c.."s")or"Refresh";if d._osLastTxt~=b then d._osLastTxt=b;d.text:SetText(b)end
 end
 end)
-function UI.HandleSlash(raw)
-local cmd=Str(raw,""):lower():match("^%s*(.-)%s*$")or""
-if cmd==""or cmd=="show"or cmd=="toggle"then UI.Toggle()
-elseif cmd=="open"or cmd=="available"then local st=Drv.Open();Print(st=="open"and("Now AVAILABLE ("..Drv.GetShift().dest..").")or("Shift "..st:upper()..(Drv.pauseReason and(" ("..Drv.pauseReason..")")or"").."."))
-elseif cmd=="pause"then if Drv.state=="closed"then Print("Shift is UNAVAILABLE. Start Summon Service first.")else Drv.Pause("manual");Print("Driver shift PAUSED.")end
-elseif cmd=="resume"then if Drv.state=="closed"then Print("Shift is UNAVAILABLE. Start Summon Service first.")else local st=Drv.Resume();Print("Driver shift "..st:upper()..(Drv.pauseReason and(" ("..Drv.pauseReason..")")or"")..".")end
-elseif cmd=="close"or cmd=="unavailable"then Drv.Close();Print("Now UNAVAILABLE.")
-elseif cmd=="mini"then if Drv and Drv.state~="closed"then if UI.frame then UI.frame:Hide()end;UI.SyncCastButton()else UI.ShowTab("drive")end
-elseif cmd=="qb"or cmd=="locations"then UI.SetRideMode("qb_list")
-elseif cmd=="map"then UI.SetRideMode("qb_map")
-elseif cmd=="reach"then UI.ToggleReachModal()
-elseif cmd=="testmode"then OS.TestMode.SetEnabled(not IsTM())
-elseif cmd=="mappins"then EnsureDB();OS.db.ui.showMapPins=not(OS.db.ui.showMapPins~=false);if OS.WorldMapPins and OS.WorldMapPins.Refresh then OS.WorldMapPins.Refresh()end;if FSh()then UI.RefreshSettings()end;Print("World Map pins "..(OS.db.ui.showMapPins and"shown."or"hidden."))
-elseif cmd=="fairness"then EnsureDB();local st=OS.db.stats or{};Print("Zero-VIP Guarantee: every driver sorts strictly by local prefs, availability, price, queue, and hourly TieHash (ignored VIP: "..(st.ignoredVigFlags or 0).." flags / "..(st.ignoredVigProofs or 0).." proofs). See FAIRNESS.md.")
-elseif cmd=="networks"or cmd=="drive"or cmd=="ride"then UI.ShowTab(cmd)
-elseif cmd=="blocklist"or cmd=="block"then UI.ShowTab("blocklist")
-elseif cmd=="settings"or cmd=="config"then UI.ShowTab("settings")
-elseif cmd=="minimap"then if OS.MinimapButton and OS.MinimapButton.Toggle then Print("Minimap button "..(OS.MinimapButton.Toggle()and"shown."or"hidden."));if FSh()then UI.RefreshSettings()end end
-elseif cmd=="status"then EnsureDB();local ds,dr=Drv.GetShift(),Host.GetDrivers("");Print("Shift="..Drv.state.." Dest="..ds.dest.." Shards="..OS.ShardCount().." Drivers="..#dr.." IgnoredProofs="..(OS.db.stats.ignoredVigProofs or 0))
-else Print("Commands: /os [toggle|ride|qb|map|drive|mini|reach|testmode|mappins|networks|blocklist|settings|minimap|fairness|available|pause|resume|unavailable|status]")end
+function UI.HandleSlash(a)
+local Y=O(a,""):lower():match("^%s*(.-)%s*$")or""
+if Y==""or Y=="show"or Y=="toggle"then UI.Toggle()
+elseif Y=="open"or Y=="available"then local b=g.Open();B(b=="open"and("Now AVAILABLE ("..g.GetShift().dest..").")or("Shift "..b:upper()..(g.pauseReason and(" ("..g.pauseReason..")")or"").."."))
+elseif Y=="pause"then if g.state=="closed"then B("Shift is UNAVAILABLE. Start Summon Service first.")else g.Pause("manual");B("Driver shift PAUSED.")end
+elseif Y=="resume"then if g.state=="closed"then B("Shift is UNAVAILABLE. Start Summon Service first.")else local b=g.Resume();B("Driver shift "..b:upper()..(g.pauseReason and(" ("..g.pauseReason..")")or"")..".")end
+elseif Y=="close"or Y=="unavailable"then g.Close();B("Now UNAVAILABLE.")
+elseif Y=="mini"then if g and g.state~="closed"then if UI.frame then UI.frame:Hide()end;UI.SyncCastButton()else UI.ShowTab("drive")end
+elseif Y=="qb"or Y=="locations"then UI.SetRideMode("qb_list")
+elseif Y=="map"then UI.SetRideMode("qb_map")
+elseif Y=="reach"then UI.ToggleReachModal()
+elseif Y=="testmode"then OS.TestMode.SetEnabled(not aY())
+elseif Y=="mappins"then z();OS.db.ui.showMapPins=not(OS.db.ui.showMapPins~=false);if OS.WorldMapPins and OS.WorldMapPins.Refresh then OS.WorldMapPins.Refresh()end;if ad()then UI.RefreshSettings()end;B("World Map pins "..(OS.db.ui.showMapPins and"shown."or"hidden."))
+elseif Y=="fairness"then z();local b=OS.db.stats or{};B("Zero-VIP Guarantee: every driver sorts strictly by local prefs, availability, price, queue, and hourly TieHash (ignored VIP: "..(b.ignoredVigFlags or 0).." flags / "..(b.ignoredVigProofs or 0).." proofs). See FAIRNESS.md.")
+elseif Y=="networks"or Y=="drive"or Y=="ride"then UI.ShowTab(Y)
+elseif Y=="blocklist"or Y=="block"then UI.ShowTab("blocklist")
+elseif Y=="settings"or Y=="config"then UI.ShowTab("settings")
+elseif Y=="minimap"then if OS.MinimapButton and OS.MinimapButton.Toggle then B("Minimap button "..(OS.MinimapButton.Toggle()and"shown."or"hidden."));if ad()then UI.RefreshSettings()end end
+elseif Y=="status"then z();local b,c=g.GetShift(),G.GetDrivers("");B("Shift="..g.state.." Dest="..b.dest.." Shards="..OS.ShardCount().." Drivers="..#c.." IgnoredProofs="..(OS.db.stats.ignoredVigProofs or 0))
+else B("Commands: /os [toggle|ride|qb|map|drive|mini|reach|testmode|mappins|networks|blocklist|settings|minimap|fairness|available|pause|resume|unavailable|status]")end
 end
-UI.Helpers={MakeLabel=MkL,MakeClip=MkCl,MakeCard=MkCd,MakeBtn=MkB,MakeBox=MkBx,HasFocusSafe=HasFoc,SetShown=Sh}
+UI.Helpers={MakeLabel=ah,MakeClip=H,MakeCard=aq,MakeBtn=I,MakeBox=ai,HasFocusSafe=aa,SetShown=Sh}
 _G.BINDING_HEADER_OPENSUMMON="OpenSummons"
 _G.BINDING_NAME_OPENSUMMON_TOGGLE="Toggle OpenSummons Window"
 rawset(_G,"BINDING_NAME_CLICK OpenSummonCastButton:LeftButton","Driver Summon / Next Action")
 _G.SLASH_OPENSUMMON1,_G.SLASH_OPENSUMMON2,_G.SLASH_OPENSUMMON3="/os","/opensummon","/opensummons"
-if not IsTbl(_G.SlashCmdList)then _G.SlashCmdList={}end
+if not ag(_G.SlashCmdList)then _G.SlashCmdList={}end
 _G.SlashCmdList["OPENSUMMON"]=UI.HandleSlash
-RegEv("PLAYER_LOGIN",function()UI.Create()end)
+aU("PLAYER_LOGIN",function()UI.Create()end)

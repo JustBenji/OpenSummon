@@ -1,920 +1,549 @@
-local _,OS=...
-local QBM={
-built=false,hovering=false,dirty=false,mapTiles={},
-officialMapLoaded=false,officialMapAttempted=false,lastPrefillFilter="",
-mapZoom=1,panX=0,panY=0,clusterPopOpen=false,_lastTileZoom=1,_lastClusters=nil,
-}
-OS.QuickBookMenu=QBM
-local floor,min,max,ceil,sqrt=math.floor,math.min,math.max,math.ceil,math.sqrt
-local IsSec,Num,Str,FmtMoney,Trunc=OS.IsSecret,OS.Num,OS.Str,OS.FormatMoney,OS.TruncUtf8
-local MAP_W,MAP_H,_ag=462,231,947
-local _ci,CROP_U1,_ch,CROP_V1=0.06,0.94,0.10,0.88
-local _db,_da=CROP_U1-_ci,CROP_V1-_ch
-local _cz,_cy,_de,_bk,_az=22,34,6,32,7
-local _ac,_ae,_ay,_ba=6,1,3.5,0.5
-local _dc,_dd={0.984,0.749,0.141,1.0},{0.220,0.741,0.973,1.0}
-local _cn,_cm={0.961,0.620,0.043,1.0},{0.580,0.639,0.722,1.0}
-local _br,_aq={0.05,0.06,0.09,0.95},{0.067,0.078,0.125,0.96}
-local _ce,_cd={0.310,0.145,0.620,0.96},{0.88,0.66,1.0,1.0}
-local TL,TR,BR,RT,CT,BT="TOPLEFT","TOPRIGHT","BOTTOMRIGHT","RIGHT","CENTER","BackdropTemplate"
-local F_DIS,F_HLS="GameFontDisableSmall","GameFontHighlightSmall"
-local _by,_bm,_aj,_ad=512,{},0,nil
-local function _ax()QBM._cache=nil end
+local _,OS=...local QBM={built=false,hovering=false,dirty=false,mapTiles={},officialMapLoaded=false,officialMapAttempted=false,lastPrefillFilter="",mapZoom=1,panX=0,panY=0,clusterPopOpen=false,_lastTileZoom=1,_lastClusters=nil,}OS.QuickBookMenu=QBM
+local p,o,k,I,as=math.floor,math.min,math.max,math.ceil,math.sqrt
+local l,e,S,m,H=OS.IsSecret,OS.Num,OS.Str,OS.FormatMoney,OS.TruncUtf8
+local g,j,s=462,231,947
+local M,aq,R,ar=0.06,0.94,0.10,0.88
+local ac,ad=aq-M,ar-R
+local ae,af,at,N,J=22,34,6,32,7
+local K,r,x,O=6,1,3.5,0.5
+local au,av={0.984,0.749,0.141,1.0},{0.220,0.741,0.973,1.0}local aw,ax={0.961,0.620,0.043,1.0},{0.580,0.639,0.722,1.0}local ag,T={0.05,0.06,0.09,0.95},{0.067,0.078,0.125,0.96}local ay,az={0.310,0.145,0.620,0.96},{0.88,0.66,1.0,1.0}local b,z,A,n,B,F="TOPLEFT","TOPRIGHT","BOTTOMRIGHT","RIGHT","CENTER","BackdropTemplate"local u,v="GameFontDisableSmall","GameFontHighlightSmall"local aA,U,C,a=512,{},0,nil
+local function aB()QBM._cache=nil end
 if type(OS.On)=="function"then
-for _,ev in ipairs({"DRIVERS_CHANGED","RIDER_CHANGED","BLOCKLIST_CHANGED","TESTMODE_CHANGED","DB_READY"})do OS.On(ev,_ax)end
+for _,a in ipairs({"DRIVERS_CHANGED","RIDER_CHANGED","BLOCKLIST_CHANGED","TESTMODE_CHANGED","DB_READY"})do OS.On(a,aB)end
 end
-local SetShown,HasFocusSafe
-local function SetTxt(fs,s)if fs._t~=s then fs._t=s;fs:SetText(s)end end
-local function SetBtn(b,lbl,var,en,T)
-SetTxt(b.text,lbl)
-local c=(en~=nil and b._e~=en)
-if c then b._e=en;if b.SetEnabled then b:SetEnabled(en)end end
-if var and(b._v~=var or c)then b._v=var;T.ApplyButtonStyle(b,var,c)end
+local c,Q
+local function d(a,b)if a._t~=b then a._t=b;a:SetText(b)end end
+local function ab(a,f,b,c,g)d(a.text,f)local e=(c~=nil and a._e~=c)if e then a._e=c;if a.SetEnabled then a:SetEnabled(c)end end
+if b and(a._v~=b or e)then a._v=b;g.ApplyButtonStyle(a,b,e)end
 end
-local function RefreshRide(f)if OS.MainWindow and OS.MainWindow.RefreshRide then OS.MainWindow.RefreshRide(f)end end
-local function _al(n)if OS.MainWindow and OS.MainWindow.OpenDriversFiltered then OS.MainWindow.OpenDriversFiltered(n)end end
-local function _bb(loc)if loc then OS.MainWindow.selectedLocationKey=loc.key;RefreshRide(true)end end
-local function _bo()return(OS.Rider and OS.Rider.GetRideBounty)and OS.Rider.GetRideBounty()or nil end
-local function _bp()QBM.hovering=true end
-local function _bu()
-QBM.hovering=false
-if QBM.dirty then QBM.dirty=false;RefreshRide()end
+local function t(a)if OS.MainWindow and OS.MainWindow.RefreshRide then OS.MainWindow.RefreshRide(a)end end
+local function f(a)if OS.MainWindow and OS.MainWindow.OpenDriversFiltered then OS.MainWindow.OpenDriversFiltered(a)end end
+local function D(a)if a then OS.MainWindow.selectedLocationKey=a.key;t(true)end end
+local function V()return(OS.Rider and OS.Rider.GetRideBounty)and OS.Rider.GetRideBounty()or nil end
+local function W()QBM.hovering=true end
+local function aC()QBM.hovering=false
+if QBM.dirty then QBM.dirty=false;t()end
 end
-local function _af()
-if not(QBM.listWrap and QBM.listWrap.IsMouseOver and QBM.listWrap:IsMouseOver())then _bu()end
+local function P()if not(QBM.listWrap and QBM.listWrap.IsMouseOver and QBM.listWrap:IsMouseOver())then aC()end
 end
-local function _ar(owner)
-local gt=_G.GameTooltip
-if gt and type(gt.IsOwned)=="function"then
-local ok,own=pcall(gt.IsOwned,gt,owner)
-if ok and not IsSec(own)and own then gt:Hide()end
+local function X(c)local a=_G.GameTooltip
+if a and type(a.IsOwned)=="function"then
+local d,b=pcall(a.IsOwned,a,c)if d and not l(b)and b then a:Hide()end
 end
 end
-local function _bn(loc)
-if loc and loc.qrAvailable then return _dc,"|cfffbbf24"end
-if loc and loc.canBookNormal then return _dd,"|cff38bdf8"end
-if loc and loc.normalWinTier==3 then return _cn,"|cfff59e0b"end
-return _cm,"|cff94a3b8"
+local function Y(a)if a and a.qrAvailable then return au,"|cfffbbf24"end
+if a and a.canBookNormal then return av,"|cff38bdf8"end
+if a and a.normalWinTier==3 then return aw,"|cfff59e0b"end
+return ax,"|cff94a3b8"end
+local function w(a)return(a.qrAvailable or a.qrIsFree)and"Free"or nil end
+local function aD(f,d)local a=p(e(f,0))if a<=0 then return d or"Ask"end
+local b,c=p(a/10000),p((a%10000)/100)if b>0 and c>0 then return b.."g"..c.."s"end
+if b>0 then return b.."g"end
+return c>0 and(c.."s")or(a.."c")end
+local function h(a,b,c)if a<b then return b elseif a>c then return c end return a end
+local function q(a)return not l(a)and type(a)=="number"and a>0 end
+local function ah(a,b)return type(a)=="number"and type(b)=="number"and a==a and b==b and a>=0 and a<=1 and b>=0 and b<=1 and not(a==0 and b==0)end
+local function i(a,b)if C>=aA then U={};C=0 end
+U[a]=b;C=C+1
 end
-local function QrZero(loc)return(loc.qrAvailable or loc.qrIsFree)and"Free"or nil end
-local function _cf(copper,zeroLabel)
-local c=floor(Num(copper,0))
-if c<=0 then return zeroLabel or"Ask"end
-local g,s=floor(c/10000),floor((c%10000)/100)
-if g>0 and s>0 then return g.."g"..s.."s"end
-if g>0 then return g.."g"end
-return s>0 and(s.."s")or(c.."c")
+local function aE(b,c)if type(CreateVector2D)=="function"then
+if not a or type(a.SetXY)~="function"then a=CreateVector2D(b,c)else a:SetXY(b,c)end
+return a
 end
-local function Clamp(v,lo,hi)if v<lo then return lo elseif v>hi then return hi end return v end
-local function PosNum(v)return not IsSec(v)and type(v)=="number"and v>0 end
-local function _bq(a,b)
-return type(a)=="number"and type(b)=="number"and a==a and b==b and a>=0 and a<=1 and b>=0 and b<=1 and not(a==0 and b==0)
+if not a then a={x=b,y=c,GetXY=function(a)return a.x,a.y end}else a.x,a.y=b,c end
+return a
 end
-local function _ap(k,v)
-if _aj>=_by then _bm={};_aj=0 end
-_bm[k]=v;_aj=_aj+1
-end
-local function _df(x,y)
-if type(CreateVector2D)=="function"then
-if not _ad or type(_ad.SetXY)~="function"then _ad=CreateVector2D(x,y)else _ad:SetXY(x,y)end
-return _ad
-end
-if not _ad then _ad={x=x,y=y,GetXY=function(s)return s.x,s.y end}else _ad.x,_ad.y=x,y end
-return _ad
-end
-function QBM.ProjectToCroppedAzeroth(mapID,x,y)
-if IsSec(mapID)or IsSec(x)or IsSec(y)then return nil,nil end
-local mid=floor(Num(mapID,0))
-if mid<=0 or not _bq(x,y)then return nil,nil end
-local u,v,pkey=nil,nil,nil
-if mid==_ag then u,v=x,y
+function QBM.ProjectToCroppedAzeroth(j,d,f)if l(j)or l(d)or l(f)then return nil,nil end
+local g=p(e(j,0))if g<=0 or not ah(d,f)then return nil,nil end
+local n,o,a=nil,nil,nil
+if g==s then n,o=d,f
 else
-pkey=(mid*1001+floor(x*1000))*1001+floor(y*1000)
-local cached=_bm[pkey]
-if cached~=nil then if cached==false then return nil,nil end return cached[1],cached[2]end
-local M=C_Map
-if type(M)~="table"or type(M.GetWorldPosFromMapPos)~="function"or type(M.GetMapPosFromWorldPos)~="function"then return nil,nil end
-local ok1,contID,_cb=pcall(M.GetWorldPosFromMapPos,mid,_df(x,y))
-if not ok1 or IsSec(contID)or IsSec(_cb)then return nil,nil end
-if not contID or not _cb then _ap(pkey,false);return nil,nil end
-local ok2,_,outPos=pcall(M.GetMapPosFromWorldPos,contID,_cb,_ag)
-if not ok2 or IsSec(outPos)then return nil,nil end
-if type(outPos)~="table"or type(outPos.GetXY)~="function"then _ap(pkey,false);return nil,nil end
-local okXY,ox,oy=pcall(outPos.GetXY,outPos)
-if not okXY or IsSec(ox)or IsSec(oy)then return nil,nil end
-if not _bq(ox,oy)then _ap(pkey,false);return nil,nil end
-u,v=ox,oy
+a=(g*1001+p(d*1000))*1001+p(f*1000)local e=U[a]if e~=nil then if e==false then return nil,nil end return e[1],e[2]end
+local c=C_Map
+if type(c)~="table"or type(c.GetWorldPosFromMapPos)~="function"or type(c.GetMapPosFromWorldPos)~="function"then return nil,nil end
+local r,h,j=pcall(c.GetWorldPosFromMapPos,g,aE(d,f))if not r or l(h)or l(j)then return nil,nil end
+if not h or not j then i(a,false);return nil,nil end
+local t,_,b=pcall(c.GetMapPosFromWorldPos,h,j,s)if not t or l(b)then return nil,nil end
+if type(b)~="table"or type(b.GetXY)~="function"then i(a,false);return nil,nil end
+local q,k,m=pcall(b.GetXY,b)if not q or l(k)or l(m)then return nil,nil end
+if not ah(k,m)then i(a,false);return nil,nil end
+n,o=k,m
 end
-local cx,cy=(u-_ci)/_db,(v-_ch)/_da
-if cx<-0.05 or cx>1.05 or cy<-0.05 or cy>1.05 then
-if pkey then _ap(pkey,false)end
+local b,c=(n-M)/ac,(o-R)/ad
+if b<-0.05 or b>1.05 or c<-0.05 or c>1.05 then
+if a then i(a,false)end
 return nil,nil
 end
-cx,cy=Clamp(cx,0.02,0.98),Clamp(cy,0.02,0.98)
-if pkey then _ap(pkey,{cx,cy})end
-return cx,cy
+b,c=h(b,0.02,0.98),h(c,0.02,0.98)if a then i(a,{b,c})end
+return b,c
 end
-function QBM.ComputeClusters(locations,mapW,mapH,projX,projY)
-local w,h,clusters,unmapped,rMergeSq=mapW or MAP_W,mapH or MAP_H,{},{},_cz*_cz
-for i=1,#(locations or{})do
-local loc=locations[i]
-local ax=(projX and projX[loc]~=nil)and projX[loc]or loc.ax
-local ay=(projY and projY[loc]~=nil)and projY[loc]or loc.ay
-if ax==nil or ay==nil then unmapped[#unmapped+1]=loc
+function QBM.ComputeClusters(f,b,q,d,e)local m,n,a,c,p=b or g,q or j,{},{},ae*ae
+for i=1,#(f or{})do
+local b=f[i]local g=(d and d[b]~=nil)and d[b]or b.ax
+local h=(e and e[b]~=nil)and e[b]or b.ay
+if g==nil or h==nil then c[#c+1]=b
 else
-local lx,ly,hit=ax*w,ay*h,nil
-for j=1,#clusters do
-local c=clusters[j];local dx,dy=lx-c.seedX,ly-c.seedY
-if(dx*dx+dy*dy)<=rMergeSq then hit=c;break end
+local e,f,d=g*m,h*n,nil
+for h=1,#a do
+local b=a[h];local c,g=e-b.seedX,f-b.seedY
+if(c*c+g*g)<=p then d=b;break end
 end
-if hit then hit.locations[#hit.locations+1]=loc
-elseif#clusters<_bk then clusters[#clusters+1]={seedX=lx,seedY=ly,x=lx,y=ly,primary=loc,locations={loc}}
-else unmapped[#unmapped+1]=loc end
+if d then d.locations[#d.locations+1]=b
+elseif#a<N then a[#a+1]={seedX=e,seedY=f,x=e,y=f,primary=b,locations={b}}else c[#c+1]=b end
 end
 end
-for i=1,#clusters do
-for j=i+1,#clusters do
-local a,b=clusters[i],clusters[j]
-local dx,dy=b.x-a.x,b.y-a.y
-local dist=sqrt(dx*dx+dy*dy)
-if dist>0.01 and dist<_cy then
-local push,ux,uy=min(_de,(_cy-dist)*0.5),dx/dist,dy/dist
-a.x,a.y,b.x,b.y=a.x-ux*push,a.y-uy*push,b.x+ux*push,b.y+uy*push
+for g=1,#a do
+for h=g+1,#a do
+local b,c=a[g],a[h]local e,f=c.x-b.x,c.y-b.y
+local d=as(e*e+f*f)if d>0.01 and d<af then
+local a,g,h=o(at,(af-d)*0.5),e/d,f/d
+b.x,b.y,c.x,c.y=b.x-g*a,b.y-h*a,c.x+g*a,c.y+h*a
 end
 end
 end
-local padL,padR,padT,padB=28,28,18,27
-for i=1,#clusters do
-local c=clusters[i]
-c.x=Clamp(c.x,padL,max(padL,w-padR))
-c.y=Clamp(c.y,padT,max(padT,h-padB))
+local i,r,l,s=28,28,18,27
+for c=1,#a do
+local b=a[c]b.x=h(b.x,i,k(i,m-r))b.y=h(b.y,l,k(l,n-s))end
+return a,c
 end
-return clusters,unmapped
+local function L(a,b)if not a or type(a[b])~="function"then return nil end;local c,d=pcall(a[b],a);return c and OS.OptNum(d)or nil end
+local function ai(a,b,c)if a and a._e~=b then a._e=b;if a.SetEnabled then a:SetEnabled(b)end;if c and c.ApplyButtonStyle then c.ApplyButtonStyle(a,"default",true)end end end
+local function E(f)if not QBM.canvas or not QBM.tileHost then return end
+local a=h(QBM.mapZoom or 1,r,x)QBM.mapZoom,QBM.panX,QBM.panY=a,h(QBM.panX or 0,0,k(0,g*(a-1))),h(QBM.panY or 0,0,k(0,j*(a-1)))if not f and QBM._lastVpZ==a and QBM._lastVpX==QBM.panX and QBM._lastVpY==QBM.panY and QBM._lastVpOff==QBM.officialMapLoaded then return end
+QBM._lastVpZ,QBM._lastVpX,QBM._lastVpY,QBM._lastVpOff=a,QBM.panX,QBM.panY,QBM.officialMapLoaded
+QBM.tileHost:SetSize(g*a,j*a);QBM.tileHost:ClearAllPoints();QBM.tileHost:SetPoint(b,QBM.canvas,b,-QBM.panX,QBM.panY)if QBM._lastTileZoom~=a then
+QBM._lastTileZoom=a
+for d=1,#QBM.mapTiles do local c=QBM.mapTiles[d];if c and c._x0~=nil and c:IsShown()then c:ClearAllPoints();c:SetPoint(b,QBM.tileHost,b,c._x0*a,-c._y0*a);c:SetSize(c._w0*a,c._h0*a)end end
 end
-local function _bl(f,m)if not f or type(f[m])~="function"then return nil end;local ok,v=pcall(f[m],f);return ok and OS.OptNum(v)or nil end
-local function _cx(b,en,T)if b and b._e~=en then b._e=en;if b.SetEnabled then b:SetEnabled(en)end;if T and T.ApplyButtonStyle then T.ApplyButtonStyle(b,"default",true)end end end
-local function _ab(force)
-if not QBM.canvas or not QBM.tileHost then return end
-local z=Clamp(QBM.mapZoom or 1,_ae,_ay)
-QBM.mapZoom,QBM.panX,QBM.panY=z,Clamp(QBM.panX or 0,0,max(0,MAP_W*(z-1))),Clamp(QBM.panY or 0,0,max(0,MAP_H*(z-1)))
-if not force and QBM._lastVpZ==z and QBM._lastVpX==QBM.panX and QBM._lastVpY==QBM.panY and QBM._lastVpOff==QBM.officialMapLoaded then return end
-QBM._lastVpZ,QBM._lastVpX,QBM._lastVpY,QBM._lastVpOff=z,QBM.panX,QBM.panY,QBM.officialMapLoaded
-QBM.tileHost:SetSize(MAP_W*z,MAP_H*z);QBM.tileHost:ClearAllPoints();QBM.tileHost:SetPoint(TL,QBM.canvas,TL,-QBM.panX,QBM.panY)
-if QBM._lastTileZoom~=z then
-QBM._lastTileZoom=z
-for i=1,#QBM.mapTiles do local t=QBM.mapTiles[i];if t and t._x0~=nil and t:IsShown()then t:ClearAllPoints();t:SetPoint(TL,QBM.tileHost,TL,t._x0*z,-t._y0*z);t:SetSize(t._w0*z,t._h0*z)end end
+if QBM.fallbackLabels then local b=(not QBM.officialMapLoaded)and(a<=r+0.01);for a=1,#QBM.fallbackLabels do c(QBM.fallbackLabels[a],b)end end
+local e=OS.UITheme
+ai(QBM.zoomInBtn,a<x-0.01,e);ai(QBM.zoomOutBtn,a>r+0.01,e)if QBM.zoomResetBtn then local b=a>r+0.01;d(QBM.zoomResetBtn.text,b and string.format("%.1fx",a)or"1x");c(QBM.zoomResetBtn,b)end
 end
-if QBM.fallbackLabels then local s=(not QBM.officialMapLoaded)and(z<=_ae+0.01);for i=1,#QBM.fallbackLabels do SetShown(QBM.fallbackLabels[i],s)end end
-local T=OS.UITheme
-_cx(QBM.zoomInBtn,z<_ay-0.01,T);_cx(QBM.zoomOutBtn,z>_ae+0.01,T)
-if QBM.zoomResetBtn then local zm=z>_ae+0.01;SetTxt(QBM.zoomResetBtn.text,zm and string.format("%.1fx",z)or"1x");SetShown(QBM.zoomResetBtn,zm)end
+local function Z()if type(GetCursorPosition)~="function"or not QBM.canvas then return nil,nil end
+local d,a,b=pcall(GetCursorPosition);if not d then return nil,nil end
+a,b=OS.OptNum(a),OS.OptNum(b);local c=L(QBM.canvas,"GetEffectiveScale")or 1
+return(a and b and c>0)and(a/c)or nil,(a and b and c>0)and(b/c)or nil
 end
-local function _ao()
-if type(GetCursorPosition)~="function"or not QBM.canvas then return nil,nil end
-local ok,cx,cy=pcall(GetCursorPosition);if not ok then return nil,nil end
-cx,cy=OS.OptNum(cx),OS.OptNum(cy);local sc=_bl(QBM.canvas,"GetEffectiveScale")or 1
-return(cx and cy and sc>0)and(cx/sc)or nil,(cx and cy and sc>0)and(cy/sc)or nil
+local function aF()local c,d=Z();if not c then return g*0.5,j*0.5 end
+local a,b=L(QBM.canvas,"GetLeft"),L(QBM.canvas,"GetTop")return(a and b)and h(c-a,0,g)or g*0.5,(a and b)and h(b-d,0,j)or j*0.5
 end
-local function _au()
-local cx,cy=_ao();if not cx then return MAP_W*0.5,MAP_H*0.5 end
-local l,t=_bl(QBM.canvas,"GetLeft"),_bl(QBM.canvas,"GetTop")
-return(l and t)and Clamp(cx-l,0,MAP_W)or MAP_W*0.5,(l and t)and Clamp(t-cy,0,MAP_H)or MAP_H*0.5
-end
-local function _bh()
-local MW=OS.MainWindow
-local selKey=MW and MW.selectedLocationKey
-if selKey and QBM._lastClusters then
-for i=1,#QBM._lastClusters do
-local c=QBM._lastClusters[i]
-for j=1,#c.locations do
-if c.locations[j].key==selKey then
-local vx,vy=c.x-(QBM.panX or 0),c.y-(QBM.panY or 0)
-if vx>=0 and vx<=MAP_W and vy>=0 and vy<=MAP_H then return vx,vy end
+local function aG()local a=OS.MainWindow
+local b=a and a.selectedLocationKey
+if b and QBM._lastClusters then
+for c=1,#QBM._lastClusters do
+local a=QBM._lastClusters[c]for c=1,#a.locations do
+if a.locations[c].key==b then
+local b,c=a.x-(QBM.panX or 0),a.y-(QBM.panY or 0)if b>=0 and b<=g and c>=0 and c<=j then return b,c end
 end
 end
 end
 end
-return MAP_W*0.5,MAP_H*0.5
+return g*0.5,j*0.5
 end
-function QBM.CloseClusterPicker()
-QBM.clusterPopOpen=false
+function QBM.CloseClusterPicker()QBM.clusterPopOpen=false
 if QBM.clusterPop then QBM.clusterPop:Hide()end
 end
-local _ah
-local function _at()
-if not QBM.pins or not QBM.canvas then return end
-local px,py=QBM.panX or 0,QBM.panY or 0
-for i=1,_bk do
-local pin=QBM.pins[i]
-local c=pin and pin.cluster
-if c then
-local vx,vy=c.x-px,c.y-py
-if vx>=-28 and vx<=MAP_W+28 and vy>=-28 and vy<=MAP_H+28 then
-if pin._lastX~=vx or pin._lastY~=vy then
-pin._lastX,pin._lastY=vx,vy
-pin:ClearAllPoints()
-pin:SetPoint(CT,QBM.canvas,TL,vx,-vy)
-end
-SetShown(pin,true)
-else
-if _ah then _ah(pin)end
-SetShown(pin,false)
+local y
+local function aH()if not QBM.pins or not QBM.canvas then return end
+local h,i=QBM.panX or 0,QBM.panY or 0
+for d=1,N do
+local a=QBM.pins[d]local f=a and a.cluster
+if f then
+local d,e=f.x-h,f.y-i
+if d>=-28 and d<=g+28 and e>=-28 and e<=j+28 then
+if a._lastX~=d or a._lastY~=e then
+a._lastX,a._lastY=d,e
+a:ClearAllPoints()a:SetPoint(B,QBM.canvas,b,d,-e)end
+c(a,true)else
+if y then y(a)end
+c(a,false)end
 end
 end
 end
-end
-function QBM.SetMapZoom(newZoom,focusX,focusY)
-local oldZ=Clamp(QBM.mapZoom or 1,_ae,_ay)
-local nz=Clamp(Num(newZoom,1),_ae,_ay)
-if nz<=_ae+0.01 then nz=_ae end
-local fx,fy=OS.OptNum(focusX),OS.OptNum(focusY)
-if fx and fy then fx,fy=Clamp(fx,0,MAP_W),Clamp(fy,0,MAP_H)
-else fx,fy=_bh()end
-local mapX=((QBM.panX or 0)+fx)/oldZ
-local mapY=((QBM.panY or 0)+fy)/oldZ
-QBM.mapZoom=nz
-if nz<=_ae then
+function QBM.SetMapZoom(f,i,l)local d=h(QBM.mapZoom or 1,r,x)local a=h(e(f,1),r,x)if a<=r+0.01 then a=r end
+local b,c=OS.OptNum(i),OS.OptNum(l)if b and c then b,c=h(b,0,g),h(c,0,j)else b,c=aG()end
+local m=((QBM.panX or 0)+b)/d
+local n=((QBM.panY or 0)+c)/d
+QBM.mapZoom=a
+if a<=r then
 QBM.panX,QBM.panY=0,0
 else
-QBM.panX=Clamp(mapX*nz-fx,0,max(0,MAP_W*(nz-1)))
-QBM.panY=Clamp(mapY*nz-fy,0,max(0,MAP_H*(nz-1)))
+QBM.panX=h(m*a-b,0,k(0,g*(a-1)))QBM.panY=h(n*a-c,0,k(0,j*(a-1)))end
+if a~=d then QBM.CloseClusterPicker()end
+E()if QBM.mapWrap and QBM.mapWrap:IsShown()then t(true)end
 end
-if nz~=oldZ then QBM.CloseClusterPicker()end
-_ab()
-if QBM.mapWrap and QBM.mapWrap:IsShown()then RefreshRide(true)end
+function QBM.ZoomBy(c,a,b)QBM.SetMapZoom((QBM.mapZoom or 1)+e(c,0),a,b)end
+function QBM.ResetMapZoom()QBM.SetMapZoom(1)end
+function QBM.LoadOfficialMap()if not QBM.canvas then return false end
+local f,d,e=false,0,C_Map
+if type(e)=="table"and type(e.GetMapArtLayers)=="function"and type(e.GetMapArtLayerTextures)=="function"then
+local c,a=pcall(e.GetMapArtLayers,s)if c and not l(a)and type(a)=="table"and not l(a[1])and type(a[1])=="table"then
+local h=a[1]local c,i,m,n=h.layerWidth,h.layerHeight,h.tileWidth,h.tileHeight
+if q(c)and q(i)and q(m)and q(n)then
+local a,h=pcall(e.GetMapArtLayerTextures,s,1)if a and not l(h)and type(h)=="table"and#h>0 then
+local a,e=I(c/m),I(i/n)if a>0 and e>0 and(a*e)<=64 then
+local x,y,r,s,q=M*c,R*i,g/(ac*c),j/(ad*i),QBM.tileHost or QBM.canvas
+for v=1,e do
+for w=1,a do
+local c=h[(v-1)*a+w]if not l(c)and(type(c)=="number"or(type(c)=="string"and c~=""))then
+local h,i=((w-1)*m-x)*r,((v-1)*n-y)*s
+local t,u=h+m*r,i+n*s
+local e,f,l,p=k(0,h),k(0,i),o(g,t),o(j,u)if l>e+0.01 and p>f+0.01 then
+d=d+1
+local a=QBM.mapTiles[d]or q:CreateTexture(nil,"BACKGROUND",nil,0)QBM.mapTiles[d]=a
+a:SetTexture(c);a:ClearAllPoints()a._x0,a._y0,a._w0,a._h0=e,f,l-e,p-f
+a:SetPoint(b,q,b,e,-f);a:SetSize(a._w0,a._h0)if a.SetTexCoord then
+local b,c=t-h,u-i
+a:SetTexCoord((e-h)/b,(l-h)/b,(f-i)/c,(p-i)/c)end
+a:Show()end
 end
-function QBM.ZoomBy(delta,focusX,focusY)
-QBM.SetMapZoom((QBM.mapZoom or 1)+Num(delta,0),focusX,focusY)
 end
-function QBM.ResetMapZoom()
-QBM.SetMapZoom(1)
 end
-function QBM.LoadOfficialMap()
-if not QBM.canvas then return false end
-local okLoad,used,M=false,0,C_Map
-if type(M)=="table"and type(M.GetMapArtLayers)=="function"and type(M.GetMapArtLayerTextures)=="function"then
-local okL,layers=pcall(M.GetMapArtLayers,_ag)
-if okL and not IsSec(layers)and type(layers)=="table"and not IsSec(layers[1])and type(layers[1])=="table"then
-local l=layers[1]
-local lW,lH,tW,tH=l.layerWidth,l.layerHeight,l.tileWidth,l.tileHeight
-if PosNum(lW)and PosNum(lH)and PosNum(tW)and PosNum(tH)then
-local okT,_bj=pcall(M.GetMapArtLayerTextures,_ag,1)
-if okT and not IsSec(_bj)and type(_bj)=="table"and#_bj>0 then
-local cols,rows=ceil(lW/tW),ceil(lH/tH)
-if cols>0 and rows>0 and(cols*rows)<=64 then
-local px0,py0,sX,sY,host=_ci*lW,_ch*lH,MAP_W/(_db*lW),MAP_H/(_da*lH),QBM.tileHost or QBM.canvas
-for r=1,rows do
-for c=1,cols do
-local texId=_bj[(r-1)*cols+c]
-if not IsSec(texId)and(type(texId)=="number"or(type(texId)=="string"and texId~=""))then
-local x0,y0=((c-1)*tW-px0)*sX,((r-1)*tH-py0)*sY
-local x1,y1=x0+tW*sX,y0+tH*sY
-local cx0,cy0,cx1,cy1=max(0,x0),max(0,y0),min(MAP_W,x1),min(MAP_H,y1)
-if cx1>cx0+0.01 and cy1>cy0+0.01 then
-used=used+1
-local t=QBM.mapTiles[used]or host:CreateTexture(nil,"BACKGROUND",nil,0)
-QBM.mapTiles[used]=t
-t:SetTexture(texId);t:ClearAllPoints()
-t._x0,t._y0,t._w0,t._h0=cx0,cy0,cx1-cx0,cy1-cy0
-t:SetPoint(TL,host,TL,cx0,-cy0);t:SetSize(t._w0,t._h0)
-if t.SetTexCoord then
-local tw,th=x1-x0,y1-y0
-t:SetTexCoord((cx0-x0)/tw,(cx1-x0)/tw,(cy0-y0)/th,(cy1-y0)/th)
-end
-t:Show()
+f=(d>0)end
 end
 end
 end
 end
-okLoad=(used>0)
+for a=d+1,#QBM.mapTiles do QBM.mapTiles[a]:Hide()end
+QBM.officialMapLoaded=f
+c(QBM.fallbackMapTex,not f)QBM._lastTileZoom=nil
+E(true)return f
 end
-end
-end
-end
-end
-for i=used+1,#QBM.mapTiles do QBM.mapTiles[i]:Hide()end
-QBM.officialMapLoaded=okLoad
-SetShown(QBM.fallbackMapTex,not okLoad)
-QBM._lastTileZoom=nil
-_ab(true)
-return okLoad
-end
-local function _as(loc)
-if not loc then return end
-if loc.qrAvailable then
+local function aI(a)if not a then return end
+if a.qrAvailable then
 if OS.InCombat()then OS.Print("Finish combat before booking.");return end
-OS.Rider.QuickRideLocation(loc.key,loc.qrPrice)
-elseif loc.canBookNormal then
+OS.Rider.QuickRideLocation(a.key,a.qrPrice)elseif a.canBookNormal then
 if OS.InCombat()then OS.Print("Finish combat before booking.");return end
-OS.Rider.QuickBookLocation(loc.key,loc.normalBookPrice)
-elseif loc.normalWinTier==3 then _al(loc.name)
-elseif loc.normalWinTier==4 and loc.normalTopDriver then
-local chat=OS.AdapterHost and OS.AdapterHost.Get("chat")
-if chat and chat.OpenWhisper then chat.OpenWhisper(loc.normalTopDriver.rawName or loc.normalTopDriver.name,loc.name)end
+OS.Rider.QuickBookLocation(a.key,a.normalBookPrice)elseif a.normalWinTier==3 then f(a.name)elseif a.normalWinTier==4 and a.normalTopDriver then
+local b=OS.AdapterHost and OS.AdapterHost.Get("chat")if b and b.OpenWhisper then b.OpenWhisper(a.normalTopDriver.rawName or a.normalTopDriver.name,a.name)end
 end
 end
-local function _bi(loc)
-if loc.qrAvailable then return"Book","gold",true end
-if loc.canBookNormal then return"Book","blue",true end
-if loc.normalWinTier==3 then return"View Busy","default",true end
-if loc.normalWinTier==4 then return"Whisper","default",true end
+local function aJ(a)if a.qrAvailable then return"Book","gold",true end
+if a.canBookNormal then return"Book","blue",true end
+if a.normalWinTier==3 then return"View Busy","default",true end
+if a.normalWinTier==4 then return"Whisper","default",true end
 return"Paused","subtle",false
 end
-local function _bs(btn,loc,inCombat,T)
-local bLbl,bVar,bEn=_bi(loc)
-btn.loc=loc
-SetBtn(btn,bLbl,(inCombat and(loc.qrAvailable or loc.canBookNormal))and"subtle"or bVar,bEn,T)
+local function aj(b,a,c,g)local d,e,f=aJ(a)b.loc=a
+ab(b,d,(c and(a.qrAvailable or a.canBookNormal))and"subtle"or e,f,g)end
+local function aK(a)if a.qrAvailable then return"|cfffbbf24QR x"..a.qrCount.."|r"end
+if a.canBookNormal then return"|cff38bdf8"..(a.freeCount>0 and(a.freeCount.." open")or(a.queuedCount.." q'd")).."|r"end
+if a.normalWinTier==3 then return"|cfff59e0b"..a.busyCount.." busy|r"end
+if a.normalWinTier==4 then return"|cff94a3b8"..a.chatCount.." chat|r"end
+return"|cff94a3b8"..a.pausedCount.." paused|r"end
+local function G(a)if type(a)~="table"then return""end
+local b=a.minsLeft
+if type(b)~="number"or l(b)then
+local c,d=OS.Epoch(),e(a.expiresAt,0)b=k(1,I(((d>0)and(d-c)or(1800-k(0,c-e(a.at,c))))/60))end
+return"Requested "..H(S(a.place,"Destination"),22).." for "..m(e(a.copper,10000)).." ("..k(1,p(e(b,1))).."m left)"end
+local function aa(d,a,c)local b=_G.GameTooltip
+if not b or not a then return end
+b:SetOwner(d,"ANCHOR_TOP")if c and#c.locations>1 then
+b:AddLine("Hub Cluster ("..#c.locations.." places)",0.753,0.518,0.988)for e=1,o(6,#c.locations)do
+local a=c.locations[e]local d=a.qrAvailable and("QR "..m(a.qrPrice,"Free").." x"..a.qrCount)or(a.canBookNormal and("Normal "..m(a.normalBookPrice))or"Unavailable")b:AddLine(a.name.." · "..d,0.92,0.94,0.98)end
+b:AddLine("Click to pick hub · Right-click for drivers",0.659,0.333,0.969)else
+b:AddLine(a.name,1,1,1)if a.qrAvailable then b:AddLine("Quick Ride: "..m(a.qrPrice,"Free").." ("..a.qrCount.." open)",0.984,0.749,0.141)else b:AddLine("No Quick Ride available",0.580,0.639,0.722)end
+if a.normalTopDriver then b:AddLine("Normal list: "..m(a.normalBookPrice).." ("..a.openBookableCount.." open)",0.220,0.741,0.973)end
+local d=w(a)for f=1,o(4,#(a.drivers or{}))do
+local c=a.drivers[f]b:AddLine("  "..S(c.name,"?").." · "..m(a.qrAvailable and a.qrPrice or c.price,d).." · Q:"..e(c.queue,0),0.85,0.88,0.94)end
+b:AddLine("Click to select · Right-click for drivers",0.659,0.333,0.969)end
+b:Show()end
+local function ak(i)local b,e,g=QBM.reqCard,QBM.reqDestBox,QBM.reqPriceBox
+if not b then return end
+local a=OS.Sanitize(i,40)d(b.title,a~=""and("|cfff8fafcNo drivers for \""..H(a,22).."\"|r")or"|cfff8fafcNo active summon locations yet|r")if not Q(e)then
+if a~=""and a~=QBM.lastPrefillFilter then e:SetText(a);QBM.lastPrefillFilter=a
+elseif(e:GetText()or"")==""then e:SetText(a~=""and a or"Orgrimmar");QBM.lastPrefillFilter=a
+elseif a==""and QBM.lastPrefillFilter~=""then
+if e:GetText()==QBM.lastPrefillFilter then e:SetText("Orgrimmar")end
+QBM.lastPrefillFilter=""end
 end
-local function _dg(loc)
-if loc.qrAvailable then return"|cfffbbf24QR x"..loc.qrCount.."|r"end
-if loc.canBookNormal then return"|cff38bdf8"..(loc.freeCount>0 and(loc.freeCount.." open")or(loc.queuedCount.." q'd")).."|r"end
-if loc.normalWinTier==3 then return"|cfff59e0b"..loc.busyCount.." busy|r"end
-if loc.normalWinTier==4 then return"|cff94a3b8"..loc.chatCount.." chat|r"end
-return"|cff94a3b8"..loc.pausedCount.." paused|r"
-end
-local function ActiveBountyText(b)
-if type(b)~="table"then return""end
-local mins=b.minsLeft
-if type(mins)~="number"or IsSec(mins)then
-local nowE,exp=OS.Epoch(),Num(b.expiresAt,0)
-mins=max(1,ceil(((exp>0)and(exp-nowE)or(1800-max(0,nowE-Num(b.at,nowE))))/60))
-end
-return"Requested "..Trunc(Str(b.place,"Destination"),22).." for "..FmtMoney(Num(b.copper,10000)).." ("..max(1,floor(Num(mins,1))).."m left)"
-end
-local function _an(owner,loc,cluster)
-local gt=_G.GameTooltip
-if not gt or not loc then return end
-gt:SetOwner(owner,"ANCHOR_TOP")
-if cluster and#cluster.locations>1 then
-gt:AddLine("Hub Cluster ("..#cluster.locations.." places)",0.753,0.518,0.988)
-for i=1,min(6,#cluster.locations)do
-local cl=cluster.locations[i]
-local tag=cl.qrAvailable and("QR "..FmtMoney(cl.qrPrice,"Free").." x"..cl.qrCount)
-or(cl.canBookNormal and("Normal "..FmtMoney(cl.normalBookPrice))or"Unavailable")
-gt:AddLine(cl.name.." · "..tag,0.92,0.94,0.98)
-end
-gt:AddLine("Click to pick hub · Right-click for drivers",0.659,0.333,0.969)
-else
-gt:AddLine(loc.name,1,1,1)
-if loc.qrAvailable then gt:AddLine("Quick Ride: "..FmtMoney(loc.qrPrice,"Free").." ("..loc.qrCount.." open)",0.984,0.749,0.141)
-else gt:AddLine("No Quick Ride available",0.580,0.639,0.722)end
-if loc.normalTopDriver then gt:AddLine("Normal list: "..FmtMoney(loc.normalBookPrice).." ("..loc.openBookableCount.." open)",0.220,0.741,0.973)end
-local qrZero=QrZero(loc)
-for i=1,min(4,#(loc.drivers or{}))do
-local d=loc.drivers[i]
-gt:AddLine("  "..Str(d.name,"?").." · "..FmtMoney(loc.qrAvailable and loc.qrPrice or d.price,qrZero).." · Q:"..Num(d.queue,0),0.85,0.88,0.94)
-end
-gt:AddLine("Click to select · Right-click for drivers",0.659,0.333,0.969)
-end
-gt:Show()
-end
-local function _am(filterText)
-local card,db,pb=QBM.reqCard,QBM.reqDestBox,QBM.reqPriceBox
-if not card then return end
-local flt=OS.Sanitize(filterText,40)
-SetTxt(card.title,flt~=""and("|cfff8fafcNo drivers for \""..Trunc(flt,22).."\"|r")or"|cfff8fafcNo active summon locations yet|r")
-if not HasFocusSafe(db)then
-if flt~=""and flt~=QBM.lastPrefillFilter then db:SetText(flt);QBM.lastPrefillFilter=flt
-elseif(db:GetText()or"")==""then db:SetText(flt~=""and flt or"Orgrimmar");QBM.lastPrefillFilter=flt
-elseif flt==""and QBM.lastPrefillFilter~=""then
-if db:GetText()==QBM.lastPrefillFilter then db:SetText("Orgrimmar")end
-QBM.lastPrefillFilter=""
+if not Q(g)and(g:GetText()or"")==""then g:SetText("1g")end
+local f=V()local h=f and 152 or 112
+if f then d(b.bountyTxt,"|cffc084fc"..G(f).."|r");c(b.bountyBar,true)else c(b.bountyBar,false)end
+if b._lastH~=h then b._lastH=h;b:SetHeight(h)end
+c(b,true)end
+local function al(a,c)local b,e=OS.UITheme,a._baseSz or 22
+local f,g=(e-4)*(1+c*0.18),(e+14)+c*14
+a.icon:SetSize(f,f);a.glow:SetSize(g,g)if a.glow.SetVertexColor then a.glow:SetVertexColor(0.72,0.42,1.0,0.14+c*0.62)end
+local d=(c>0.05)if a._hoverBdHi~=d then
+a._hoverBdHi=d
+local c=d and az or(a._pbgBorder or(b and b.PALETTE.voidPurpleLight))a._lastPbgBd=c;if b and b.PaintBackdrop then b.PaintBackdrop(a.pbg,T,c)end
 end
 end
-if not HasFocusSafe(pb)and(pb:GetText()or"")==""then pb:SetText("1g")end
-local bounty=_bo()
-local h=bounty and 152 or 112
-if bounty then SetTxt(card.bountyTxt,"|cffc084fc"..ActiveBountyText(bounty).."|r");SetShown(card.bountyBar,true)
-else SetShown(card.bountyBar,false)end
-if card._lastH~=h then card._lastH=h;card:SetHeight(h)end
-SetShown(card,true)
+local function am(a,b)local c=((type(b)=="number"and b>0 and b<0.25)and b or 0.016)/0.12
+if a._hoverGoal>a._hoverT then a._hoverT=o(1,a._hoverT+c)elseif a._hoverGoal<a._hoverT then a._hoverT=k(0,a._hoverT-c)end
+al(a,a._hoverT)if a._hoverT==a._hoverGoal then a:SetScript("OnUpdate",nil)end
 end
-local function _bd(pin,t)
-local T,baseSz=OS.UITheme,pin._baseSz or 22
-local icSz,glSz=(baseSz-4)*(1+t*0.18),(baseSz+14)+t*14
-pin.icon:SetSize(icSz,icSz);pin.glow:SetSize(glSz,glSz)
-if pin.glow.SetVertexColor then pin.glow:SetVertexColor(0.72,0.42,1.0,0.14+t*0.62)end
-local hi=(t>0.05)
-if pin._hoverBdHi~=hi then
-pin._hoverBdHi=hi
-local bd=hi and _cd or(pin._pbgBorder or(T and T.PALETTE.voidPurpleLight))
-pin._lastPbgBd=bd;if T and T.PaintBackdrop then T.PaintBackdrop(pin.pbg,_aq,bd)end
-end
-end
-local function _bf(self,elapsed)
-local step=((type(elapsed)=="number"and elapsed>0 and elapsed<0.25)and elapsed or 0.016)/0.12
-if self._hoverGoal>self._hoverT then self._hoverT=min(1,self._hoverT+step)
-elseif self._hoverGoal<self._hoverT then self._hoverT=max(0,self._hoverT-step)end
-_bd(self,self._hoverT)
-if self._hoverT==self._hoverGoal then self:SetScript("OnUpdate",nil)end
-end
-local function _ct(self,mb)
-if not self.cluster then return end
-if mb=="RightButton"then _al(self.cluster.primary.name);return end
-if#self.cluster.locations>1 then
+local function aL(a,b)if not a.cluster then return end
+if b=="RightButton"then f(a.cluster.primary.name);return end
+if#a.cluster.locations>1 then
 QBM.clusterPopOpen=true
-local curKey,hasCur=OS.MainWindow.selectedLocationKey,false
-for i=1,#self.cluster.locations do
-if self.cluster.locations[i].key==curKey then hasCur=true;break end
+local c,b=OS.MainWindow.selectedLocationKey,false
+for d=1,#a.cluster.locations do
+if a.cluster.locations[d].key==c then b=true;break end
 end
-if hasCur then RefreshRide(true)else _bb(self.cluster.primary)end
+if b then t(true)else D(a.cluster.primary)end
 else
-QBM.CloseClusterPicker()
-_bb(self.cluster.primary)
+QBM.CloseClusterPicker()D(a.cluster.primary)end
 end
+local function aM(a)a._hoverGoal=1;if a.SetScript then a:SetScript("OnUpdate",am)end
+if a.cluster then aa(a,a.cluster.primary,a.cluster)end
 end
-local function _cs(self)
-self._hoverGoal=1;if self.SetScript then self:SetScript("OnUpdate",_bf)end
-if self.cluster then _an(self,self.cluster.primary,self.cluster)end
-end
-local function _cr(self)
-self._hoverGoal=0;if self.SetScript then self:SetScript("OnUpdate",_bf)end
+local function aN(a)a._hoverGoal=0;if a.SetScript then a:SetScript("OnUpdate",am)end
 if _G.GameTooltip then _G.GameTooltip:Hide()end
 end
-_ah=function(self)
-if self._hoverGoal~=0 or self._hoverT~=0 or self._hoverBdHi then
-self._hoverGoal,self._hoverT=0,0
-if self.SetScript then self:SetScript("OnUpdate",nil)end
-_bd(self,0)
+y=function(a)if a._hoverGoal~=0 or a._hoverT~=0 or a._hoverBdHi then
+a._hoverGoal,a._hoverT=0,0
+if a.SetScript then a:SetScript("OnUpdate",nil)end
+al(a,0)end
+X(a)end
+local function an(a)aI(a.loc)end
+local function aO(a)if a.loc then f(a.loc.name)end end
+local function ao()QBM.CloseClusterPicker();OS.MainWindow.SetRideMode("qb_list")end
+local function aP(a,b)if not a.loc then return end
+if b=="RightButton"then f(a.loc.name)else D(a.loc)end
 end
-_ar(self)
+local function aQ(a)if a.hl then a.hl:Show()end
+if a.loc then aa(a,a.loc,nil)end
 end
-local function _bt(self)_as(self.loc)end
-local function _ck(self)if self.loc then _al(self.loc.name)end end
-local function _bg()QBM.CloseClusterPicker();OS.MainWindow.SetRideMode("qb_list")end
-local function _bx(self,mb)
-if not self.loc then return end
-if mb=="RightButton"then _al(self.loc.name)else _bb(self.loc)end
-end
-local function _bw(self)
-if self.hl then self.hl:Show()end
-if self.loc then _an(self,self.loc,nil)end
-end
-local function _bv(self)
-if self.hl then self.hl:Hide()end
+local function aR(a)if a.hl then a.hl:Hide()end
 if _G.GameTooltip then _G.GameTooltip:Hide()end
 end
-local function _bz(self)
-if self.hl then self.hl:Hide()end
-_ar(self)
+local function aS(a)if a.hl then a.hl:Hide()end
+X(a)end
+local function aT(a,b)if not a.loc then return end
+if b=="RightButton"then f(a.loc.name)else D(a.loc)end
 end
-local function _cq(self,mb)
-if not self.loc then return end
-if mb=="RightButton"then _al(self.loc.name)else _bb(self.loc)end
+local function aU(a)QBM.hovering=true;aa(a,a.loc,nil)end
+local function aV()if _G.GameTooltip then _G.GameTooltip:Hide()end P()end
+local function ap(a,c)a:SetPoint(b,c,b,0,0);a:SetPoint(A,c,A,0,0)end
+function QBM.Build(C)if QBM.built or type(CreateFrame)~="function"then return end
+local a,m,s=OS.MainWindow and OS.MainWindow.Helpers,OS.UITheme,CreateFrame
+if not a or not m then return end
+local p=m.PALETTE
+c,Q,QBM.built=a.SetShown,a.HasFocusSafe,true
+local i=s("Frame",nil,C)i:SetSize(464,262);i:SetPoint(b,C,b,8,-72);i:EnableMouse(true)if i.EnableMouseWheel then i:EnableMouseWheel(true)end
+i:SetScript("OnEnter",W)i:SetScript("OnLeave",P)i:SetScript("OnHide",function()QBM.hovering,QBM.dirty=false,false end)i:SetScript("OnMouseWheel",function(_,a)OS.MainWindow.qbScrollOffset=k(0,(OS.MainWindow.qbScrollOffset or 0)-(a or 0));t(true)end)QBM.colHdrs={a.MakeLabel(i,"|cff94a3b8Destination|r",u,24,-1),a.MakeLabel(i,"|cff94a3b8Availability|r",u,184,-1),a.MakeLabel(i,"|cff94a3b8Fair Price|r",u,296,-1),a.MakeLabel(i,"|cff94a3b8Action|r",u,392,-1),}QBM.rows={}for e=1,J do
+local c=s("Button",nil,i,F)c:SetSize(464,30);c:SetPoint(b,i,b,0,-16-(e-1)*33)c:RegisterForClicks("LeftButtonUp","RightButtonUp");m.ApplyCard(c,false)local d=c:CreateTexture(nil,"OVERLAY");d:SetSize(8,8);d:SetPoint("LEFT",c,"LEFT",9,0);c.dot=d
+c.actBtn=a.MakeBtn(c,"Book",80,22,an,"default","Book","Quick Ride or normal booking.")c.actBtn:SetPoint(n,c,n,-5,0)if c.actBtn.HookScript then c.actBtn:HookScript("OnEnter",W);c.actBtn:HookScript("OnLeave",P)end
+c.priceTxt=c:CreateFontString(nil,"OVERLAY","GameFontNormalSmall")c.priceTxt:SetPoint(n,c.actBtn,"LEFT",-10,0)c.availTxt=a.MakeClip(c,"",v,184,nil,nil,nil,-162)c.nameTxt=a.MakeClip(c,"","GameFontHighlight",24,nil,nil,nil,-284)c:SetScript("OnClick",aT);c:SetScript("OnEnter",aU)c:SetScript("OnLeave",aV);c:SetScript("OnHide",X)c:Hide();QBM.rows[e]=c
 end
-local function _cp(self)QBM.hovering=true;_an(self,self.loc,nil)end
-local function _co()if _G.GameTooltip then _G.GameTooltip:Hide()end _af()end
-local function _ca(f,p)f:SetPoint(TL,p,TL,0,0);f:SetPoint(BR,p,BR,0,0)end
-function QBM.Build(ridePanel)
-if QBM.built or type(CreateFrame)~="function"then return end
-local H,T,CF=OS.MainWindow and OS.MainWindow.Helpers,OS.UITheme,CreateFrame
-if not H or not T then return end
-local Pal=T.PALETTE
-SetShown,HasFocusSafe,QBM.built=H.SetShown,H.HasFocusSafe,true
-local lw=CF("Frame",nil,ridePanel)
-lw:SetSize(464,262);lw:SetPoint(TL,ridePanel,TL,8,-72);lw:EnableMouse(true)
-if lw.EnableMouseWheel then lw:EnableMouseWheel(true)end
-lw:SetScript("OnEnter",_bp)
-lw:SetScript("OnLeave",_af)
-lw:SetScript("OnHide",function()QBM.hovering,QBM.dirty=false,false end)
-lw:SetScript("OnMouseWheel",function(_,d)OS.MainWindow.qbScrollOffset=max(0,(OS.MainWindow.qbScrollOffset or 0)-(d or 0));RefreshRide(true)end)
-QBM.colHdrs={
-H.MakeLabel(lw,"|cff94a3b8Destination|r",F_DIS,24,-1),
-H.MakeLabel(lw,"|cff94a3b8Availability|r",F_DIS,184,-1),
-H.MakeLabel(lw,"|cff94a3b8Fair Price|r",F_DIS,296,-1),
-H.MakeLabel(lw,"|cff94a3b8Action|r",F_DIS,392,-1),
-}
-QBM.rows={}
-for i=1,_az do
-local row=CF("Button",nil,lw,BT)
-row:SetSize(464,30);row:SetPoint(TL,lw,TL,0,-16-(i-1)*33)
-row:RegisterForClicks("LeftButtonUp","RightButtonUp");T.ApplyCard(row,false)
-local dot=row:CreateTexture(nil,"OVERLAY");dot:SetSize(8,8);dot:SetPoint("LEFT",row,"LEFT",9,0);row.dot=dot
-row.actBtn=H.MakeBtn(row,"Book",80,22,_bt,"default","Book","Quick Ride or normal booking.")
-row.actBtn:SetPoint(RT,row,RT,-5,0)
-if row.actBtn.HookScript then row.actBtn:HookScript("OnEnter",_bp);row.actBtn:HookScript("OnLeave",_af)end
-row.priceTxt=row:CreateFontString(nil,"OVERLAY","GameFontNormalSmall")
-row.priceTxt:SetPoint(RT,row.actBtn,"LEFT",-10,0)
-row.availTxt=H.MakeClip(row,"",F_HLS,184,nil,nil,nil,-162)
-row.nameTxt=H.MakeClip(row,"","GameFontHighlight",24,nil,nil,nil,-284)
-row:SetScript("OnClick",_cq);row:SetScript("OnEnter",_cp)
-row:SetScript("OnLeave",_co);row:SetScript("OnHide",_ar)
-row:Hide();QBM.rows[i]=row
+QBM.listScroll=m.CreateScrollbar(i,8,228,function(a)OS.MainWindow.qbScrollOffset=a;t(true)end)QBM.listScroll:SetPoint(z,i,z,0,-16)if QBM.listScroll.HookScript then QBM.listScroll:HookScript("OnEnter",W);QBM.listScroll:HookScript("OnLeave",P)end
+QBM.footerTxt=a.MakeClip(i,"",u,4,-248,nil,nil,-4)i:Hide();QBM.listWrap=i
+local G=s("Frame",nil,C)G:SetSize(464,262);G:SetPoint(b,C,b,8,-72)local U=a.MakeCard(G,464,233,0,0,{0.043,0.051,0.078,0.98},p.stoneBorder)local d=s("Frame",nil,U)d:SetSize(g,j);d:SetPoint(b,U,b,1,-1)d:EnableMouse(true)if d.EnableMouseWheel then d:EnableMouseWheel(true)end
+if d.SetClipsChildren then d:SetClipsChildren(true)end
+local q=nil
+local function M()if q then q=nil;d:SetScript("OnUpdate",nil)end
 end
-QBM.listScroll=T.CreateScrollbar(lw,8,228,function(off)OS.MainWindow.qbScrollOffset=off;RefreshRide(true)end)
-QBM.listScroll:SetPoint(TR,lw,TR,0,-16)
-if QBM.listScroll.HookScript then QBM.listScroll:HookScript("OnEnter",_bp);QBM.listScroll:HookScript("OnLeave",_af)end
-QBM.footerTxt=H.MakeClip(lw,"",F_DIS,4,-248,nil,nil,-4)
-lw:Hide();QBM.listWrap=lw
-local mw=CF("Frame",nil,ridePanel)
-mw:SetSize(464,262);mw:SetPoint(TL,ridePanel,TL,8,-72)
-local mcard=H.MakeCard(mw,464,233,0,0,{0.043,0.051,0.078,0.98},Pal.stoneBorder)
-local canvas=CF("Frame",nil,mcard)
-canvas:SetSize(MAP_W,MAP_H);canvas:SetPoint(TL,mcard,TL,1,-1)
-canvas:EnableMouse(true)
-if canvas.EnableMouseWheel then canvas:EnableMouseWheel(true)end
-if canvas.SetClipsChildren then canvas:SetClipsChildren(true)end
-local _ai=nil
-local function _ak()
-if _ai then _ai=nil;canvas:SetScript("OnUpdate",nil)end
-end
-local function _cj()
-if not _ai then _ak();return end
+local function aa()if not q then M();return end
 if type(IsMouseButtonDown)=="function"then
-local ok,dn=pcall(IsMouseButtonDown,"LeftButton")
-if ok and not IsSec(dn)and not dn then _ak();return end
+local b,a=pcall(IsMouseButtonDown,"LeftButton")if b and not l(a)and not a then M();return end
 end
-local cx,cy=_ao()
-if not cx or not cy then return end
-if cx==_ai.lastX and cy==_ai.lastY then return end
-_ai.lastX,_ai.lastY=cx,cy
-local z=QBM.mapZoom or 1
-QBM.panX=Clamp(_ai.panX-(cx-_ai.x),0,max(0,MAP_W*(z-1)))
-QBM.panY=Clamp(_ai.panY+(cy-_ai.y),0,max(0,MAP_H*(z-1)))
-_ab()
-_at()
-end
-canvas:SetScript("OnMouseWheel",function(_,delta)
-local fx,fy=_au()
-QBM.ZoomBy(((delta or 0)>0)and _ba or-_ba,fx,fy)
-end)
-canvas:SetScript("OnMouseDown",function(_,mb)
-if mb~="LeftButton"then return end
+local a,b=Z()if not a or not b then return end
+if a==q.lastX and b==q.lastY then return end
+q.lastX,q.lastY=a,b
+local c=QBM.mapZoom or 1
+QBM.panX=h(q.panX-(a-q.x),0,k(0,g*(c-1)))QBM.panY=h(q.panY+(b-q.y),0,k(0,j*(c-1)))E()aH()end
+d:SetScript("OnMouseWheel",function(_,a)local b,c=aF()QBM.ZoomBy(((a or 0)>0)and O or-O,b,c)end)d:SetScript("OnMouseDown",function(_,c)if c~="LeftButton"then return end
 if QBM.clusterPopOpen then QBM.CloseClusterPicker()end
-if(QBM.mapZoom or 1)<=_ae+0.01 then return end
-local cx,cy=_ao()
-if not cx or not cy then return end
-_ai={x=cx,y=cy,lastX=cx,lastY=cy,panX=QBM.panX or 0,panY=QBM.panY or 0}
-canvas:SetScript("OnUpdate",_cj)
-end)
-canvas:SetScript("OnMouseUp",_ak)
-canvas:SetScript("OnHide",_ak)
-QBM._stopMapDrag=_ak
-local tileHost=CF("Frame",nil,canvas)
-tileHost:SetSize(MAP_W,MAP_H);tileHost:SetPoint(TL,canvas,TL,0,0)
-if tileHost.SetClipsChildren then tileHost:SetClipsChildren(true)end
-QBM.tileHost=tileHost
-local mtex=tileHost:CreateTexture(nil,"BACKGROUND",nil,-1)
-mtex:SetTexture(T.WOW.rockBg);_ca(mtex,tileHost)
-QBM.fallbackMapTex=mtex
-QBM.fallbackLabels={
-H.MakeLabel(canvas,"|cff64748bKalimdor|r",F_DIS,8,-6),
-H.MakeLabel(canvas,"|cff64748bEastern Kingdoms|r",F_DIS,362,-6),
-}
-local pShadCol={0.02,0.02,0.05,0.78}
-QBM.pins={}
-for i=1,_bk do
-local pin=CF("Button",nil,canvas)
-pin:SetSize(24,24);pin:RegisterForClicks("LeftButtonUp","RightButtonUp")
-local ring=CF("Frame",nil,pin,BT)
-_ca(ring,pin);T.PaintBackdrop(ring,_br,Pal.slateBorder,"pill")
-local glow=ring:CreateTexture(nil,"BACKGROUND",nil,-1)
-glow:SetTexture("Interface\\Cooldown\\star4")
-if glow.SetBlendMode then glow:SetBlendMode("ADD")end
-if glow.SetVertexColor then glow:SetVertexColor(0.68,0.36,1.0,0.14)end
-glow:SetSize(38,38);glow:SetPoint(CT,ring,CT,0,0)
-local icon=ring:CreateTexture(nil,"ARTWORK")
-icon:SetTexture(T.ASSETS.logo64);icon:SetSize(18,18);icon:SetPoint(CT,ring,CT,0,0)
-local _cg=pin:CreateTexture(nil,"BACKGROUND",nil,-2)
-if T.SetSolid then T.SetSolid(_cg,pShadCol)end
-local pbg=CF("Frame",nil,pin,BT)
-pbg:SetSize(38,14);pbg:SetPoint("TOP",pin,"BOTTOM",0,-1)
-T.PaintBackdrop(pbg,_aq,Pal.voidPurpleLight,"pill")
-_cg:SetPoint(TL,pbg,TL,1,-1);_cg:SetPoint(BR,pbg,BR,1,-2)
-local ptxt=pbg:CreateFontString(nil,"OVERLAY",F_HLS);ptxt:SetPoint(CT,0,0)
-local bbg=CF("Frame",nil,pin,BT)
-bbg:SetSize(15,12);bbg:SetPoint(TR,pin,TR,5,4)
-T.PaintBackdrop(bbg,_ce,Pal.runeLavender,"pill")
-local btxt=bbg:CreateFontString(nil,"OVERLAY",F_HLS);btxt:SetPoint(CT,0,0)
-pin.ring,pin.icon,pin.glow,pin.pbg,pin.ptxt,pin.bbg,pin.btxt=ring,icon,glow,pbg,ptxt,bbg,btxt
-pin._hoverGoal,pin._hoverT,pin._hoverBdHi=0,0,false
-pin:SetScript("OnClick",_ct);pin:SetScript("OnEnter",_cs)
-pin:SetScript("OnLeave",_cr);pin:SetScript("OnHide",_ah)
-pin:Hide();QBM.pins[i]=pin
+if(QBM.mapZoom or 1)<=r+0.01 then return end
+local a,b=Z()if not a or not b then return end
+q={x=a,y=b,lastX=a,lastY=b,panX=QBM.panX or 0,panY=QBM.panY or 0}d:SetScript("OnUpdate",aa)end)d:SetScript("OnMouseUp",M)d:SetScript("OnHide",M)QBM._stopMapDrag=M
+local D=s("Frame",nil,d)D:SetSize(g,j);D:SetPoint(b,d,b,0,0)if D.SetClipsChildren then D:SetClipsChildren(true)end
+QBM.tileHost=D
+local R=D:CreateTexture(nil,"BACKGROUND",nil,-1)R:SetTexture(m.WOW.rockBg);ap(R,D)QBM.fallbackMapTex=R
+QBM.fallbackLabels={a.MakeLabel(d,"|cff64748bKalimdor|r",u,8,-6),a.MakeLabel(d,"|cff64748bEastern Kingdoms|r",u,362,-6),}local _={0.02,0.02,0.05,0.78}QBM.pins={}for l=1,N do
+local a=s("Button",nil,d)a:SetSize(24,24);a:RegisterForClicks("LeftButtonUp","RightButtonUp")local e=s("Frame",nil,a,F)ap(e,a);m.PaintBackdrop(e,ag,p.slateBorder,"pill")local c=e:CreateTexture(nil,"BACKGROUND",nil,-1)c:SetTexture("Interface\\Cooldown\\star4")if c.SetBlendMode then c:SetBlendMode("ADD")end
+if c.SetVertexColor then c:SetVertexColor(0.68,0.36,1.0,0.14)end
+c:SetSize(38,38);c:SetPoint(B,e,B,0,0)local h=e:CreateTexture(nil,"ARTWORK")h:SetTexture(m.ASSETS.logo64);h:SetSize(18,18);h:SetPoint(B,e,B,0,0)local i=a:CreateTexture(nil,"BACKGROUND",nil,-2)if m.SetSolid then m.SetSolid(i,_)end
+local f=s("Frame",nil,a,F)f:SetSize(38,14);f:SetPoint("TOP",a,"BOTTOM",0,-1)m.PaintBackdrop(f,T,p.voidPurpleLight,"pill")i:SetPoint(b,f,b,1,-1);i:SetPoint(A,f,A,1,-2)local j=f:CreateFontString(nil,"OVERLAY",v);j:SetPoint(B,0,0)local g=s("Frame",nil,a,F)g:SetSize(15,12);g:SetPoint(z,a,z,5,4)m.PaintBackdrop(g,ay,p.runeLavender,"pill")local k=g:CreateFontString(nil,"OVERLAY",v);k:SetPoint(B,0,0)a.ring,a.icon,a.glow,a.pbg,a.ptxt,a.bbg,a.btxt=e,h,c,f,j,g,k
+a._hoverGoal,a._hoverT,a._hoverBdHi=0,0,false
+a:SetScript("OnClick",aL);a:SetScript("OnEnter",aM)a:SetScript("OnLeave",aN);a:SetScript("OnHide",y)a:Hide();QBM.pins[l]=a
 end
-local zLvl=(_bl(canvas,"GetFrameLevel")or 1)+20
-QBM.unmappedBtn=H.MakeBtn(canvas,"+0 other",66,18,_bg,"subtle","Other Locations","Open list view for hubs outside the map.")
-QBM.unmappedBtn:SetPoint(BR,canvas,BR,-6,6)
-if QBM.unmappedBtn.SetFrameLevel then QBM.unmappedBtn:SetFrameLevel(zLvl)end
-QBM.unmappedBtn:Hide()
-QBM.zoomInBtn=H.MakeBtn(canvas,"+",22,20,function()QBM.ZoomBy(_ba)end,"default","Zoom In","Zoom in on the map (or scroll wheel).")
-QBM.zoomInBtn:SetPoint(TR,canvas,TR,-6,-6)
-if QBM.zoomInBtn.SetFrameLevel then QBM.zoomInBtn:SetFrameLevel(zLvl)end
-QBM.zoomOutBtn=H.MakeBtn(canvas,"-",22,20,function()QBM.ZoomBy(-_ba)end,"default","Zoom Out","Zoom out on the map.")
-QBM.zoomOutBtn:SetPoint(RT,QBM.zoomInBtn,"LEFT",-3,0)
-if QBM.zoomOutBtn.SetFrameLevel then QBM.zoomOutBtn:SetFrameLevel(zLvl)end
-QBM.zoomResetBtn=H.MakeBtn(canvas,"1x",36,20,QBM.ResetMapZoom,"subtle","Reset Zoom","Return to full Azeroth view (1x).")
-QBM.zoomResetBtn:SetPoint(RT,QBM.zoomOutBtn,"LEFT",-3,0)
-if QBM.zoomResetBtn.SetFrameLevel then QBM.zoomResetBtn:SetFrameLevel(zLvl)end
-QBM.zoomResetBtn:Hide()
-local cp=CF("Frame",nil,canvas,BT)
-cp:SetSize(248,86);cp:EnableMouse(true)
-if cp.SetFrameLevel then cp:SetFrameLevel(zLvl+10)end
-T.ApplyPanelFrame(cp,Pal.voidPurpleLight)
-cp.title=H.MakeClip(cp,"Pick a destination","GameFontNormalSmall",10,-7,nil,nil,-28)
-cp.closeBtn=H.MakeBtn(cp,"X",18,18,QBM.CloseClusterPicker,"danger","Close","Close hub picker.")
-cp.closeBtn:SetPoint(TR,cp,TR,-6,-5)
-cp.rows={}
-for i=1,_ac do
-local row=CF("Button",nil,cp,BT)
-row:SetSize(232,24);row:SetPoint(TL,cp,TL,8,-26-(i-1)*25)
-row:RegisterForClicks("LeftButtonUp","RightButtonUp");T.ApplyCard(row,false)
-local hl=row:CreateTexture(nil,"OVERLAY",nil,1)
-hl:SetTexture(T.WOW.questHl)
-if hl.SetBlendMode then hl:SetBlendMode("ADD")end
-hl:SetPoint(TL,row,TL,2,-2);hl:SetPoint(BR,row,BR,-2,2);hl:Hide()
-row.hl=hl
-local dot=row:CreateTexture(nil,"OVERLAY",nil,2)
-dot:SetSize(6,6);dot:SetPoint("LEFT",row,"LEFT",8,0);row.dot=dot
-row.priceTxt=row:CreateFontString(nil,"OVERLAY",F_HLS)
-row.priceTxt:SetPoint(RT,row,RT,-8,0)
-row.nameTxt=H.MakeClip(row,"",F_HLS,19,nil,row.priceTxt,"LEFT",-6)
-row:SetScript("OnClick",_bx)
-row:SetScript("OnEnter",_bw)
-row:SetScript("OnLeave",_bv)
-row:SetScript("OnHide",_bz)
-row:Hide();cp.rows[i]=row
+local H=(L(d,"GetFrameLevel")or 1)+20
+QBM.unmappedBtn=a.MakeBtn(d,"+0 other",66,18,ao,"subtle","Other Locations","Open list view for hubs outside the map.")QBM.unmappedBtn:SetPoint(A,d,A,-6,6)if QBM.unmappedBtn.SetFrameLevel then QBM.unmappedBtn:SetFrameLevel(H)end
+QBM.unmappedBtn:Hide()QBM.zoomInBtn=a.MakeBtn(d,"+",22,20,function()QBM.ZoomBy(O)end,"default","Zoom In","Zoom in on the map (or scroll wheel).")QBM.zoomInBtn:SetPoint(z,d,z,-6,-6)if QBM.zoomInBtn.SetFrameLevel then QBM.zoomInBtn:SetFrameLevel(H)end
+QBM.zoomOutBtn=a.MakeBtn(d,"-",22,20,function()QBM.ZoomBy(-O)end,"default","Zoom Out","Zoom out on the map.")QBM.zoomOutBtn:SetPoint(n,QBM.zoomInBtn,"LEFT",-3,0)if QBM.zoomOutBtn.SetFrameLevel then QBM.zoomOutBtn:SetFrameLevel(H)end
+QBM.zoomResetBtn=a.MakeBtn(d,"1x",36,20,QBM.ResetMapZoom,"subtle","Reset Zoom","Return to full Azeroth view (1x).")QBM.zoomResetBtn:SetPoint(n,QBM.zoomOutBtn,"LEFT",-3,0)if QBM.zoomResetBtn.SetFrameLevel then QBM.zoomResetBtn:SetFrameLevel(H)end
+QBM.zoomResetBtn:Hide()local f=s("Frame",nil,d,F)f:SetSize(248,86);f:EnableMouse(true)if f.SetFrameLevel then f:SetFrameLevel(H+10)end
+m.ApplyPanelFrame(f,p.voidPurpleLight)f.title=a.MakeClip(f,"Pick a destination","GameFontNormalSmall",10,-7,nil,nil,-28)f.closeBtn=a.MakeBtn(f,"X",18,18,QBM.CloseClusterPicker,"danger","Close","Close hub picker.")f.closeBtn:SetPoint(z,f,z,-6,-5)f.rows={}for g=1,K do
+local c=s("Button",nil,f,F)c:SetSize(232,24);c:SetPoint(b,f,b,8,-26-(g-1)*25)c:RegisterForClicks("LeftButtonUp","RightButtonUp");m.ApplyCard(c,false)local d=c:CreateTexture(nil,"OVERLAY",nil,1)d:SetTexture(m.WOW.questHl)if d.SetBlendMode then d:SetBlendMode("ADD")end
+d:SetPoint(b,c,b,2,-2);d:SetPoint(A,c,A,-2,2);d:Hide()c.hl=d
+local e=c:CreateTexture(nil,"OVERLAY",nil,2)e:SetSize(6,6);e:SetPoint("LEFT",c,"LEFT",8,0);c.dot=e
+c.priceTxt=c:CreateFontString(nil,"OVERLAY",v)c.priceTxt:SetPoint(n,c,n,-8,0)c.nameTxt=a.MakeClip(c,"",v,19,nil,c.priceTxt,"LEFT",-6)c:SetScript("OnClick",aP)c:SetScript("OnEnter",aQ)c:SetScript("OnLeave",aR)c:SetScript("OnHide",aS)c:Hide();f.rows[g]=c
 end
-cp.moreBtn=H.MakeBtn(cp,"View all in List",232,18,_bg,"subtle","View all in List","Open list view for all hubs in this cluster.")
-cp.moreBtn:SetPoint(TL,cp,TL,8,-26);cp.moreBtn:Hide()
-cp:Hide();QBM.clusterPop=cp
-local strip=H.MakeCard(mw,464,27,0,-235,Pal.bannerBg,Pal.stoneBorder)
-strip.line1=H.MakeClip(strip,"Select a hub pin on the map",F_HLS,8,-2,nil,nil,-148)
-strip.line2=H.MakeClip(strip,"",F_DIS,8,-14,nil,nil,-148)
-strip.drvBtn=H.MakeBtn(strip,"Drivers",52,21,_ck,"default","View Drivers","Open full driver list for this hub.")
-strip.drvBtn:SetPoint(RT,strip,RT,-90,0)
-strip.actBtn=H.MakeBtn(strip,"Select",80,21,_bt,"subtle","Book","Quick Ride or normal booking.")
-strip.actBtn:SetPoint(RT,strip,RT,-5,0)
-QBM.strip,QBM.canvas=strip,canvas
-_ab()
-mw:Hide();QBM.mapWrap=mw
-local rc=H.MakeCard(ridePanel,380,112,50,-184,Pal.obsidian,Pal.voidPurpleLight)
-T.ApplyPanelFrame(rc,Pal.voidPurpleLight)
-if ridePanel.GetFrameLevel and rc.SetFrameLevel then rc:SetFrameLevel((_bl(ridePanel,"GetFrameLevel")or 1)+12)end
-rc.title=H.MakeClip(rc,"|cfff8fafcNo active summon locations yet|r","GameFontNormal",12,-10,nil,nil,-12)
-H.MakeClip(rc,"|cff94a3b8Broadcast a ride request bounty to Warlocks on your network:|r",F_DIS,12,-28,nil,nil,-12)
-H.MakeLabel(rc,"Dest:",F_HLS,12,-52)
-local dBox=H.MakeBox(rc,186,22);dBox:SetPoint(TL,rc,TL,50,-47);dBox:SetText("Orgrimmar");QBM.reqDestBox=dBox
-H.MakeLabel(rc,"Price:",F_HLS,246,-52)
-local pBox=H.MakeBox(rc,80,22);pBox:SetPoint(TL,rc,TL,288,-47);pBox:SetText("1g");QBM.reqPriceBox=pBox
-local function _be()
-local dest=OS.Sanitize(dBox:GetText(),40);if dest==""then dest="Orgrimmar"end
-local copper=OS.ParseMoney(OS.Sanitize(pBox:GetText(),24));if copper<=0 then copper=10000 end
-if dBox.ClearFocus then pcall(dBox.ClearFocus,dBox)end
-if pBox.ClearFocus then pcall(pBox.ClearFocus,pBox)end
+f.moreBtn=a.MakeBtn(f,"View all in List",232,18,ao,"subtle","View all in List","Open list view for all hubs in this cluster.")f.moreBtn:SetPoint(b,f,b,8,-26);f.moreBtn:Hide()f:Hide();QBM.clusterPop=f
+local o=a.MakeCard(G,464,27,0,-235,p.bannerBg,p.stoneBorder)o.line1=a.MakeClip(o,"Select a hub pin on the map",v,8,-2,nil,nil,-148)o.line2=a.MakeClip(o,"",u,8,-14,nil,nil,-148)o.drvBtn=a.MakeBtn(o,"Drivers",52,21,aO,"default","View Drivers","Open full driver list for this hub.")o.drvBtn:SetPoint(n,o,n,-90,0)o.actBtn=a.MakeBtn(o,"Select",80,21,an,"subtle","Book","Quick Ride or normal booking.")o.actBtn:SetPoint(n,o,n,-5,0)QBM.strip,QBM.canvas=o,d
+E()G:Hide();QBM.mapWrap=G
+local e=a.MakeCard(C,380,112,50,-184,p.obsidian,p.voidPurpleLight)m.ApplyPanelFrame(e,p.voidPurpleLight)if C.GetFrameLevel and e.SetFrameLevel then e:SetFrameLevel((L(C,"GetFrameLevel")or 1)+12)end
+e.title=a.MakeClip(e,"|cfff8fafcNo active summon locations yet|r","GameFontNormal",12,-10,nil,nil,-12)a.MakeClip(e,"|cff94a3b8Broadcast a ride request bounty to Warlocks on your network:|r",u,12,-28,nil,nil,-12)a.MakeLabel(e,"Dest:",v,12,-52)local w=a.MakeBox(e,186,22);w:SetPoint(b,e,b,50,-47);w:SetText("Orgrimmar");QBM.reqDestBox=w
+a.MakeLabel(e,"Price:",v,246,-52)local x=a.MakeBox(e,80,22);x:SetPoint(b,e,b,288,-47);x:SetText("1g");QBM.reqPriceBox=x
+local function V()local b=OS.Sanitize(w:GetText(),40);if b==""then b="Orgrimmar"end
+local a=OS.ParseMoney(OS.Sanitize(x:GetText(),24));if a<=0 then a=10000 end
+if w.ClearFocus then pcall(w.ClearFocus,w)end
+if x.ClearFocus then pcall(x.ClearFocus,x)end
 if OS.Rider and OS.Rider.RequestRideBounty then
-local ok,err=OS.Rider.RequestRideBounty(dest,copper)
-if not ok and err then OS.Print("Request a Ride failed: "..Str(err,"invalid"))end
+local d,c=OS.Rider.RequestRideBounty(b,a)if not d and c then OS.Print("Request a Ride failed: "..S(c,"invalid"))end
 end
-RefreshRide(true)
+t(true)end
+local function Y(a)if a.ClearFocus then a:ClearFocus()end V()end
+w:SetScript("OnEnterPressed",Y);x:SetScript("OnEnterPressed",Y)QBM.reqSubmitBtn=a.MakeBtn(e,"Request a Ride",156,24,V,"primary","Request a Ride","Broadcast a ride bounty so nearby Warlocks can offer a summon.")QBM.reqSubmitBtn:SetPoint(b,e,b,12,-78)local ab=a.MakeBtn(e,"Refresh",82,24,function()if OS.AdapterHost and OS.AdapterHost.PingAll then OS.AdapterHost.PingAll()end
+t(true)end,"default","Refresh Networks","Ping active networks for drivers (20s cooldown).")ab:SetPoint("LEFT",QBM.reqSubmitBtn,n,8,0)local I=a.MakeCard(e,356,32,12,-110,p.bannerBg,p.voidPurpleLight)e.cancelBtn=a.MakeBtn(I,"Cancel",60,20,function()if OS.Rider and OS.Rider.CancelRideBounty then OS.Rider.CancelRideBounty("cancel")end
+t(true)end,"danger","Cancel Request","Cancel your active ride bounty request.")e.cancelBtn:SetPoint(n,I,n,-6,0)e.bountyTxt=a.MakeClip(I,"",v,8,nil,e.cancelBtn,"LEFT",-6)I:Hide();e.bountyBar=I;QBM.reqCancelBtn=e.cancelBtn;e:Hide();QBM.reqCard=e
 end
-local function _bc(self)if self.ClearFocus then self:ClearFocus()end _be()end
-dBox:SetScript("OnEnterPressed",_bc);pBox:SetScript("OnEnterPressed",_bc)
-QBM.reqSubmitBtn=H.MakeBtn(rc,"Request a Ride",156,24,_be,"primary","Request a Ride","Broadcast a ride bounty so nearby Warlocks can offer a summon.")
-QBM.reqSubmitBtn:SetPoint(TL,rc,TL,12,-78)
-local _cl=H.MakeBtn(rc,"Refresh",82,24,function()
-if OS.AdapterHost and OS.AdapterHost.PingAll then OS.AdapterHost.PingAll()end
-RefreshRide(true)
-end,"default","Refresh Networks","Ping active networks for drivers (20s cooldown).")
-_cl:SetPoint("LEFT",QBM.reqSubmitBtn,RT,8,0)
-local bbar=H.MakeCard(rc,356,32,12,-110,Pal.bannerBg,Pal.voidPurpleLight)
-rc.cancelBtn=H.MakeBtn(bbar,"Cancel",60,20,function()
-if OS.Rider and OS.Rider.CancelRideBounty then OS.Rider.CancelRideBounty("cancel")end
-RefreshRide(true)
-end,"danger","Cancel Request","Cancel your active ride bounty request.")
-rc.cancelBtn:SetPoint(RT,bbar,RT,-6,0)
-rc.bountyTxt=H.MakeClip(bbar,"",F_HLS,8,nil,rc.cancelBtn,"LEFT",-6)
-bbar:Hide();rc.bountyBar=bbar;QBM.reqCancelBtn=rc.cancelBtn;rc:Hide();QBM.reqCard=rc
+function QBM.SetTopOffset(d)local a=e(d,-72)if QBM._lastTopY==a then return end
+QBM._lastTopY=a
+local c=(QBM.listWrap and QBM.listWrap.GetParent)and QBM.listWrap:GetParent()or nil
+if not c then return end
+if QBM.listWrap then QBM.listWrap:ClearAllPoints();QBM.listWrap:SetPoint(b,c,b,8,a)end
+if QBM.mapWrap then QBM.mapWrap:ClearAllPoints();QBM.mapWrap:SetPoint(b,c,b,8,a)end
+if QBM.reqCard then QBM.reqCard:ClearAllPoints();QBM.reqCard:SetPoint(b,c,b,50,a-56)end
 end
-function QBM.SetTopOffset(y)
-local topY=Num(y,-72)
-if QBM._lastTopY==topY then return end
-QBM._lastTopY=topY
-local p=(QBM.listWrap and QBM.listWrap.GetParent)and QBM.listWrap:GetParent()or nil
-if not p then return end
-if QBM.listWrap then QBM.listWrap:ClearAllPoints();QBM.listWrap:SetPoint(TL,p,TL,8,topY)end
-if QBM.mapWrap then QBM.mapWrap:ClearAllPoints();QBM.mapWrap:SetPoint(TL,p,TL,8,topY)end
-if QBM.reqCard then QBM.reqCard:ClearAllPoints();QBM.reqCard:SetPoint(TL,p,TL,50,topY-56)end
-end
-function QBM.HideAll()
-QBM.hovering,QBM.dirty=false,false
-QBM.CloseClusterPicker()
-if QBM._stopMapDrag then QBM._stopMapDrag()end
+function QBM.HideAll()QBM.hovering,QBM.dirty=false,false
+QBM.CloseClusterPicker()if QBM._stopMapDrag then QBM._stopMapDrag()end
 QBM.mapZoom,QBM.panX,QBM.panY=1,0,0
-if QBM.tileHost then _ab()end
+if QBM.tileHost then E()end
 if QBM.listWrap then QBM.listWrap:Hide()end
 if QBM.listScroll then QBM.listScroll:Hide()end
 if QBM.mapWrap then QBM.mapWrap:Hide()end
 if QBM.reqCard then QBM.reqCard:Hide()end
-if QBM.pins then for i=1,#QBM.pins do _ah(QBM.pins[i])end end
+if QBM.pins then for a=1,#QBM.pins do y(QBM.pins[a])end end
 end
-function QBM.Refresh(mode,filterText,force)
-if not QBM.built then return nil,nil end
-if mode~="qb_list"and mode~="qb_map"then QBM.HideAll();return nil,nil end
-local lw=QBM.listWrap
-if QBM.hovering and lw and type(lw.IsMouseOver)=="function"and not lw:IsMouseOver()then QBM.hovering=false end
-if not force and mode=="qb_list"and lw and lw:IsShown()and QBM.hovering and not(QBM.reqCard and QBM.reqCard:IsShown())then
+function QBM.Refresh(i,v,P)if not QBM.built then return nil,nil end
+if i~="qb_list"and i~="qb_map"then QBM.HideAll();return nil,nil end
+local s=QBM.listWrap
+if QBM.hovering and s and type(s.IsMouseOver)=="function"and not s:IsMouseOver()then QBM.hovering=false end
+if not P and i=="qb_list"and s and s:IsShown()and QBM.hovering and not(QBM.reqCard and QBM.reqCard:IsShown())then
 QBM.dirty=true;return QBM.lastLoc,QBM.lastMeta
 end
-if force then QBM.dirty=false end
-local T,MW,getVer=OS.UITheme,OS.MainWindow,OS.AdapterHost and OS.AdapterHost.GetDriversVersion
-local Pal=T.PALETTE
-local ver,fltKey=(type(getVer)=="function")and getVer()or nil,filterText or""
-local z=Clamp(QBM.mapZoom or 1,_ae,_ay)
-local zoomKey=(mode=="qb_map")and floor(z*100+0.5)or 100
-local nowE=(type(OS.Epoch)=="function")and OS.Epoch()or 0
-local hour=(type(OS.CurrentHour)=="function")and OS.CurrentHour()or 0
-local faction=(type(OS.PlayerFaction)=="function")and OS.PlayerFaction()or""
-local selfKey=(type(OS.Key)=="function"and type(OS.PlayerName)=="function")and OS.Key(OS.PlayerName())or""
-local cached,locs,meta,clusters,unmapped=QBM._cache,nil,nil,nil,nil
-if ver~=nil and cached and cached.ver==ver and cached.mode==mode and cached.filter==fltKey and cached.zoomKey==zoomKey and cached.hour==hour and cached.faction==faction and cached.selfKey==selfKey and(not cached.nextCdExp or nowE<cached.nextCdExp)then
-locs,meta,clusters,unmapped=cached.locs,cached.meta,cached.clusters,cached.unmapped
+if P then QBM.dirty=false end
+local l,D,C=OS.UITheme,OS.MainWindow,OS.AdapterHost and OS.AdapterHost.GetDriversVersion
+local q=l.PALETTE
+local S,O=(type(C)=="function")and C()or nil,v or""local F=h(QBM.mapZoom or 1,r,x)local I=(i=="qb_map")and p(F*100+0.5)or 100
+local Q=(type(OS.Epoch)=="function")and OS.Epoch()or 0
+local R=(type(OS.CurrentHour)=="function")and OS.CurrentHour()or 0
+local L=(type(OS.PlayerFaction)=="function")and OS.PlayerFaction()or""local M=(type(OS.Key)=="function"and type(OS.PlayerName)=="function")and OS.Key(OS.PlayerName())or""local a,e,n,t,z=QBM._cache,nil,nil,nil,nil
+if S~=nil and a and a.ver==S and a.mode==i and a.filter==O and a.zoomKey==I and a.hour==R and a.faction==L and a.selfKey==M and(not a.nextCdExp or Q<a.nextCdExp)then
+e,n,t,z=a.locs,a.meta,a.clusters,a.unmapped
 else
-locs,meta=OS.Rider.GetQuickBookLocations({filter=filterText})
-if mode=="qb_map"then
-local projX,projY={},{}
-for i=1,#locs do
-local loc=locs[i]
-if type(loc.drivers)=="table"then
-for j=1,#loc.drivers do
-local d=loc.drivers[j]
-if d and d.mapID and d.mapID>0 and d.x and d.y and(d.x~=0 or d.y~=0)then
-local px,py=QBM.ProjectToCroppedAzeroth(d.mapID,d.x,d.y)
-if px and py then projX[loc],projY[loc]=px,py;break end
+e,n=OS.Rider.GetQuickBookLocations({filter=v})if i=="qb_map"then
+local c,d={},{}for a=1,#e do
+local b=e[a]if type(b.drivers)=="table"then
+for e=1,#b.drivers do
+local a=b.drivers[e]if a and a.mapID and a.mapID>0 and a.x and a.y and(a.x~=0 or a.y~=0)then
+local e,f=QBM.ProjectToCroppedAzeroth(a.mapID,a.x,a.y)if e and f then c[b],d[b]=e,f;break end
 end
 end
 end
 end
-clusters,unmapped=QBM.ComputeClusters(locs,MAP_W*z,MAP_H*z,projX,projY)
-end
-local nextCdExp,freeCd=nil,OS.db and OS.db.rider and OS.db.rider.freeCooldown
-if type(freeCd)=="table"then
-for _,exp in pairs(freeCd)do
-if type(exp)=="number"and exp>nowE and(not nextCdExp or exp<nextCdExp)then nextCdExp=exp end
-end
-end
-local _cv=(type(getVer)=="function")and getVer()or nil
-QBM._cache=(_cv~=nil)and{ver=_cv,mode=mode,filter=fltKey,zoomKey=zoomKey,hour=hour,faction=faction,selfKey=selfKey,nextCdExp=nextCdExp,locs=locs,meta=meta,clusters=clusters,unmapped=unmapped}or nil
-end
-if mode=="qb_map"then QBM._lastClusters=clusters end
-QBM.lastMeta=meta
-local selKey,selLoc=MW.selectedLocationKey,nil
-for i=1,#locs do if locs[i].key==selKey then selLoc=locs[i];break end end
-if not selLoc and selKey then MW.selectedLocationKey=nil end
-QBM.lastLoc=selLoc
-local inCombat=OS.InCombat()
-if mode=="qb_list"then
-QBM.CloseClusterPicker()
-SetShown(QBM.mapWrap,false);SetShown(lw,true)
-local off=min(MW.qbScrollOffset or 0,max(0,#locs-_az))
-MW.qbScrollOffset=off
-local empty=(#locs==0)
-if QBM.colHdrs and QBM._colHdrsShown~=(not empty)then
-QBM._colHdrsShown=not empty
-for i=1,#QBM.colHdrs do SetShown(QBM.colHdrs[i],not empty)end
-end
-if empty then _am(filterText)else SetShown(QBM.reqCard,false)end
-local rowW=(QBM.listScroll and QBM.listScroll:Update(off,_az,#locs))and 452 or 464
-for i=1,_az do
-local row,loc=QBM.rows[i],locs[off+i]
-if loc then
-if row._lastW~=rowW then row._lastW=rowW;row:SetWidth(rowW)end
-local rgba,hex,isSel=_bn(loc)
-isSel=(loc.key==selKey)
-local bg,bd=isSel and Pal.cardSelected or Pal.cardBg,(isSel or loc.qrAvailable)and rgba or Pal.stoneBorder
-if row._lastBg~=bg or row._lastBd~=bd then row._lastBg,row._lastBd=bg,bd;T.PaintBackdrop(row,bg,bd)end
-if row._lastLoc~=loc or row._lastCombat~=inCombat then
-row.loc,row._lastLoc,row._lastCombat=loc,loc,inCombat
-if row._lastDot~=rgba then row._lastDot=rgba;T.SetSolid(row.dot,rgba)end
-SetTxt(row.nameTxt,"|cfff8fafc"..Trunc(loc.name,22).."|r")
-SetTxt(row.availTxt,_dg(loc))
-SetTxt(row.priceTxt,hex..FmtMoney(loc.displayPrice,QrZero(loc)).."|r")
-_bs(row.actBtn,loc,inCombat,T)
-end
-SetShown(row,true)
-else row.loc,row._lastLoc=nil,nil;SetShown(row,false)end
-end
-local rem,activeB=#locs-(off+_az),_bo()
-local footStr=empty and""
-or(rem>0 and("+"..rem.." more (scroll wheel)")
-or(activeB and("|cffc084fc"..ActiveBountyText(activeB).."|r")
-or(meta.totalLocations.." active locations · "..meta.qrLocations.." Quick Ride")))
-SetTxt(QBM.footerTxt,footStr)
-elseif mode=="qb_map"then
-SetShown(lw,false);SetShown(QBM.mapWrap,true)
-if not QBM.officialMapLoaded and not QBM.officialMapAttempted then QBM.officialMapAttempted=true;QBM.LoadOfficialMap()end
-_ab()
-if#locs==0 then _am(filterText)else SetShown(QBM.reqCard,false)end
-local px,py=QBM.panX or 0,QBM.panY or 0
-local _aa=nil
-for i=1,_bk do
-local pin,c=QBM.pins[i],clusters[i]
-if c then
-local isSel=false
-for j=1,#c.locations do if c.locations[j].key==selKey then isSel=true;_aa=c;break end end
-local vx,vy=c.x-px,c.y-py
-local inView=(vx>=-28 and vx<=MAP_W+28 and vy>=-28 and vy<=MAP_H+28)
-local _aw=(pin._lastCluster==c)
-pin.cluster=c
-if not(_aw and pin._lastIsSel==isSel and pin._lastX==vx and pin._lastY==vy and pin:IsShown()==inView)then
-pin._lastCluster,pin._lastIsSel=c,isSel
-local p=c.primary
-local rgba,hex=_bn(p)
-local sz=isSel and 26 or 22
-if pin._baseSz~=sz then
-pin._baseSz=sz;pin:SetSize(sz,sz)
-local t=pin._hoverT or 0
-local icSz=(sz-4)*(1+t*0.18)
-pin.icon:SetSize(icSz,icSz)
-if t>0 then pin.glow:SetSize((sz+14)+t*14,(sz+14)+t*14)end
-end
-local _av=isSel and Pal.runeLavender or rgba
-if pin._lastRingBd~=_av then pin._lastRingBd=_av;T.PaintBackdrop(pin.ring,_br,_av)end
-pin._pbgBorder=_av
-if not pin._hoverBdHi and pin._lastPbgBd~=_av then pin._lastPbgBd=_av;T.PaintBackdrop(pin.pbg,_aq,_av)end
-if not _aw then
-local pStr=_cf(p.displayPrice,QrZero(p))
-local pDisp=hex..pStr.."|r"
-if pin._lastPriceTxt~=pDisp then
-pin._lastPriceTxt=pDisp;pin.ptxt:SetText(pDisp);pin.pbg:SetWidth(max(30,min(58,#pStr*6+12)))
-end
-local cCount=#c.locations
-if pin._lastClusterCount~=cCount then
-pin._lastClusterCount=cCount
-if cCount>1 then pin.btxt:SetText(tostring(cCount))end
-SetShown(pin.bbg,cCount>1)
+t,z=QBM.ComputeClusters(e,g*F,j*F,c,d)end
+local a,b=nil,OS.db and OS.db.rider and OS.db.rider.freeCooldown
+if type(b)=="table"then
+for _,b in pairs(b)do
+if type(b)=="number"and b>Q and(not a or b<a)then a=b end
 end
 end
-if inView then
-if pin._lastX~=vx or pin._lastY~=vy then
-if pin._lastX~=nil and not _aw then _ah(pin)end
-pin._lastX,pin._lastY=vx,vy;pin:ClearAllPoints();pin:SetPoint(CT,QBM.canvas,TL,vx,-vy)
+local c=(type(C)=="function")and C()or nil
+QBM._cache=(c~=nil)and{ver=c,mode=i,filter=O,zoomKey=I,hour=R,faction=L,selfKey=M,nextCdExp=a,locs=e,meta=n,clusters=t,unmapped=z}or nil
 end
-SetShown(pin,true)
-else
-_ah(pin);SetShown(pin,false)
+if i=="qb_map"then QBM._lastClusters=t end
+QBM.lastMeta=n
+local u,f=D.selectedLocationKey,nil
+for a=1,#e do if e[a].key==u then f=e[a];break end end
+if not f and u then D.selectedLocationKey=nil end
+QBM.lastLoc=f
+local A=OS.InCombat()if i=="qb_list"then
+QBM.CloseClusterPicker()c(QBM.mapWrap,false);c(s,true)local f=o(D.qbScrollOffset or 0,k(0,#e-J))D.qbScrollOffset=f
+local a=(#e==0)if QBM.colHdrs and QBM._colHdrsShown~=(not a)then
+QBM._colHdrsShown=not a
+for b=1,#QBM.colHdrs do c(QBM.colHdrs[b],not a)end
 end
+if a then ak(v)else c(QBM.reqCard,false)end
+local g=(QBM.listScroll and QBM.listScroll:Update(f,J,#e))and 452 or 464
+for h=1,J do
+local a,b=QBM.rows[h],e[f+h]if b then
+if a._lastW~=g then a._lastW=g;a:SetWidth(g)end
+local e,j,f=Y(b)f=(b.key==u)local h,i=f and q.cardSelected or q.cardBg,(f or b.qrAvailable)and e or q.stoneBorder
+if a._lastBg~=h or a._lastBd~=i then a._lastBg,a._lastBd=h,i;l.PaintBackdrop(a,h,i)end
+if a._lastLoc~=b or a._lastCombat~=A then
+a.loc,a._lastLoc,a._lastCombat=b,b,A
+if a._lastDot~=e then a._lastDot=e;l.SetSolid(a.dot,e)end
+d(a.nameTxt,"|cfff8fafc"..H(b.name,22).."|r")d(a.availTxt,aK(b))d(a.priceTxt,j..m(b.displayPrice,w(b)).."|r")aj(a.actBtn,b,A,l)end
+c(a,true)else a.loc,a._lastLoc=nil,nil;c(a,false)end
 end
-else pin.cluster,pin._lastCluster,pin._lastIsSel,pin._lastX,pin._lastY=nil,nil,nil,nil,nil;_ah(pin);SetShown(pin,false)end
+local h,b=#e-(f+J),V()local i=a and""or(h>0 and("+"..h.." more (scroll wheel)")or(b and("|cffc084fc"..G(b).."|r")or(n.totalLocations.." active locations · "..n.qrLocations.." Quick Ride")))d(QBM.footerTxt,i)elseif i=="qb_map"then
+c(s,false);c(QBM.mapWrap,true)if not QBM.officialMapLoaded and not QBM.officialMapAttempted then QBM.officialMapAttempted=true;QBM.LoadOfficialMap()end
+E()if#e==0 then ak(v)else c(QBM.reqCard,false)end
+local x,C=QBM.panX or 0,QBM.panY or 0
+local n=nil
+for e=1,N do
+local a,d=QBM.pins[e],t[e]if d then
+local m=false
+for a=1,#d.locations do if d.locations[a].key==u then m=true;n=d;break end end
+local h,i=d.x-x,d.y-C
+local r=(h>=-28 and h<=g+28 and i>=-28 and i<=j+28)local p=(a._lastCluster==d)a.cluster=d
+if not(p and a._lastIsSel==m and a._lastX==h and a._lastY==i and a:IsShown()==r)then
+a._lastCluster,a._lastIsSel=d,m
+local g=d.primary
+local j,n=Y(g)local f=m and 26 or 22
+if a._baseSz~=f then
+a._baseSz=f;a:SetSize(f,f)local b=a._hoverT or 0
+local c=(f-4)*(1+b*0.18)a.icon:SetSize(c,c)if b>0 then a.glow:SetSize((f+14)+b*14,(f+14)+b*14)end
 end
-local unmCount=#unmapped
-if QBM._lastUnmappedCount~=unmCount then
-QBM._lastUnmappedCount=unmCount
-if unmCount>0 then SetTxt(QBM.unmappedBtn.text,"+"..unmCount.." other")end
-SetShown(QBM.unmappedBtn,unmCount>0)
+local e=m and q.runeLavender or j
+if a._lastRingBd~=e then a._lastRingBd=e;l.PaintBackdrop(a.ring,ag,e)end
+a._pbgBorder=e
+if not a._hoverBdHi and a._lastPbgBd~=e then a._lastPbgBd=e;l.PaintBackdrop(a.pbg,T,e)end
+if not p then
+local f=aD(g.displayPrice,w(g))local e=n..f.."|r"if a._lastPriceTxt~=e then
+a._lastPriceTxt=e;a.ptxt:SetText(e);a.pbg:SetWidth(k(30,o(58,#f*6+12)))end
+local b=#d.locations
+if a._lastClusterCount~=b then
+a._lastClusterCount=b
+if b>1 then a.btxt:SetText(tostring(b))end
+c(a.bbg,b>1)end
 end
-local cp=QBM.clusterPop
-if cp and QBM.clusterPopOpen and _aa and#_aa.locations>1 then
-local total,_cu=#_aa.locations,min(_ac,#_aa.locations)
-local _cw=total>_ac
-SetTxt(cp.title,"|cffffd100Pick a destination ("..total..")|r")
-for i=1,_ac do
-local row,cl=cp.rows[i],_aa.locations[i]
-if cl then
-local rgba,hex=_bn(cl)
-local _cc=(cl.key==selKey)
-local bg=_cc and Pal.cardSelected or Pal.cardBg
-local bd=(_cc or cl.qrAvailable)and rgba or Pal.stoneBorder
-if row._lastBg~=bg or row._lastBd~=bd then row._lastBg,row._lastBd=bg,bd;T.PaintBackdrop(row,bg,bd)end
-if row._lastDot~=rgba then row._lastDot=rgba;T.SetSolid(row.dot,rgba)end
-row.loc=cl
-SetTxt(row.nameTxt,(_cc and"|cffffd100"or"|cfff8fafc")..cl.name.."|r")
-local pLbl=(cl.qrAvailable and"QR "or"")..FmtMoney(cl.displayPrice,QrZero(cl))
-SetTxt(row.priceTxt,hex..pLbl.."|r")
-SetShown(row,true)
-else row.loc=nil;SetShown(row,false)end
+if r then
+if a._lastX~=h or a._lastY~=i then
+if a._lastX~=nil and not p then y(a)end
+a._lastX,a._lastY=h,i;a:ClearAllPoints();a:SetPoint(B,QBM.canvas,b,h,-i)end
+c(a,true)else
+y(a);c(a,false)end
 end
-if _cw then
-SetTxt(cp.moreBtn.text,"+"..(total-_ac).." more in List")
-cp.moreBtn:ClearAllPoints();cp.moreBtn:SetPoint(TL,cp,TL,8,-26-_cu*25)
-SetShown(cp.moreBtn,true)
-else SetShown(cp.moreBtn,false)end
-local popH=28+_cu*25+(_cw and 21 or 4)
-if cp._lastH~=popH then cp._lastH=popH;cp:SetHeight(popH)end
-local pinVx,pinVy=_aa.x-px,_aa.y-py
-local popX=(pinVx>MAP_W*0.5)and(pinVx-264)or(pinVx+18)
-popX=Clamp(popX,6,max(6,MAP_W-254))
-local popY=Clamp(pinVy-16,28,max(28,MAP_H-popH-6))
-if cp._lastX~=popX or cp._lastY~=popY then
-cp._lastX,cp._lastY=popX,popY
-cp:ClearAllPoints();cp:SetPoint(TL,QBM.canvas,TL,popX,-popY)
+else a.cluster,a._lastCluster,a._lastIsSel,a._lastX,a._lastY=nil,nil,nil,nil,nil;y(a);c(a,false)end
 end
-SetShown(cp,true)
-else
-QBM.CloseClusterPicker()
+local p=#z
+if QBM._lastUnmappedCount~=p then
+QBM._lastUnmappedCount=p
+if p>0 then d(QBM.unmappedBtn.text,"+"..p.." other")end
+c(QBM.unmappedBtn,p>0)end
+local a=QBM.clusterPop
+if a and QBM.clusterPopOpen and n and#n.locations>1 then
+local i,s=#n.locations,o(K,#n.locations)local t=i>K
+d(a.title,"|cffffd100Pick a destination ("..i..")|r")for f=1,K do
+local b,e=a.rows[f],n.locations[f]if e then
+local a,j=Y(e)local f=(e.key==u)local g=f and q.cardSelected or q.cardBg
+local h=(f or e.qrAvailable)and a or q.stoneBorder
+if b._lastBg~=g or b._lastBd~=h then b._lastBg,b._lastBd=g,h;l.PaintBackdrop(b,g,h)end
+if b._lastDot~=a then b._lastDot=a;l.SetSolid(b.dot,a)end
+b.loc=e
+d(b.nameTxt,(f and"|cffffd100"or"|cfff8fafc")..e.name.."|r")local i=(e.qrAvailable and"QR "or"")..m(e.displayPrice,w(e))d(b.priceTxt,j..i.."|r")c(b,true)else b.loc=nil;c(b,false)end
 end
-local st=QBM.strip
-if selLoc then
-SetTxt(st.line1,selLoc.name.." · "..FmtMoney(selLoc.displayPrice,QrZero(selLoc)))
-SetTxt(st.line2,selLoc.qrAvailable and("|cfffbbf24Quick Ride · "..selLoc.qrCount.." open|r")or("|cff38bdf8"..(selLoc.canBookNormal and"Normal list"or"Unavailable for instant book").."|r"))
-else
-local activeB=_bo()
-SetTxt(st.line1,#locs>0 and"Click a hub pin to select"or"No active locations yet")
-SetTxt(st.line2,activeB and("|cffc084fc"..ActiveBountyText(activeB).."|r")or(#locs>0 and""or"Use Request a Ride above"))
+if t then
+d(a.moreBtn.text,"+"..(i-K).." more in List")a.moreBtn:ClearAllPoints();a.moreBtn:SetPoint(b,a,b,8,-26-s*25)c(a.moreBtn,true)else c(a.moreBtn,false)end
+local f=28+s*25+(t and 21 or 4)if a._lastH~=f then a._lastH=f;a:SetHeight(f)end
+local p,v=n.x-x,n.y-C
+local e=(p>g*0.5)and(p-264)or(p+18)e=h(e,6,k(6,g-254))local r=h(v-16,28,k(28,j-f-6))if a._lastX~=e or a._lastY~=r then
+a._lastX,a._lastY=e,r
+a:ClearAllPoints();a:SetPoint(b,QBM.canvas,b,e,-r)end
+c(a,true)else
+QBM.CloseClusterPicker()end
+local i=QBM.strip
+if f then
+d(i.line1,f.name.." · "..m(f.displayPrice,w(f)))d(i.line2,f.qrAvailable and("|cfffbbf24Quick Ride · "..f.qrCount.." open|r")or("|cff38bdf8"..(f.canBookNormal and"Normal list"or"Unavailable for instant book").."|r"))else
+local a=V()d(i.line1,#e>0 and"Click a hub pin to select"or"No active locations yet")d(i.line2,a and("|cffc084fc"..G(a).."|r")or(#e>0 and""or"Use Request a Ride above"))end
+i.drvBtn.loc=f
+if f then aj(i.actBtn,f,A,l);c(i.drvBtn,true)else i.actBtn.loc=nil;ab(i.actBtn,"Select pin","subtle",false,l);c(i.drvBtn,false)end
 end
-st.drvBtn.loc=selLoc
-if selLoc then _bs(st.actBtn,selLoc,inCombat,T);SetShown(st.drvBtn,true)
-else st.actBtn.loc=nil;SetBtn(st.actBtn,"Select pin","subtle",false,T);SetShown(st.drvBtn,false)end
-end
-return selLoc,meta
+return f,n
 end

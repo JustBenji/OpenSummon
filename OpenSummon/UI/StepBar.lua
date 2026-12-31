@@ -51,7 +51,7 @@ if type(e)~="table"then return 0,""end
 local st,pr=Norm(e.stage),floor(tonumber(e.price)or 0)
 local tr=type(ts)=="table"and ts.open and ts.reqId~=nil and e.id~=nil and ts.reqId==e.id
 if st=="paid"then return 5,"Paid - click Thank & Finish"
-elseif st=="arrived"and pr<=0 then return 5,(e.isQuickRide or e.adapterId=="sumunion")and"Free ride - click Finish"or"Arrived - click Finish"
+elseif st=="arrived"and pr<=0 then return 5,(e.isQuickRide or e.adapterId=="sumunion"or e.adapterId=="wyft")and"Free ride - click Finish"or"Arrived - click Finish"
 elseif tr then return 4,"Trading - verify & confirm"
 elseif st=="arrived"then return 4,"Waiting for trade & payment"
 elseif st=="summon_accepted"then return 3,"Rider accepted - teleporting"

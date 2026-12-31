@@ -5,7 +5,7 @@ local floor,max,type,pcall,pairs,ipairs,tostring,trem,tins=math.floor,math.max,t
 local Str,OptNum,Key,IsSec,Now,Fac,After,RegEv,Tm,Rs=OS.Str,OS.OptNum,OS.Key,OS.IsSecret,OS.Now,OS.PlayerFaction,OS.After,OS.RegisterEvent,OS.IsTestMode,OS.IsRestricted
 local CH,CHL="SummonersUnion","summonersunion"
 local REF={WRONG_PASSWORD=600,CHANNEL_PASSWORD_REQUEST=600,CHANNEL_FULL=600,BANNED=600,THROTTLED=30,NOT_ALLOWED_IN_CHANNEL=600,MUTED=300,NO_CHAT_PERMISSION=300,INVALID_NAME=600}
-local host,lFac,lst,lPay,lAdv,lTx,lSentPay,lSentAt=nil,"",false,nil,-30,-10,nil,-999
+local host,lFac,lst,lPay,lAdv,lTx,lSentPay,lSentAt,lSentN=nil,"",false,nil,-30,-10,nil,-999,0
 local txW,wQ,pSl,pLv,tP,tA={},{},nil,false,nil,nil
 local eAt,oAt,pJ,lDf,lSt,tLJ,tLS=0,0,false,false,false,nil,nil
 local rRsn,rTil,cap,man,tsuC=nil,0,false,false,false
@@ -69,7 +69,7 @@ local function ClrLJ()pJ,lDf,tLJ,tLS=false,false,ClrT(tLJ),ClrT(tLS)end
 local function ClrRef()rRsn,rTil,cap,man=nil,0,false,false end
 Su.ClearRefusal,Su.ActiveChannelName=ClrRef,function()return CH end
 function Su.ResetReachProofs()eAt,oAt=0,0 end
-function Su.NeedsManualJoin()return man==true end
+function Su.NeedsManualJoin()return man==true and Cid()<=0 end
 local function IsRef()
 if cap then return true,rRsn or"CHANNEL_FULL"end
 if rTil>0 then if Now()<rTil then return true,rRsn or"refused"end;rRsn,rTil=nil,0 end
@@ -149,7 +149,7 @@ local d,tgt=isW and"WHISPER"or"CHANNEL",isW and it.t or Cid()
 if not isW and tgt<=0 then pLv=false;return 0 end
 local ok,err=TxNow(it.m,d,tgt,now)
 if ok then
-if not isW and it.on then lst,lPay,lAdv,lSentPay,lSentAt=true,it.m,now,it.m,now end
+if not isW and it.on then lst,lPay,lAdv,lSentPay,lSentAt,lSentN=true,it.m,now,it.m,now,1 end
 if#wQ>0 or pSl then SchedP(gap)elseif pLv and(isW or not it.on)then pLv=false;LeaveSafe()end
 return 1
 elseif err=="throttle"then
@@ -185,7 +185,7 @@ local f=Fac()
 if lFac~=f then
 local had=lFac~="";lFac=f
 if had then
-lst,lPay,lSentPay,lSentAt,pSl,wQ,pLv,tsuC,tA,tP=false,nil,nil,-999,nil,{},false,false,ClrT(tA),ClrT(tP)
+lst,lPay,lSentPay,lSentAt,lSentN,pSl,wQ,pLv,tsuC,tA,tP=false,nil,nil,-999,0,nil,{},false,false,ClrT(tA),ClrT(tP)
 pendReq,seenKeys=ResetMap(pendReq),ResetMap(seenKeys)
 Su.ResetReachProofs()
 if host and Fn(host.ClearAdapterSightings)then host.ClearAdapterSightings(Su.id)end
@@ -279,7 +279,8 @@ Su.SendDecline,Su.SendCancel,Su.SendQueuePos,Su.SendStage,Su.SendLanded,Su.SendS
 function Su:Stats()return{rx=st.rx,tx=st.tx,dropped=st.dropped,seen=host and host.GetSightingCount(Su.id)or 0,channel=CH}end
 function Su.ReachFacts()
 local en,rf,rs=On(),IsRef()
-return{enabled=en,channel=CH,joined=en and Cid()>0,needsManualJoin=en and man,refusedReason=(en and rf)and rs or nil,refusedUntil=(en and rf)and rTil or 0,channelCapHit=en and cap,loginDeferred=en and lDf,loginSettled=lSt,tsuLoaded=IsTSU(),tsuConflict=en and tsuC,lastOwnEchoAt=eAt,lastOtherHeardAt=oAt}
+local jn=en and Cid()>0
+return{enabled=en,channel=CH,joined=jn,needsManualJoin=en and man and not jn,refusedReason=(en and rf)and rs or nil,refusedUntil=(en and rf)and rTil or 0,channelCapHit=en and cap,loginDeferred=en and lDf,loginSettled=lSt,tsuLoaded=IsTSU(),tsuConflict=en and tsuC,lastOwnEchoAt=eAt,lastOtherHeardAt=oAt}
 end
 local function TouchR(isS,now)
 local prev=isS and eAt or oAt
@@ -320,7 +321,8 @@ if OS.IsSelf(rawS)then
 if isCh then TouchR(true,now)end
 if IsTSU()then
 if msg:sub(1,7)=="1~S~on~"then
-if not(isCh and((lst and msg==lPay)or(lSentPay==msg and now>=lSentAt and(now-lSentAt)<=10)))then
+if isCh and lSentPay==msg and lSentN>0 and now>=lSentAt and(now-lSentAt)<=10 then lSentN=lSentN-1
+else
 lst,lPay,tA=false,nil,ClrT(tA);if pSl and pSl.on then pSl=nil end;if not tsuC then tsuC=true;EN()end
 end
 elseif msg=="1~S~off"then
@@ -351,6 +353,7 @@ local z=ClnAsc(p[6],48);if z==""then return Drp()end
 if not blkA then TouchR(false,now)end
 if not HitAdv(sk,true,now)then return Drp()end
 st.rx=st.rx+1;PutCap(seenKeys,who,now,720,now)
+if OS.NoteChanAct then OS.NoteChanAct(Su.id,CH,"d",sk)end
 host.ReportDriver(Su.id,{name=who,rawName=rawS,dest=z,destWire=z,mapID=0,x=0,y=0,price=pr,state="open",seats=nil,queue=0,faction=myF,note=ClnAsc(p[7],40),quickRide=false,driverClass="WARLOCK",driverLevel=lv,readOnly=false})
 elseif v=="off"then
 if not isCh or msg~="1~S~off"then return Drp()end
@@ -367,6 +370,7 @@ if Tbl(q)then for i=1,#q do local e=q[i];if e and RKey(e.rawRider or e.rider or 
 if rxReq[sk]and now>=rxReq[sk]and(now-rxReq[sk])<(inQ and 120 or 30)then return Drp()end
 rxReqW=PruneW(rxReqW,300,now);if#rxReqW>=6 then return Drp()end
 PutCap(rxReq,sk,now,300,now);rxReqW[#rxReqW+1]=now;st.rx=st.rx+1
+if OS.NoteChanAct then OS.NoteChanAct(Su.id,CH,"r",sk)end
 host.OnIncomingRequest(Su.id,{id=OS.NewId(),rider=who,rawRider=rawS,dest="",price=dp,note=ClnAsc(p[4],48),isQuickRide=false})
 elseif v=="ok"then
 if ch~="WHISPER"or msg~="1~S~ok"then return Drp()end

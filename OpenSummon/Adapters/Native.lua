@@ -16,8 +16,8 @@ local function HC(c)if c and c~=""then OS.HideAddonChannel(c)end end
 local function Bl(w,r)return OS.Block and OS.Block.IsBlocked(w,r or"any")or false end
 local function CC(s)return(s~=nil and not IS(s))and(S(s,""):gsub("^%d+%.%s*",""):match("^%s*(.-)%s*$")or""):lower()or""end
 local function Drp()st.dropped=st.dropped+1 end
-local function SN(x,f)f=f or Fa();if tp(x)~="number"or x<1 or x>400 or(f~="A"and f~="H")then return nil end;local r=fl((x-1)/12)+1;return r<=34 and("OpenSummon"..CW[((x-1)%12)+1]..f..(r==1 and""or ts(r)))or nil end
-local function FS(n,f)f=f or Fa();if f~="A"and f~="H"then return nil end;local w,fc,sf=CC(n):match("^opensummon([a-z]*)([ha])(%d*)$");local wi=w and fc==f:lower()and CI[w];local r=wi and(sf==""and 1 or tn(sf));return(r and r>=1 and r<=34 and(sf==""or r>=2)and(r-1)*12+wi<=400)and(r-1)*12+wi or nil end
+local function SN(x,f)f=f or Fa();if tp(x)~="number"or x<1 or x>400 or x~=fl(x)or(f~="A"and f~="H")then return nil end;local r=fl((x-1)/12)+1;return r<=34 and("OpenSummon"..CW[((x-1)%12)+1]..f..(r==1 and""or ts(r)))or nil end
+local function FS(n,f)f=f or Fa();if f~="A"and f~="H"then return nil end;local w,fc,sf=CC(n):match("^opensummon([a-z]*)([ha])(%d*)$");local wi=w and fc==f:lower()and CI[w];local r=wi and(sf==""and 1 or(sf:sub(1,1)~="0"and tn(sf)));return(r and r>=1 and r<=34 and(sf==""or r>=2)and(r-1)*12+wi<=400)and(r-1)*12+wi or nil end
 N.SlotName,N.FindSlot=SN,FS
 local function CN()return(W.ch and W.ch~="")and W.ch or(SN(1)or"")end
 local function Skp(lw)local e=W.sk[lw];if e and Nw()<=e then return true end;W.sk[lw]=nil;return false end
@@ -41,7 +41,7 @@ local nw,lw,clr=Nw(),CC(cn),false
 if lw~=""then W.sk[lw],W.qp[lw]=nw+(hd and 1800 or 180),nil;if W.ch and W.ch:lower()==lw then W.ch,W.sl,W.lk,clr=nil,nil,false,true;N.ResetReachProofs()end;if lv then OS.LeaveChan(cn)end end
 W.i=((x or W.i)%400)+1;W.nj=mx(W.nj,nw+4);if ScW()and clr then OS.Emit("NETWORKS_CHANGED")end
 end
-AE=function(cn,x)if W.lk or Tm()then return end;W.te=CT(W.te);W.te=Af(10,function()W.te=nil;if not Tm()and not W.lk and On()and not OS.IsChanBlocked()and W.ch and W.ch:lower()==cn:lower()and not(eAt>0 and eAt>=W.ja and(Bc()or W.rs or W.rx))then Adv(cn,x,true,false)end end)end
+AE=function(cn,x)if W.lk or Tm()then return end;W.te=CT(W.te);W.te=Af(10,function()W.te=nil;if not Tm()and not W.lk and On()and not OS.IsChanBlocked()and W.ch and W.ch:lower()==cn:lower()and not(eAt>0 and eAt>=W.ja)then Adv(cn,x,true,false)end end)end
 local function LL(h)
 local e,x=Ep(),h and h~=""and FS(h);if h and h~=""and not x then return end
 local nm=x and SN(x)or(W.ch and Ci(W.ch)>0 and W.ch)
@@ -57,7 +57,7 @@ if cid<=0 then
 local nw=Nw();if W.nj-nw>0.05 then if not W.tw then ScW()end;return 0,"throttled"end
 local clm,sc=Nm(OS.channelCap,20),OS.GetChannelSlotStats()
 if sc.count>=clm then
-local lv=false;Sc(function(_,c)if c:lower()~=nm:lower()and FS(c)and OS.LeaveChan(c)then lv=true end end)
+local lv=false;Sc(function(_,c,d)local l=c:lower();local t=W.slL and W.slL[l];if not d and l~=nm:lower()and FS(c)and not(t and nw>=t and nw-t<120)and OS.LeaveChan(c)then W.slL=W.slL or{};W.slL[l]=nw;lv=true end end)
 if(lv and OS.GetChannelSlotStats()or sc).count>=clm then if lv then W.ch,W.sl=nil,nil;ScW()else MC()end;return 0,"channel_cap"end
 end
 W.tw,W.nj,fr=CT(W.tw),nw+4,true;cid,je=OS.JoinChan(nm);if je=="channel_cap"then MC();return 0,"channel_cap"end
@@ -87,7 +87,7 @@ local sx=FS(tp(e)=="table"and e.name or(tp(e)=="string"and e or nil));if sx and 
 local sf=sx and tp(e)=="table"and Nm(e.ts,0)>0 and ne-Nm(e.ts,0)<=86400
 W.i,W.rs,W.wi=sf and sx or(FJ(true)or sx or 1),sf and true or false,true
 end
-return NX()and JS(W.i)or 0,rR or"refused"
+if NX()then return JS(W.i)end;return 0,rR or"refused"
 end
 local function Enc(k,f)local p={k,ts(OS.PROTO)};for i=1,#f do p[i+2]=Sn(f[i],64)end;local m=table.concat(p,"~");if#m>250 and k=="D"and p[13]and p[13]~=""then local ex,nl=#m-250,#p[13];p[13]=ex>=nl and""or OS.TruncUtf8(p[13],nl-ex);m=table.concat(p,"~")end;return#m>250 and OS.TruncUtf8(m,250)or m end
 local function SCh(k,f)if not On()then return false end;if Tm()then return true,"test_mode"end;CF(true);local c,nm=W.ch and not Skp(W.ch:lower())and Ci(W.ch)or 0,W.ch;if c<=0 then local x,j=FJ(true);if x and j and Ci(j)>0 then W.ch,W.sl,W.i,W.mn,W.ja,W.rs,W.rx=j,x,x,false,Nw(),false,true;AE(j,x);c,nm=Ci(j),j else c,nm=TJ();nm=c>0 and CN()or nm end end;if c<=0 then return false,nm end;local ok,e=OS.ChannelOutbox.Enqueue(N.prefix,k,Enc(k,f),"CHANNEL",c,nm or CN(),{adapterId=N.id,onInvalidChan=function(cn)if not Tm()and On()and W.ch and not(W.lk and Ci(W.ch)>0)and(tp(cn)~="string"or cn==""or CC(cn)==W.ch:lower())then W.lk=false;Adv(W.ch,W.sl,false,false)end end});if ok then st.tx=st.tx+1 end;return ok,e end
@@ -118,10 +118,10 @@ function N:SendStage(t,id,sg,py,cr)local s,f=S(sg,"invited"):lower(),{id,nil};f[
 function N:SendLanded(t,id)return SWh(t,"L",{id})end
 function N:SendSummonAccepted(t,id)return SWh(t,"Y",{id})end
 function N.ActiveChannelName()CF(true);if W.ch and W.ch~=""then return W.ch end;if not W.wi then local _,nm=FJ(true);if nm then return nm end end;return W.lc or SN(1)or""end
-function N.NeedsManualJoin()return W.mn and true or false end
+function N.NeedsManualJoin()return W.mn==true and Ci(N.ActiveChannelName())<=0 end
 function N.ResetWalk(sw)if not Tm()and not W.lk then CR();W.mn,W.sk=false,{};if sw~=false and(not W.ch or Ci(W.ch)<=0)and On()and not lDf then W.i,W.nj=1,0;TJ()end end end
 function N:Stats()return{rx=st.rx,tx=st.tx,dropped=st.dropped,seen=H and H.GetSightingCount(N.id)or 0,channel=N.ActiveChannelName()}end
-function N.ReachFacts()local en,cn,rf,rs=On()and true or false,N.ActiveChannelName(),IRf();return{enabled=en,channel=cn,joined=en and cn~=""and Ci(cn)>0,locked=en and W.lk and true or false,needsManualJoin=en and W.mn and true or false,lastOwnEchoAt=eAt,lastOtherHeardAt=oAt,refusedReason=rf and rs or nil,refusedUntil=rf and rT or 0,channelCapHit=cp,loginDeferred=lDf,loginSettled=lSt}end
+function N.ReachFacts()local en,cn,rf,rs=On()and true or false,N.ActiveChannelName(),IRf();local jn=en and cn~=""and Ci(cn)>0;return{enabled=en,channel=cn,joined=jn,locked=en and W.lk and true or false,needsManualJoin=en and W.mn==true and not jn,lastOwnEchoAt=eAt,lastOtherHeardAt=oAt,refusedReason=rf and rs or nil,refusedUntil=rf and rT or 0,channelCapHit=cp,loginDeferred=lDf,loginSettled=lSt}end
 local function TR(isS)local nw=Nw();local stl=isS and(eAt<=0 or nw-eAt>600)or(not isS and(oAt<=0 or nw-oAt>300));if isS then eAt=nw else oAt=nw end;if stl then OS.Emit("NETWORKS_CHANGED")end end
 local function ER(ev)st.rx=st.rx+1;H.OnRideEvent(N.id,ev)end
 local function Prc(s)local r=tp(s)=="string"and(s:match("^%s*(.-)%s*$")or"")or"";return(r~=""and r:find("^%d+$")~=nil)and ON(r)or nil end
@@ -142,22 +142,25 @@ if tg~=""then OS.NoteServerClaim(sk,tg)end;local mc,rr=OS.RulesetCode(),OS.Parse
 local rc,ss=rr~=""and OS.RulesetCode(rr)or(tg:match("^[A-Ja-j]%d+$")and tg:sub(1,1):upper()or""),tg~=""and OS.SameServerClaim(tg)
 if mc~=""and rc~=""and rc~=mc and not ss then OS.NoteOtherRuleset(who);Drp();return end
 if(mc~=""and rc==mc)or ss then OS.ClearOtherRuleset(who)end
+if not Bl(rs,"driver")and OS.NotePeerVersion then OS.NotePeerVersion(p[12],sk)end
 end
-if ch=="CHANNEL"and(isS or not Bl(rs,"driver"))then TR(isS)end;st.rx=st.rx+1
+st.rx=st.rx+1
 local m,rS,sn,ls=p[4]and p[4]~=""and fl(Nm(p[4],0))or 0,S(p[8],""):lower(),p[9]and p[9]~=""and ON(p[9])or nil,tp(p[17])=="string"and p[17]:match("^WL:(%d+)$")
 local wl,sN=ls and fl(Nm(ls,0))or nil,VS[rS]and rS or"paused";if wl and wl<=0 then wl=nil end
+if ch=="CHANNEL"and(isS or not Bl(rs,"driver"))then TR(isS);if not isS and sN~="offline"and OS.NoteChanAct then OS.NoteChanAct(N.id,cs,"d",sk)end end
 local acc=H.ReportDriver(N.id,{name=who,rawName=rs,dest=dst,destWire=dst,mapID=m,x=(m>0 and p[5]and p[5]~="")and Nm(p[5],0)/1000 or 0,y=(m>0 and p[6]and p[6]~="")and Nm(p[6],0)/1000 or 0,price=prc,state=sN,seats=sn~=nil and mx(0,fl(sn))or nil,queue=Nm(p[10],0),faction=f,note=p[13]or"",quickRide=(rS=="open"and p[16]=="1"and wl~=nil and wl>=20),driverClass=wl and"WARLOCK"or"",driverLevel=wl or 0,readOnly=false})
 if acc and not isS and not Bl(rs,"driver")then
 local vn=sN=="open"and ch=="CHANNEL"and ON(p[19])and fl(ON(p[19]))
-if vn and vn>=1 and vn<=400 and not W.lk and vn~=W.sl and not Skp(SN(vn):lower())and not OS.IsChanBlocked()and not lDf and not cp then W.i,W.wi,W.rs,W.rx=vn,true,false,false;SW();JS(vn)elseif ch=="CHANNEL"then LL(cs)end
+if vn and vn>=1 and vn<=400 and not W.lk and vn~=W.sl and not Skp(SN(vn):lower())and not OS.IsChanBlocked()and not lDf and not cp then W.i,W.wi,W.rs,W.rx=vn,true,false,false;SW();if JS(vn)<=0 and W.ch then AE(W.ch,W.sl)end elseif ch=="CHANNEL"then LL(cs)end
 end
 elseif k=="X"then st.rx=st.rx+1;H.RemoveDriver(N.id,who)
 elseif k=="W"then
 local f,pl,rc=S(p[5],""):upper():sub(1,1),Sn(p[3]or"",32),ON(p[4]);if(f~="H"and f~="A")or mf==""or f~=mf or pl==""or not rc or rc<0 or rc>500000 or(not isS and Bl(rs,"rider"))then Drp();return end
-if ch=="CHANNEL"then TR(isS)end;if not isS then st.rx=st.rx+1 end
+if ch=="CHANNEL"then TR(isS);if not isS and OS.NoteChanAct then OS.NoteChanAct(N.id,cs,"r",K(rs))end end;if not isS then st.rx=st.rx+1 end
 elseif k=="Q"then
 local qf=S(p[3],""):upper():sub(1,1);if(qf~=""and(mf==""or qf~=mf))or(not isS and Bl(rs,"rider"))then Drp();return end
-if ch=="CHANNEL"then TR(isS);if not isS and not W.lk and cs~=""then local t=W.qp[cs]or{};W.qp[cs]=t;t[K(rs)]=1;local n=0;for _ in pr(t)do n=n+1 end;if n>=2 then LL(cs)end end end;st.rx=st.rx+1
+if not isS and OS.NotePeerVersion then OS.NotePeerVersion(p[4],K(rs))end
+if ch=="CHANNEL"then TR(isS);if not isS then if OS.NoteChanAct then OS.NoteChanAct(N.id,cs,"r",K(rs))end;if not W.lk and cs~=""then local t=W.qp[cs]or{};W.qp[cs]=t;t[K(rs)]=1;local n=0;for _ in pr(t)do n=n+1 end;if n>=2 then LL(cs)end end end end;st.rx=st.rx+1
 if Tm()or not Bc()or isS then return end
 if ch=="WHISPER"then
 if OS.Driver.NoteRiderAsk then OS.Driver.NoteRiderAsk()end;local wk,nt=K(who),Nw();for qk,qt in pr(wQA)do if nt-qt>=60 then wQA[qk]=nil end end
@@ -165,7 +168,7 @@ if wk~=""and nt-(wQA[wk]or-999)>=10 and nt-gWQ>=2 and SWh(rs,"D",ShF(OS.Driver.G
 elseif Nw()-lBc>=15 and not pQR then pQR=Af(0.5+math.random()*2.5,function()pQR=nil;if On()and Bc()and Nw()-lBc>=15 then N:BroadcastShift(OS.Driver.GetShift())end end)end
 elseif ch=="WHISPER"then
 local id=p[3];if tp(id)~="string"or#id~=6 or not id:find("^[A-Za-z]+$")then Drp();return end
-if k=="R"then st.rx=st.rx+1;H.OnIncomingRequest(N.id,{id=id,rider=who,rawRider=rs,dest=p[4]or"",price=Nm(p[5],0),note=p[6]or"",version=p[7]or"",isQuickRide=p[8]=="qr"})
+if k=="R"then st.rx=st.rx+1;if not isS and not Bl(rs,"rider")and OS.NotePeerVersion then OS.NotePeerVersion(p[7],K(rs))end;H.OnIncomingRequest(N.id,{id=id,rider=who,rawRider=rs,dest=p[4]or"",price=Nm(p[5],0),note=p[6]or"",version=p[7]or"",isQuickRide=p[8]=="qr"})
 elseif k=="A"then ER({kind="A",id=id,from=who,price=Prc(p[4]),eta=Nm(p[5],0)})
 elseif k=="N"then local r=Sn(p[4]or"",32);ER({kind="N",id=id,from=who,reason=r~=""and r or"busy"})
 elseif k=="C"then lQP[id]=nil;ER({kind="C",id=id,from=who})
@@ -174,7 +177,7 @@ elseif k=="S"then local p5,cr=p[5]and Cl(p[5])or"",{};for i=6,11 do if p[i]and p
 elseif k=="L"or k=="Y"then ER({kind=k,id=id,from=who})elseif k~="T"then Drp()end
 end
 end
-RE("CHAT_MSG_ADDON",function(_,pfx,m,d,s,_,_,lid,cn)if not Tm()and pfx==N.prefix then N.HandleMessage(m,d,s,OS.ResolveAddonChan(lid,cn))end end)
+RE("CHAT_MSG_ADDON",function(_,pfx,m,d,s,_,_,lid,cn)if not Tm()and S(pfx,"")==N.prefix then N.HandleMessage(m,d,s,OS.ResolveAddonChan(lid,cn))end end)
 local function RJ()if not Tm()and On()then CF();if not OS.IsChanBlocked()then if lDf then if LR()and not tLS then tLS=Af(2,function()tLS=nil;FL()end)end elseif pJ and TJ()>0 then OS.Emit("NETWORKS_CHANGED")end end end end
 RE("CHANNEL_PASSWORD_REQUEST",function(_,cn)local x=not Tm()and On()and FS(cn);if x then OS.HidePwd();rR,rT="CHANNEL_PASSWORD_REQUEST",Nw()+600;Adv(SN(x),x,true,true);OS.Emit("NETWORKS_CHANGED")end end)
 RE("CHAT_MSG_CHANNEL_NOTICE",function(_,nr,_,_,cS,_,_,_,_,cB)

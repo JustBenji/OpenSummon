@@ -116,6 +116,7 @@ function createLuaState(initOverridesLua = "") {
       reloaded = 0,
       loggedOut = 0,
       setBackdropCalls = 0,
+      setAlphaZeroCalls = 0,
       mapArtLayers = nil,
       mapArtTextures = nil,
       worldPosFn = nil,
@@ -439,22 +440,42 @@ function createLuaState(initOverridesLua = "") {
         _alpha = 1,
         _color = nil,
         _vertexColor = nil,
+        _desaturated = false,
+        _points = {},
+        _lastPoint = nil,
       }
       function t:SetTexture(path, ...) self._texture = path; MockState.textures[#MockState.textures + 1] = path end
       function t:SetColorTexture(...) self._color = { ... } end
       function t:SetVertexColor(...) self._vertexColor = { ... } end
+      function t:SetDesaturated(b) self._desaturated = b and true or false end
+      function t:IsDesaturated() return self._desaturated == true end
       function t:SetBlendMode(m) self._blend = m end
       function t:SetHorizTile() end
       function t:SetVertTile() end
       function t:SetTexCoord(...) self._texCoord = { ... } end
-      function t:SetAlpha(a) self._alpha = a end
+      function t:SetAlpha(a)
+        if a == 0 then MockState.setAlphaZeroCalls = (MockState.setAlphaZeroCalls or 0) + 1 end
+        self._alpha = a
+      end
+      function t:GetAlpha() return self._alpha end
       function t:SetSize(w, h) self._w, self._h = w, h end
       function t:SetWidth(w) self._w = w end
       function t:GetWidth() return self._w or 0 end
       function t:GetHeight() return self._h or 0 end
       function t:SetHeight(h) self._h = h end
-      function t:SetPoint(...) end
-      function t:ClearAllPoints() end
+      function t:SetPoint(a1, a2, a3, a4, a5)
+        self._lastPoint = { a1, a2, a3, a4, a5 }
+        self._points[#self._points + 1] = self._lastPoint
+      end
+      function t:GetPoint(idx)
+        local p = self._points[idx or 1]
+        if not p then return nil end
+        return p[1], p[2], p[3], p[4], p[5]
+      end
+      function t:ClearAllPoints()
+        self._points = {}
+        self._lastPoint = nil
+      end
       function t:Show() self._shown = true end
       function t:Hide() self._shown = false end
       function t:IsShown() return self._shown end
@@ -690,8 +711,27 @@ function createLuaState(initOverridesLua = "") {
       function w:SetBackdrop(bd) MockState.setBackdropCalls = MockState.setBackdropCalls + 1; self._backdrop = bd end
       function w:SetBackdropColor(...) self._bgColor = { ... } end
       function w:SetBackdropBorderColor(...) end
-      function w:SetAlpha(a) self._alpha = a end
+      function w:SetAlpha(a)
+        if a == 0 then MockState.setAlphaZeroCalls = (MockState.setAlphaZeroCalls or 0) + 1 end
+        self._alpha = a
+      end
       function w:GetAlpha() return self._alpha end
+      function w:GetParent() return self._parent end
+      function w:SetParent(newParent)
+        if self._parent == newParent then return end
+        if self._parent and self._parent._children then
+          for i = #self._parent._children, 1, -1 do
+            if self._parent._children[i] == self then
+              table.remove(self._parent._children, i)
+              break
+            end
+          end
+        end
+        self._parent = newParent
+        if newParent and newParent._children then
+          newParent._children[#newParent._children + 1] = self
+        end
+      end
       function w:SetText(t) self._text = tostring(t or "") end
       function w:GetText() return self._text end
       function w:SetAutoFocus(b) end
@@ -749,7 +789,12 @@ function createLuaState(initOverridesLua = "") {
         return (l + r) * 0.5, (b + t) * 0.5
       end
       function w:GetEffectiveScale() return 1 end
-      function w:CreateFontString() return NewMockWidget("FontString", nil, self) end
+      function w:CreateFontString(fsName, layer, fontObj)
+        local fs = NewMockWidget("FontString", fsName, self)
+        fs._layer = layer
+        fs._fontObj = fontObj
+        return fs
+      end
       function w:CreateTexture() return NewMockTexture() end
       if name then
         _G[name] = w
@@ -765,7 +810,8 @@ function createLuaState(initOverridesLua = "") {
     GameTooltip = NewMockWidget("GameTooltip", "GameTooltip")
     GameTooltip._lines = {}
     GameTooltip._owner = nil
-    function GameTooltip:SetOwner(owner) self._owner = owner; self._lines = {} end
+    GameTooltip._anchor = nil
+    function GameTooltip:SetOwner(owner, anchor) self._owner = owner; self._anchor = anchor; self._lines = {} end
     function GameTooltip:IsOwned(owner) return self._owner == owner and self:IsShown() end
     function GameTooltip:AddLine(txt) self._lines[#self._lines + 1] = tostring(txt or "") end
     local _origTipHide = GameTooltip.Hide
@@ -1998,8 +2044,8 @@ const suites = [
         end
         assert(qMsg ~= nil, "Bridge:Ping must emit channel Q~1~")
         local qp = OS.Split(qMsg, "~")
-        assert(qp[9] == OS.VERSION and type(qp[10]) == "string" and qp[10]:match("^[A-Za-z][A-Za-z][A-Za-z][A-Za-z]$") ~= nil,
-          "Channel Q must include OS.VERSION in f[7] and 4-char cold-ask token in f[8], got " .. tostring(qMsg))
+        assert(qp[9] == "2.6.5" and type(qp[10]) == "string" and qp[10]:match("^[A-Za-z][A-Za-z][A-Za-z][A-Za-z]$") ~= nil,
+          "Channel Q must include '2.6.5' in f[7] and 4-char cold-ask token in f[8], got " .. tostring(qMsg))
 
         MockState.sentAddon = {}
         wb.HandleMessage("Q~1~", "WHISPER", "WubRider")
@@ -3802,7 +3848,7 @@ const suites = [
         OS.MainWindow.Create()
 
         -- 1. Version bump & default ruleset == ""
-        assert(OS.VERSION == "0.4.3", "v0.4.3 OS.VERSION must be 0.4.3, got " .. tostring(OS.VERSION))
+        assert(OS.VERSION == "0.4.4", "v0.4.4 OS.VERSION must be 0.4.4, got " .. tostring(OS.VERSION))
         assert(OS.DEFAULTS.driver.ruleset == "", "OS.DEFAULTS.driver.ruleset must default to empty string, got " .. tostring(OS.DEFAULTS.driver.ruleset))
 
         -- 2. ERR_DECLINE_GROUP_S sends N~declined and removes queue entry
@@ -7145,6 +7191,7 @@ const suites = [
           assert(xOld >= 1 and dLive >= 1 and dNewN >= 1 and OS.Split(dNewM.msg, "~")[29] == "1", "Migration must send X on old #6 (" .. xOld .. "), fresh D on LIVE #1 (" .. dLive .. "), and copy D (f[27]=='1') on new #7 (" .. dNewN .. ")")
 
           -- Lowering shift price to 0 (< MP=10000): Wuber tears down Slot #2 with X + leaves it and sends X on LIVE; Wyft stays broadcasting at 0c
+          MockState.time = MockState.time + 2
           MockState.sentAddon = {}
           local whId = MockState.channels["WuberWheelH"]
           OS.Driver.SetPrice(0)
@@ -7280,11 +7327,11 @@ const suites = [
           -- FnJS prefers lowest joined usable slot (#1 WuberRideH over #2 WuberLiftH)
           assert(wb.ActiveChannelName() == "WuberRideH", "FnJS must pick lowest joined slot #1 WuberRideH over #2 WuberLiftH, got " .. tostring(wb.ActiveChannelName()))
 
-          -- Free shift (price=0 < MP=10000): Wuber does NOT join NEXT or suppress rider RecV; Wyft (MP=0) joins NEXT normally
+          -- Unlocked free shift (price=0 < MP=10000): unlocked Wuber does NOT join NEXT via BroadcastShift or suppress rider RecV; Wyft (MP=0) joins NEXT normally
           MockState.channels["WuberLiftH"] = nil; MockState.channelById[11] = nil
           OS.Driver.Open("Orgrimmar", 0, 3, "FreeGate")
           MockState.time = MockState.time + 5; OS.RunTickers()
-          assert(wb.ReachFacts().nextChannel == "", "Wuber must NOT join NEXT on <10000c shift")
+          assert(wb.ReachFacts().nextChannel == "", "Unlocked <10000c shift must NOT join NEXT via BroadcastShift")
           assert(wy.ReachFacts().nextChannel == "WyftLiftH", "Wyft (minPrice=0) must join NEXT on 0c shift")
           OS.Driver.Close()
 
@@ -7401,6 +7448,3494 @@ const suites = [
           assert(wb.ReachFacts().nextChannel == "WuberRoadH", "Post-loading unwedge must restore NEXT Slot #2 (WuberRoadH), got " .. tostring(wb.ReachFacts().nextChannel))
           OS.Driver.Close()
         `, "17q-5 reviewer regressions: FlSl non-persist, async shift-open 0 ghost D, LkLv preserves START_LOOK & loading unwedge");
+      });
+
+      // 17r. CH Channels modal, past-60s channel activity, external addon cross-check & already-joined Fix button regression
+      runSub("17r", () => {
+        const makeState = (pre = "") => createLuaState(`
+          MockState.realm = ""
+          MockState.normalizedRealm = ""
+          MockState.guid = "Player-6939-00001234"
+          MockState.channels = { General = 1, Trade = 2, Services = 4, SummonersUnion = 6, OpenSummonH = 7, WuberRideH = 8, WyftRideH = 9 }
+          MockState.channelById = { [1] = "General", [2] = "Trade", [4] = "Services", [6] = "SummonersUnion", [7] = "OpenSummonH", [8] = "WuberRideH", [9] = "WyftRideH" }
+          ${pre}
+        `);
+        const helper = `
+          local function MkD(dest, price, st, slot, rs, tag)
+            local f = {}
+            for i = 1, 35 do f[i] = "" end
+            f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[13], f[16] =
+              dest or "Orgrimmar", "1454", "452", "638", tostring(price ~= nil and price or 20000), "summon", st or "open", "1", "3", "H", "2.9.31", "0", "1"
+            f[27] = slot and tostring(slot) or ""
+            f[29] = rs or "A"
+            f[32] = tag or "A6939"
+            return "D~1~" .. table.concat(f, "~")
+          end
+          local function RightInsetOf(fs)
+            for i = 1, fs:GetNumPoints() do
+              local pt, _, relPt, x = fs:GetPoint(i)
+              if pt == "TOPRIGHT" and relPt == "TOPRIGHT" then return x end
+            end
+            return nil
+          end
+          local function RowsByAid(UI)
+            local map = {}
+            local rows = UI.panels and UI.panels.networks and UI.panels.networks.rows or {}
+            for i = 1, #rows do
+              if rows[i].aid then map[rows[i].aid] = rows[i] end
+            end
+            return map
+          end
+        `;
+
+        // 1) row.chBtn visibility & anchoring on non-stub vs stub rows; dynamic right insets (-188 / -128 / -88)
+        const L1 = makeState();
+        runLua(L1, helper + `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.Create()
+          UI.ShowTab("networks")
+          UI.RefreshNetworks()
+
+          local byId = RowsByAid(UI)
+          for _, aid in ipairs({"native", "wuber", "wyft", "sumunion", "chat"}) do
+            local r = byId[aid]
+            assert(r ~= nil and r:IsShown(), "Missing shown Networks row for " .. aid)
+            assert(r.chBtn:IsShown(), "row.chBtn must be visible on non-stub row " .. aid)
+            assert(r.chBtn.adapterId == aid, "row.chBtn.adapterId mismatch on " .. aid)
+            assert(r.chBtn.text:GetText() == "CH", "row.chBtn label must be CH on " .. aid)
+            local pt, rel, relPt, x, y = r.chBtn:GetPoint(1)
+            assert(pt == "RIGHT" and rel == r.toggleBtn and relPt == "LEFT" and x == -6 and y == 0,
+              "row.chBtn must anchor RIGHT->toggleBtn.LEFT (-6,0) on " .. aid)
+            local fpt, frel, frelPt, fx, fy = r.fixBtn:GetPoint(1)
+            assert(fpt == "RIGHT" and frel == r.chBtn and frelPt == "LEFT" and fx == -6 and fy == 0,
+              "row.fixBtn must anchor RIGHT->chBtn.LEFT (-6,0) on " .. aid)
+            assert(not r.fixBtn:IsShown(), "Joined/enabled non-stub row " .. aid .. " should have fixBtn hidden")
+            assert(r._lastRI == -128 and RightInsetOf(r.title) == -128 and RightInsetOf(r.meta) == -128,
+              "Non-stub row without Fix (" .. aid .. ") must use right inset -128, got " .. tostring(r._lastRI) .. "/" .. tostring(RightInsetOf(r.title)))
+          end
+
+          for _, sid in ipairs({"demondash", "oddjobs", "muber"}) do
+            local r = byId[sid]
+            assert(r ~= nil and r:IsShown(), "Missing shown stub row for " .. sid)
+            assert(not r.chBtn:IsShown() and r.chBtn.adapterId == nil, "row.chBtn must be hidden on stub row " .. sid)
+            assert(not r.fixBtn:IsShown(), "row.fixBtn must be hidden on stub row " .. sid)
+            assert(r._lastRI == -88 and RightInsetOf(r.title) == -88 and RightInsetOf(r.meta) == -88,
+              "Stub row (" .. sid .. ") must use right inset -88, got " .. tostring(r._lastRI) .. "/" .. tostring(RightInsetOf(r.title)))
+          end
+
+          -- Disabling sumunion surfaces Fix button -> right inset switches to -188; re-enabling restores -128
+          OS.AdapterHost.SetEnabled("sumunion", false)
+          UI.RefreshNetworks()
+          local suRow = byId["sumunion"]
+          assert(suRow.fixBtn:IsShown() and suRow.chBtn:IsShown(), "Disabled sumunion row must show both fixBtn and chBtn")
+          assert(suRow._lastRI == -188 and RightInsetOf(suRow.title) == -188 and RightInsetOf(suRow.meta) == -188,
+            "Non-stub row with Fix must use right inset -188, got " .. tostring(suRow._lastRI) .. "/" .. tostring(RightInsetOf(suRow.title)))
+          OS.AdapterHost.SetEnabled("sumunion", true)
+          UI.RefreshNetworks()
+          assert(not suRow.fixBtn:IsShown() and suRow._lastRI == -128 and RightInsetOf(suRow.meta) == -128,
+            "Re-enabled sumunion row must hide fixBtn and restore right inset -128")
+
+          -- Clicking row.chBtn opens OpenSummonChannelsModal for that adapter and second click toggles it closed
+          local wubRow = byId["wuber"]
+          wubRow.chBtn:GetScript("OnClick")(wubRow.chBtn)
+          assert(_G.OpenSummonChannelsModal ~= nil and UI.channelsModal == _G.OpenSummonChannelsModal, "OpenSummonChannelsModal must be created")
+          assert(UI.channelsModal:IsShown() and UI.channelsModal.adapterId == "wuber", "Clicking wuber chBtn must show modal for wuber")
+          wubRow.chBtn:GetScript("OnClick")(wubRow.chBtn)
+          assert(not UI.channelsModal:IsShown(), "Clicking same row chBtn again must hide modal")
+        `, "17r-1 row.chBtn visibility, anchoring & dynamic right insets (-188/-128/-88)");
+
+        // 2) OpenSummonChannelsModal: headers, refresh age, WoW slots + disabled count, Wuber/Wyft [LIVE]+[NEXT]/[Most Active], native/sumunion/chat [Active]
+        const L2 = makeState();
+        runLua(L2, helper + `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          local wb, wy = OS.AdapterHost.Get("wuber"), OS.AdapterHost.Get("wyft")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.Create()
+
+          -- Open driver shift so Wuber/Wyft get LIVE + NEXT fallback first
+          OS.Driver.Open("Orgrimmar", 25000, 3, "ModalTest")
+          -- Lock Wuber LIVE on WuberRideH via peer D
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Kargath", 20000, "open", 1), "CHANNEL", "Peer Live", "", "", 8, "8. WuberRideH")
+          MockState.time = MockState.time + 4.5
+          OS.RunTickers()
+          assert(wb.ReachFacts().locked == true and wb.ReachFacts().nextChannel == "WuberLiftH" and wb.ReachFacts().nextVoice == false,
+            "Expected Wuber LIVE locked + fallback NEXT WuberLiftH, got " .. tostring(wb.ReachFacts().nextChannel))
+          assert(wy.ReachFacts().nextChannel == "WyftLiftH" and wy.ReachFacts().nextVoice == false,
+            "Expected Wyft fallback NEXT WyftLiftH, got " .. tostring(wy.ReachFacts().nextChannel))
+
+          UI.ToggleChannelsModal("wuber")
+          local m = UI.channelsModal
+          assert(m:IsShown() and m.titleText:GetText():find("Wuber Bridge (WUBER) - Channels", 1, true),
+            "Wuber modal header mismatch: " .. tostring(m.titleText:GetText()))
+          local sub0 = m.subText:GetText()
+          assert(sub0:find("Updated just now", 1, true), "Expected 'Updated just now', got " .. sub0)
+          local stats0 = OS.GetChannelSlotStats()
+          assert(sub0:find("WoW slots:", 1, true) and sub0:find(stats0.count .. "/" .. stats0.cap, 1, true) and not sub0:find("disabled", 1, true),
+            "Expected WoW slots " .. stats0.count .. "/" .. stats0.cap .. " without disabled count, got " .. sub0)
+
+          -- Refresh age advances when RefreshChannelsModal(true) keeps lastRefreshAt; Refresh button resets age
+          MockState.time = MockState.time + 15
+          UI.RefreshChannelsModal(true)
+          assert(m.subText:GetText():find("Updated 15s ago", 1, true),
+            "Expected 'Updated 15s ago', got " .. tostring(m.subText:GetText()))
+          m.refreshBtn:GetScript("OnClick")(m.refreshBtn)
+          assert(m.subText:GetText():find("Updated just now", 1, true),
+            "Refresh button must reset age to 'Updated just now', got " .. tostring(m.subText:GetText()))
+
+          -- Disabled WoW slot appears in subtitle when > 0
+          MockState.channels["DisabledDummy"] = 19
+          MockState.channelById[19] = "DisabledDummy"
+          MockState.disabledChannels["DisabledDummy"] = true
+          UI.RefreshChannelsModal()
+          local statsDis = OS.GetChannelSlotStats()
+          local subDis = m.subText:GetText()
+          assert(subDis:find(statsDis.count .. "/" .. statsDis.cap, 1, true) and subDis:find("(1 disabled)", 1, true),
+            "Subtitle must show slot count and '(1 disabled)', got " .. subDis)
+          MockState.channels["DisabledDummy"] = nil; MockState.channelById[19] = nil; MockState.disabledChannels["DisabledDummy"] = nil
+
+          -- Wuber [LIVE] + [NEXT] cards + Wuber Ch button
+          assert(m.cards[1]:IsShown() and m.cards[1].role == "LIVE" and m.cards[1].head:GetText():find("[LIVE]", 1, true) and m.cards[1].head:GetText():find("WuberRideH", 1, true),
+            "Wuber card 1 must be [LIVE] WuberRideH, got " .. tostring(m.cards[1].head:GetText()))
+          assert(m.cards[1].slot:GetText():find("/8", 1, true) and m.cards[1].status:GetText():find("Live (locked)", 1, true),
+            "Wuber card 1 slot/status mismatch: " .. tostring(m.cards[1].slot:GetText()) .. " / " .. tostring(m.cards[1].status:GetText()))
+          assert(m.cards[2]:IsShown() and m.cards[2].role == "NEXT" and m.cards[2].head:GetText():find("[NEXT]", 1, true) and m.cards[2].head:GetText():find("WuberLiftH", 1, true),
+            "Wuber card 2 must be [NEXT] WuberLiftH, got " .. tostring(m.cards[2].head:GetText()))
+          assert(m.cards[2].status:GetText():find("Joined", 1, true), "Wuber [NEXT] card must show Joined")
+          assert(not m.cards[3]:IsShown(), "Wuber card 3 must be hidden when only LIVE+NEXT")
+          assert(m.extCard:IsShown() and m.extBtn:IsShown() and m.extBtn.text:GetText() == "Wuber Ch",
+            "Wuber modal must show extCard and 'Wuber Ch' button")
+
+          -- Voice-chosen Slot #2 upgrades card 2 to [Most Active] with 'Joined (voice)' on Wuber and Wyft
+          MockState.time = MockState.time + 5
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Kargath", 20000, "open", 6), "WHISPER", "Voice One")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Kargath", 20000, "open", 6), "WHISPER", "Voice Two")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Kargath", 20000, "open", 6), "WHISPER", "Voice Three")
+          assert(wb.ReachFacts().nextChannel == "WuberRouteH" and wb.ReachFacts().nextVoice == true)
+          UI.RefreshChannelsModal()
+          assert(m.cards[2]:IsShown() and m.cards[2].role == "Most Active" and m.cards[2].head:GetText():find("[Most Active]", 1, true) and m.cards[2].head:GetText():find("WuberRouteH", 1, true),
+            "Voice Slot #2 must show [Most Active] WuberRouteH, got " .. tostring(m.cards[2].head:GetText()))
+          assert(m.cards[2].status:GetText():find("Joined (voice)", 1, true),
+            "Voice Slot #2 status must show 'Joined (voice)', got " .. tostring(m.cards[2].status:GetText()))
+
+          -- Wyft modal: header, [LIVE] + [Most Active] + 'Wyft Ch'
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Kargath", 0, "open", 6), "CHANNEL", "Wyft V1", "", "", 9, "9. WyftRideH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Kargath", 0, "open", 6), "CHANNEL", "Wyft V2", "", "", 9, "9. WyftRideH")
+          assert(wy.ReachFacts().nextChannel == "WyftRouteH" and wy.ReachFacts().nextVoice == true)
+          UI.ToggleChannelsModal("wyft")
+          assert(m:IsShown() and m.titleText:GetText():find("Wyft Bridge (WYFT) - Channels", 1, true))
+          assert(m.cards[1].role == "LIVE" and m.cards[1].head:GetText():find("WyftRideH", 1, true))
+          assert(m.cards[2].role == "Most Active" and m.cards[2].head:GetText():find("[Most Active]", 1, true) and m.cards[2].head:GetText():find("WyftRouteH", 1, true))
+          assert(m.extCard:IsShown() and m.extBtn:IsShown() and m.extBtn.text:GetText() == "Wyft Ch",
+            "Wyft modal must show 'Wyft Ch' button")
+
+          -- native / sumunion / chat single [Active] card (extCard/extBtn hidden)
+          UI.ToggleChannelsModal("native")
+          assert(m:IsShown() and m.titleText:GetText():find("OpenSummons (OPENSUM) - Channels", 1, true))
+          assert(m.cards[1]:IsShown() and m.cards[1].role == "Active" and m.cards[1].head:GetText():find("[Active]", 1, true) and m.cards[1].head:GetText():find("OpenSummonH", 1, true))
+          assert(m.cards[1].slot:GetText():find("/7", 1, true) and m.cards[1].status:GetText():find("Joined", 1, true))
+          assert(not m.cards[2]:IsShown() and not m.cards[3]:IsShown() and not m.extCard:IsShown() and not m.extBtn:IsShown(),
+            "native modal must show 1 [Active] card and hide extCard/extBtn")
+
+          UI.ToggleChannelsModal("sumunion")
+          assert(m:IsShown() and m.titleText:GetText():find("Summoners Union (SUMUNION) - Channels", 1, true))
+          assert(m.cards[1]:IsShown() and m.cards[1].role == "Active" and m.cards[1].head:GetText():find("[Active]", 1, true) and m.cards[1].head:GetText():find("SummonersUnion", 1, true))
+          assert(m.cards[1].slot:GetText():find("/6", 1, true) and not m.cards[2]:IsShown() and not m.extCard:IsShown())
+
+          UI.ToggleChannelsModal("chat")
+          assert(m:IsShown() and m.titleText:GetText():find("Public Chat (/Services) - Channels", 1, true))
+          assert(m.cards[1]:IsShown() and m.cards[1].role == "Active" and m.cards[1].head:GetText():find("[Active]", 1, true) and m.cards[1].head:GetText():find("Services", 1, true))
+          assert(m.cards[1].slot:GetText():find("/4", 1, true) and m.cards[1].act:GetText():find("0 WTS", 1, true) and m.cards[1].act:GetText():find("0 WTB", 1, true))
+          assert(not m.cards[2]:IsShown() and not m.extCard:IsShown())
+
+          -- Close button hides modal
+          m.closeBtn:GetScript("OnClick")(m.closeBtn)
+          assert(not m:IsShown(), "closeBtn must hide OpenSummonChannelsModal")
+          OS.Driver.Close()
+        `, "17r-2 OpenSummonChannelsModal headers, refresh age, slots/disabled, LIVE/NEXT/Most Active & Active cards");
+
+        // 3) Past-60s activity (OS.NoteChanAct / OS.GetChanAct): drv/rdr, chat WTS/WTB, self-echo rejection, 60s expiry, 120-key oldest-entry eviction & secret guards
+        const L3 = makeState();
+        runLua(L3, helper + `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.Create()
+
+          -- Unseen channel returns zeroes and nil age
+          local a0 = OS.GetChanAct("wuber", "WuberRideH", 60)
+          assert(a0.drv == 0 and a0.rdr == 0 and a0.lastAt == 0 and a0.age == nil, "Unseen channel must have 0 activity")
+
+          -- Channel prefix stripping, dedupe by key, drv/rdr counting, invalid role ignored
+          OS.NoteChanAct("wuber", "8. WuberRideH", "d", "Alpha Lock")
+          OS.NoteChanAct("wuber", "WuberRideH", "d", "Alpha Lock")
+          OS.NoteChanAct("wuber", "WuberRideH", "d", "Beta Lock")
+          OS.NoteChanAct("wuber", "WuberRideH", "r", "Rider One")
+          OS.NoteChanAct("wuber", "WuberRideH", "x", "Invalid Role")
+          -- Self-echo rejection (plain and realm-suffixed)
+          OS.NoteChanAct("wuber", "WuberRideH", "d", "Test Warlock")
+          OS.NoteChanAct("wuber", "WuberRideH", "r", "Test Warlock-EU-PvE")
+          local a1 = OS.GetChanAct("wuber", "WuberRideH", 60)
+          assert(a1.drv == 2 and a1.rdr == 1 and a1.age == 0,
+            "Expected drv=2 rdr=1 age=0 after dedupe & self rejection, got drv=" .. a1.drv .. " rdr=" .. a1.rdr .. " age=" .. tostring(a1.age))
+
+          -- Real adapter traffic paths: Native (D + Q), SumUnion (on + req), PublicChat (WTS + WTB) + self-echo rejected
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "D~1~Orgrimmar~1454~452~638~20000~open~3~0~H~0.4.3~~~EU-PvE~~WL:60~A6939~1", "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "D~1~Orgrimmar~1454~452~638~20000~open~3~0~H~0.4.3~~~EU-PvE~~WL:60~A6939~1", "CHANNEL", "Native Drv", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.3", "CHANNEL", "Native Rdr", "", "", 7, "7. OpenSummonH")
+          local naAct = OS.GetChanAct("native", "OpenSummonH", 60)
+          assert(naAct.drv == 1 and naAct.rdr == 1, "Native channel activity must count 1 drv / 1 rdr and reject self, got " .. naAct.drv .. "/" .. naAct.rdr)
+
+          OS.Driver.Open("Orgrimmar", 25000, 3, "SuAct")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~20000~60~Orgrimmar~ready", "CHANNEL", "Test Warlock", "", "", 6, "6. SummonersUnion")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~20000~60~Orgrimmar~ready", "CHANNEL", "Union Drv", "", "", 6, "6. SummonersUnion")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~req~Durotar", "WHISPER", "Union Rdr")
+          local suAct = OS.GetChanAct("sumunion", "SummonersUnion", 60)
+          assert(suAct.drv == 1 and suAct.rdr == 1, "SumUnion activity must count 1 drv / 1 rdr and reject self, got " .. suAct.drv .. "/" .. suAct.rdr)
+          OS.Driver.Close()
+
+          -- PublicChat WTS/WTB counts & modal WTS/WTB formatting + self-echo rejected
+          OS.FireWowEvent("CHAT_MSG_CHANNEL", "WTS summon to Kargath 1g", "Test Warlock", "", "4. Services")
+          OS.FireWowEvent("CHAT_MSG_CHANNEL", "WTS summon to Kargath 1g", "Seller One", "", "4. Services")
+          OS.FireWowEvent("CHAT_MSG_CHANNEL", "WTS summon to Orgrimmar 2g", "Seller Two", "", "4. Services")
+          OS.FireWowEvent("CHAT_MSG_CHANNEL", "WTB summon to Kargath", "Buyer One", "", "4. Services")
+          local chAct = OS.GetChanAct("chat", "Services", 60)
+          assert(chAct.drv == 2 and chAct.rdr == 1, "Chat Services must count 2 WTS (drv) and 1 WTB (rdr), got " .. chAct.drv .. "/" .. chAct.rdr)
+          UI.ToggleChannelsModal("chat")
+          assert(UI.channelsModal.cards[1].act:GetText():find("2 WTS", 1, true) and UI.channelsModal.cards[1].act:GetText():find("1 WTB", 1, true),
+            "Chat modal card must render '2 WTS' and '1 WTB', got " .. tostring(UI.channelsModal.cards[1].act:GetText()))
+          UI.channelsModal:Hide()
+
+          -- 60s window expiry: partial at +61s, full at +91s (preserving lastAt/age)
+          MockState.time = 1500
+          OS.NoteChanAct("wuber", "WuberTripH", "d", "Old Drv")
+          MockState.time = 1530
+          OS.NoteChanAct("wuber", "WuberTripH", "d", "New Drv")
+          OS.NoteChanAct("wuber", "WuberTripH", "r", "New Rdr")
+          MockState.time = 1550
+          local wMid = OS.GetChanAct("wuber", "WuberTripH", 60)
+          assert(wMid.drv == 2 and wMid.rdr == 1 and wMid.age == 20, "At +50s both entries must be inside 60s window")
+          MockState.time = 1561
+          local wPart = OS.GetChanAct("wuber", "WuberTripH", 60)
+          assert(wPart.drv == 1 and wPart.rdr == 1 and wPart.age == 31, "At +61s Old Drv must expire leaving New Drv")
+          MockState.time = 1591
+          local wExp = OS.GetChanAct("wuber", "WuberTripH", 60)
+          assert(wExp.drv == 0 and wExp.rdr == 0 and wExp.lastAt == 1530 and wExp.age == 61,
+            "At +91s all entries must expire while preserving lastAt=1530 age=61, got drv=" .. wExp.drv .. " age=" .. tostring(wExp.age))
+
+          -- 120-key oldest-entry eviction: 1 entry at t=2000 + 119 entries at t=2040 -> 30s window sees 119; 121st at t=2040 evicts t=2000 oldest -> 60s=120 and 30s=120
+          MockState.time = 2000
+          OS.NoteChanAct("wuber", "WuberEvictH", "d", "EvDrv1")
+          MockState.time = 2040
+          for i = 2, 120 do
+            OS.NoteChanAct("wuber", "WuberEvictH", "d", "EvDrv" .. i)
+          end
+          assert(OS.GetChanAct("wuber", "WuberEvictH", 60).drv == 120, "Must retain 120 distinct keys")
+          assert(OS.GetChanAct("wuber", "WuberEvictH", 30).drv == 119, "Before eviction, t=2000 entry must sit outside 30s window (119/120)")
+          OS.NoteChanAct("wuber", "WuberEvictH", "d", "EvDrv121")
+          assert(OS.GetChanAct("wuber", "WuberEvictH", 60).drv == 120, "121st key must keep bucket capped at 120")
+          assert(OS.GetChanAct("wuber", "WuberEvictH", 30).drv == 120, "121st key must evict oldest t=2000 entry so all 120 remaining keys are at t=2040")
+
+          -- Secret-value guards on NoteChanAct & GetChanAct
+          local secA, secC, secR, secK, secU = "sec_aid", "sec_chan", "sec_role", "sec_key", "sec_win"
+          MockState.secretSet[secA] = true
+          MockState.secretSet[secC] = true
+          MockState.secretSet[secR] = true
+          MockState.secretSet[secK] = true
+          MockState.secretSet[secU] = true
+          OS.NoteChanAct(secA, "WuberSecH", "d", "Good Drv")
+          OS.NoteChanAct("wuber", secC, "d", "Good Drv")
+          OS.NoteChanAct("wuber", "WuberSecH", secR, "Good Drv")
+          OS.NoteChanAct("wuber", "WuberSecH", "d", secK)
+          local secRes0 = OS.GetChanAct("wuber", "WuberSecH", 60)
+          assert(secRes0.drv == 0 and secRes0.rdr == 0, "Secret arguments must never record channel activity")
+          local secRes1 = OS.GetChanAct(secA, "WuberEvictH", 60)
+          local secRes2 = OS.GetChanAct("wuber", secC, 60)
+          local secRes3 = OS.GetChanAct("wuber", "WuberEvictH", secU)
+          assert(secRes1.drv == 0 and secRes2.drv == 0 and secRes3.drv == 120,
+            "Secret adapter/channel must return empty activity and secret window must safely fall back to 60s")
+        `, "17r-3 OS.NoteChanAct/GetChanAct counts, WTS/WTB, self rejection, 60s expiry, 120-key oldest eviction & secrets");
+
+        // 4) Auto-refresh ONLY when modal :IsShown() (NETWORKS_CHANGED / DRIVERS_CHANGED), zero post-build SetBackdrop calls, zero OnUpdate loop
+        const L4 = makeState();
+        runLua(L4, helper + `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.Create()
+
+          UI.ToggleChannelsModal("wuber")
+          local m = UI.channelsModal
+          assert(m:IsShown())
+          local bdAfterBuild = MockState.setBackdropCalls
+
+          local refreshCalls = 0
+          local origRefresh = UI.RefreshChannelsModal
+          UI.RefreshChannelsModal = function(...)
+            refreshCalls = refreshCalls + 1
+            return origRefresh(...)
+          end
+
+          -- While shown: NETWORKS_CHANGED and DRIVERS_CHANGED both trigger auto-refresh
+          OS.Emit("NETWORKS_CHANGED")
+          assert(refreshCalls == 1, "Shown modal must auto-refresh on NETWORKS_CHANGED, got " .. refreshCalls)
+          OS.NoteChanAct("wuber", "WuberRideH", "d", "Live Watcher")
+          OS.Emit("DRIVERS_CHANGED")
+          assert(refreshCalls == 2, "Shown modal must auto-refresh on DRIVERS_CHANGED, got " .. refreshCalls)
+          assert(m.cards[1].act:GetText():find("1 drv", 1, true), "Auto-refresh on DRIVERS_CHANGED must update card activity text")
+
+          -- 5s ticker refreshes while shown
+          MockState.time = MockState.time + 6
+          OS.RunTickers()
+          assert(refreshCalls >= 3, "5s ticker must refresh shown modal")
+
+          -- While hidden: NETWORKS_CHANGED, DRIVERS_CHANGED and tickers must NOT refresh modal
+          m:Hide()
+          refreshCalls = 0
+          OS.Emit("NETWORKS_CHANGED")
+          OS.Emit("DRIVERS_CHANGED")
+          MockState.time = MockState.time + 12
+          OS.RunTickers()
+          assert(refreshCalls == 0, "Hidden modal must NEVER auto-refresh on events/tickers, got " .. refreshCalls)
+
+          -- Switch across all 5 adapters, refresh, click extBtn, toggle show/hide: ZERO post-build SetBackdrop calls
+          for _, aid in ipairs({"wuber", "wyft", "native", "sumunion", "chat", "wuber"}) do
+            UI.ToggleChannelsModal(aid)
+            UI.RefreshChannelsModal()
+          end
+          m.refreshBtn:GetScript("OnClick")(m.refreshBtn)
+          m.extBtn:GetScript("OnClick")(m.extBtn)
+          OS.Emit("NETWORKS_CHANGED")
+          OS.Emit("DRIVERS_CHANGED")
+          MockState.time = MockState.time + 6
+          OS.RunTickers()
+          assert(MockState.setBackdropCalls == bdAfterBuild,
+            "OpenSummonChannelsModal must make 0 post-build SetBackdrop calls, delta=" .. tostring(MockState.setBackdropCalls - bdAfterBuild))
+
+          -- Zero OnUpdate scripts anywhere inside OpenSummonChannelsModal subtree
+          local function AssertNoOnUpdate(w, path)
+            assert(w:GetScript("OnUpdate") == nil, "Found forbidden OnUpdate script on " .. path)
+            for i = 1, #(w._children or {}) do
+              AssertNoOnUpdate(w._children[i], path .. ".child" .. i)
+            end
+          end
+          AssertNoOnUpdate(m, "OpenSummonChannelsModal")
+          UI.RefreshChannelsModal = origRefresh
+        `, "17r-4 auto-refresh only while :IsShown(), zero post-build SetBackdrop & zero OnUpdate");
+
+        // 5) Wuber Ch / Wyft Ch cross-check (OS.ReadExternalAddonChannel): mocked ChannelStatus + string speaking, WuberHelperData hint, secrets & 1-line OS.Print
+        const L5 = makeState(`
+          MockState.channels["WuberRouteH"] = 11
+          MockState.channelById[11] = "WuberRouteH"
+          MockState.channels["WyftLiftH"] = 12
+          MockState.channelById[12] = "WyftLiftH"
+        `);
+        runLua(L5, helper + `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.Create()
+
+          -- Unsupported adapter & unloaded defaults
+          local rNat = OS.ReadExternalAddonChannel("native")
+          assert(rNat.loaded == false and rNat.hint == "No cross-check")
+          Wuber, Wyft, WuberHelperData = nil, nil, nil
+          local rUnl = OS.ReadExternalAddonChannel("wuber")
+          assert(rUnl.loaded == false and rUnl.name == "Wuber" and rUnl.hint == "Wuber not loaded")
+          local rWyUnl = OS.ReadExternalAddonChannel("wyft")
+          assert(rWyUnl.loaded == false and rWyUnl.name == "Wyft" and rWyUnl.hint == "Wyft not loaded")
+
+          -- Unloaded + WuberHelperData hint + 1-line OS.Print via Wuber Ch button
+          WuberHelperData = { channels = {} }
+          local rHlp = OS.ReadExternalAddonChannel("wuber")
+          assert(rHlp.loaded == false and rHlp.name == "Wuber" and rHlp.hint == "Wuber not loaded (WuberHelperData)",
+            "Expected WuberHelperData hint, got " .. tostring(rHlp.hint))
+          UI.ToggleChannelsModal("wuber")
+          local m = UI.channelsModal
+          MockState.prints = {}
+          m.extBtn:GetScript("OnClick")(m.extBtn)
+          assert(#MockState.prints == 1 and not MockState.prints[1]:find("\\n", 1, true) and MockState.prints[1]:find("Wuber not loaded (WuberHelperData).", 1, true),
+            "Wuber Ch button must emit 1-line OS.Print summary for WuberHelperData hint, got " .. tostring(MockState.prints[1]))
+          assert(m.extText:GetText():find("Wuber not loaded (WuberHelperData)", 1, true))
+
+          -- Loaded via C_AddOns.IsAddOnLoaded with no global table
+          C_AddOns = { IsAddOnLoaded = function(n) return n == "Wuber" end }
+          local rNoApi = OS.ReadExternalAddonChannel("wuber")
+          assert(rNoApi.loaded == true and rNoApi.hint == "Wuber loaded (no API)", "Expected 'Wuber loaded (no API)', got " .. tostring(rNoApi.hint))
+          C_AddOns = nil
+
+          -- Mocked Wuber.ChannelStatus() with upstream string speaking="WuberRouteH" (channel derived from speaking & speaking==true)
+          Wuber = {
+            ChannelStatus = function()
+              return { speaking = "WuberRouteH", index = 6, joined = true }
+            end
+          }
+          local rLive = OS.ReadExternalAddonChannel("wuber")
+          assert(rLive.loaded == true and rLive.name == "Wuber" and rLive.channel == "WuberRouteH" and rLive.slot == 6 and rLive.chatNum == 11 and rLive.joined == true and rLive.speaking == true and rLive.hint == nil,
+            "Upstream string speaking must resolve channel='WuberRouteH', chatNum=11, slot=6, speaking=true")
+          MockState.prints = {}
+          m.extBtn:GetScript("OnClick")(m.extBtn)
+          assert(#MockState.prints == 1 and not MockState.prints[1]:find("\\n", 1, true), "Must print exactly 1 line")
+          assert(MockState.prints[1]:find("Wuber channel: WuberRouteH (/11) #6 · speaking.", 1, true),
+            "Unexpected Wuber Ch print line: " .. tostring(MockState.prints[1]))
+          assert(m.extText:GetText():find("WuberRouteH (/11) #6 · speaking", 1, true),
+            "Unexpected m.extText: " .. tostring(m.extText:GetText()))
+
+          -- Mocked Wyft.ChannelStatus() + Wyft Ch button
+          Wyft = {
+            ChannelStatus = function()
+              return { live = "WyftLiftH", slot = 2, chatNum = 12, joined = true, speaking = true, paused = true }
+            end
+          }
+          local rWy = OS.ReadExternalAddonChannel("wyft")
+          assert(rWy.loaded == true and rWy.name == "Wyft" and rWy.channel == "WyftLiftH" and rWy.slot == 2 and rWy.chatNum == 12 and rWy.joined == true and rWy.speaking == true and rWy.hint == "Paused")
+          UI.ToggleChannelsModal("wyft")
+          assert(m.extBtn.text:GetText() == "Wyft Ch")
+          MockState.prints = {}
+          m.extBtn:GetScript("OnClick")(m.extBtn)
+          assert(#MockState.prints == 1 and not MockState.prints[1]:find("\\n", 1, true) and MockState.prints[1]:find("Wyft channel: WyftLiftH (/12) #2 · speaking · Paused.", 1, true),
+            "Unexpected Wyft Ch print line: " .. tostring(MockState.prints[1]))
+
+          -- Secret-value guards on ReadExternalAddonChannel & modal click
+          local secId, secLive, secSpk, secIdx, secNum, secJnd, secPau = "sec_id", "sec_live", "sec_spk", "sec_idx", "sec_num", "sec_jnd", "sec_pau"
+          for _, v in ipairs({secId, secLive, secSpk, secIdx, secNum, secJnd, secPau}) do MockState.secretSet[v] = true end
+          local rSecId = OS.ReadExternalAddonChannel(secId)
+          assert(rSecId.loaded == false and rSecId.hint == "No cross-check", "Secret id must fail closed")
+          Wuber = {
+            ChannelStatus = function()
+              return { live = secLive, speaking = secSpk, index = secIdx, chatNum = secNum, joined = secJnd, paused = secPau }
+            end
+          }
+          local rSecFields = OS.ReadExternalAddonChannel("wuber")
+          assert(rSecFields.loaded == true and rSecFields.channel == nil and rSecFields.slot == nil and rSecFields.chatNum == nil and rSecFields.speaking == nil and rSecFields.hint == "Wuber loaded (no channel)",
+            "Secret ChannelStatus fields must be safely ignored")
+          UI.ToggleChannelsModal("wuber")
+          MockState.prints = {}
+          m.extBtn:GetScript("OnClick")(m.extBtn)
+          assert(#MockState.prints == 1 and MockState.prints[1]:find("Wuber loaded (no channel).", 1, true),
+            "Secret ChannelStatus click must emit clean 1-line summary, got " .. tostring(MockState.prints[1]))
+          -- Secret global table itself
+          local secTbl = { ChannelStatus = function() return { live = "WuberRideH" } end }
+          MockState.secretSet[secTbl] = true
+          Wuber = secTbl
+          local rSecTbl = OS.ReadExternalAddonChannel("wuber")
+          assert(rSecTbl.loaded == false, "Secret _G.Wuber table must be ignored safely")
+          Wuber, Wyft, WuberHelperData = nil, nil, nil
+        `, "17r-5 OS.ReadExternalAddonChannel, Wuber/Wyft Ch button, upstream string speaking, WuberHelperData & secrets");
+
+        // 6) Already-joined / Wuber co-residency Fix button regression (Wuber loaded + player already in WuberRouteH, plus sumunion already-joined guard)
+        const L6 = createLuaState(`
+          C_AddOns = { IsAddOnLoaded = function(n) return n == "Wuber" end }
+          function IsAddOnLoaded(n) return n == "Wuber" end
+          MockState.realm = ""
+          MockState.normalizedRealm = ""
+          MockState.guid = "Player-6939-00001234"
+          MockState.channels = { General = 1, Trade = 2, Services = 4, SummonersUnion = 6, OpenSummonH = 7, WuberRouteH = 11, WyftRideH = 9 }
+          MockState.channelById = { [1] = "General", [2] = "Trade", [4] = "Services", [6] = "SummonersUnion", [7] = "OpenSummonH", [11] = "WuberRouteH", [9] = "WyftRideH" }
+        `);
+        runLua(L6, helper + `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          local wb = OS.AdapterHost.Get("wuber")
+          local su = OS.AdapterHost.Get("sumunion")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.Create()
+          UI.ShowTab("networks")
+          UI.RefreshNetworks()
+
+          local rf = wb.ReachFacts()
+          assert(rf.wuberConflict == true and rf.addonConflict == true, "Wuber loaded must set wuberConflict=true")
+          assert(rf.channel == "WuberRouteH", "ActiveChannelName must detect already-joined WuberRouteH, got " .. tostring(rf.channel))
+          assert(rf.joined == true, "ReachFacts().joined must be true when already in WuberRouteH")
+          assert(wb.NeedsManualJoin() == false, "wb.NeedsManualJoin() must be false when Wuber loaded & joined WuberRouteH")
+          assert(rf.needsManualJoin == false, "wb.ReachFacts().needsManualJoin must be false when Wuber loaded & joined WuberRouteH")
+
+          local byId = RowsByAid(UI)
+          local wubRow = byId["wuber"]
+          local metaTxt = wubRow.meta:GetText()
+          assert(metaTxt:find("Ch: WuberRouteH", 1, true), "Networks wuber row must show 'Ch: WuberRouteH', got " .. tostring(metaTxt))
+          assert(not metaTxt:find("Fix: /join WuberRouteH", 1, true), "Networks wuber row must NOT show 'Fix: /join WuberRouteH', got " .. tostring(metaTxt))
+          assert(wubRow.fixBtn:IsShown() == false, "Networks wuber row.fixBtn must be hidden when already in WuberRouteH")
+          assert(wubRow.chBtn:IsShown() == true and wubRow._lastRI == -128, "Networks wuber row must keep chBtn shown and inset -128")
+
+          -- Channels modal in co-residency shows [LIVE] WuberRouteH (/11) with Addon conflict (not Manual /join needed)
+          UI.ToggleChannelsModal("wuber")
+          local m = UI.channelsModal
+          assert(m.cards[1].head:GetText():find("WuberRouteH", 1, true) and m.cards[1].slot:GetText():find("/11", 1, true))
+          assert(m.cards[1].status:GetText():find("Addon conflict", 1, true) and not m.cards[1].status:GetText():find("Manual /join", 1, true),
+            "Co-resident joined modal card must show Addon conflict, got " .. tostring(m.cards[1].status:GetText()))
+          m:Hide()
+
+          -- Non-conflict already-joined guard in UI.RefreshNetworks / bX: manual YOU_LEFT sets man=true, then channel present in MockState.channels suppresses Fix button & shows Ch: SummonersUnion
+          MockState.channels["SummonersUnion"] = nil; MockState.channelById[6] = nil
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_LEFT", "", "", "6. SummonersUnion", "", "", 0, 6, "SummonersUnion")
+          UI.RefreshNetworks()
+          local suRow = byId["sumunion"]
+          assert(su.NeedsManualJoin() == true and suRow.fixBtn:IsShown() == true and suRow.meta:GetText():find("Fix: /join SummonersUnion", 1, true),
+            "After manual YOU_LEFT while unjoined, sumunion must show Fix: /join SummonersUnion and fixBtn")
+          MockState.channels["SummonersUnion"] = 6; MockState.channelById[6] = "SummonersUnion"
+          UI.RefreshNetworks()
+          assert(suRow.meta:GetText():find("Ch: SummonersUnion", 1, true) and not suRow.meta:GetText():find("Fix: /join", 1, true),
+            "Already-joined SummonersUnion must show 'Ch: SummonersUnion' even before YOU_JOINED, got " .. tostring(suRow.meta:GetText()))
+          assert(suRow.fixBtn:IsShown() == false and suRow._lastRI == -128,
+            "Already-joined SummonersUnion must hide fixBtn and use inset -128")
+        `, "17r-6 already-joined / Wuber co-residency Fix button regression");
+      });
+
+      // 17s. Track A: Z/M/I decode, 2.6.5 cold & rotating 45s table Q, PumpWD reschedule/caps/keepAlive, passive rider Slot #2, S.nx cold Q & Wyft parity
+      runSub("17s", () => {
+        const makeState = (pre = "") => createLuaState(`
+          MockState.realm = ""
+          MockState.normalizedRealm = ""
+          MockState.guid = "Player-6939-00001234"
+          MockState.channels = { General = 1, Trade = 2, Services = 4, SummonersUnion = 6, OpenSummonH = 7, WuberRideH = 8, WyftRideH = 9 }
+          MockState.channelById = { [1] = "General", [2] = "Trade", [4] = "Services", [6] = "SummonersUnion", [7] = "OpenSummonH", [8] = "WuberRideH", [9] = "WyftRideH" }
+          ${pre}
+        `);
+        const helper = `
+          local function MkD(dest, price, st, slot, ver, f35)
+            local f = {}
+            for i = 1, 35 do f[i] = "" end
+            f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[13], f[16] =
+              dest or "Orgrimmar", "1454", "452", "638", tostring(price ~= nil and price or 20000), "summon", st or "open", "1", "3", "H", ver or "2.9.31", "0", "1"
+            f[27] = slot and tostring(slot) or ""
+            f[29] = "A"
+            f[32] = "A6939"
+            if f35 then f[35] = f35 end
+            return "D~1~" .. table.concat(f, "~")
+          end
+          local function CntSent(pfx, ct, tgtSub, kindPfx)
+            local n, last = 0, nil
+            for i = 1, #MockState.sentAddon do
+              local m = MockState.sentAddon[i]
+              local okT = true
+              if tgtSub then
+                local nm = type(m.target) == "number" and MockState.channelById[m.target] or tostring(m.target or "")
+                okT = nm:lower() == tgtSub:lower()
+              end
+              if m.prefix == pfx and (not ct or m.chatType == ct) and okT and (not kindPfx or m.msg:sub(1, #kindPfx) == kindPfx) then
+                n = n + 1; last = m
+              end
+            end
+            return n, last
+          end
+          local function WhisperQTargets()
+            local set, list = {}, {}
+            for i = 1, #MockState.sentAddon do
+              local m = MockState.sentAddon[i]
+              if m.prefix == "WUBER" and m.chatType == "WHISPER" and m.msg:sub(1, 4) == "Q~1~" then
+                local t = tostring(m.target or "")
+                set[t:lower()] = (set[t:lower()] or 0) + 1
+                list[#list + 1] = { target = t, msg = m.msg }
+              end
+            end
+            return set, list
+          end
+        `;
+
+        // 1) 17s-1: Z / M / I decoding
+        const L1 = makeState();
+        runLua(L1, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          assert(wb.ActiveChannelName() == "WuberRideH")
+
+          -- M plain list (f[5..10]), g skipped, bad tail/overlength/self skipped, f[1] MUST NOT call M.rv!
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER",
+            "M~1~6~f~Orgrimmar;Kargath~@abcd~MOpenOne:o:20000:5:1~MBusyTwo:b:30000:12:0:3~MPauseThree:p:10000:1:1:12~MGoneSkip:g:20000:2:0~MBadTail:o:20000:5:1:123~Test Warlock:o:20000:5:1",
+            "WHISPER", "MPeer1")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "M~1~6~c~Orgrimmar~~MExtraFour:o:15000:1:0", "WHISPER", "MPeer2")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "M~1~6~s~#OG~#XX~MExtraFive:o:15000:1:1:2~" .. string.rep("Q", 92) .. ":o:20000:5:1", "WHISPER", "MPeer3")
+          assert(wb.ActiveChannelName() == "WuberRideH", "M f[1] must NEVER feed M.rv or switch slot, got " .. tostring(wb.ActiveChannelName()))
+          for i = 1, 8 do MockState.time = MockState.time + 1.1; OS.RunTickers() end
+          local mSet = WhisperQTargets()
+          for _, nm in ipairs({"mopenone", "mbusytwo", "mpausethree", "mextrafour", "mextrafive"}) do
+            assert(mSet[nm] == 1, "M plain list must decode & whisper " .. nm)
+          end
+          for _, bad in ipairs({"mgoneskip", "mbadtail", "test warlock", string.rep("q", 92)}) do
+            assert(mSet[bad] == nil, "M plain list must skip " .. bad)
+          end
+
+          -- M malformed drops: #f-4>6 (7 rows), invalid f[2], #f[3]>60
+          local dm0 = wb:Stats().dropped
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "M~1~1~f~Orgrimmar~~A1:o:1:1:0~A2:o:1:1:0~A3:o:1:1:0~A4:o:1:1:0~A5:o:1:1:0~A6:o:1:1:0~A7:o:1:1:0", "WHISPER", "MBad1")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "M~1~1~d~Orgrimmar~~A1:o:1:1:0", "WHISPER", "MBad2")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "M~1~1~f~" .. string.rep("P", 61) .. "~~A1:o:1:1:0", "WHISPER", "MBad3")
+          assert(wb:Stats().dropped == dm0 + 3, "Malformed M messages (#f-4>6, bad f[2], #f[3]>60) must increment dropped by 3, got " .. tostring(wb:Stats().dropped - dm0))
+
+          -- Z packed base-62 rows (f[5..16]), st==3 gone skipped, f[1] numeric slot -> M.rv (0 / "" / 401 valid without vote)
+          MockState.time = MockState.time + 65; OS.RunTickers()
+          MockState.sentAddon = {}
+          local rxZ0, drZ0 = wb:Stats().rx, wb:Stats().dropped
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~f~Orgrimmar~~01AAZZeroFlag", "WHISPER", "ZFlag0")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~~c~Orgrimmar~~01AAZEmptyFlag", "WHISPER", "ZFlagE")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~401~s~#OG~~01AAZOverFlag", "WHISPER", "ZFlag401")
+          assert(wb:Stats().rx == rxZ0 + 3 and wb:Stats().dropped == drZ0, "Z with f[1]=0/' '/401 must be valid without drop")
+          assert(wb.ActiveChannelName() == "WuberRideH", "Z f[1]=0/''/401 must not trigger M.rv")
+
+          -- 12 packed rows (f[5..16]): 5 valid (nd=0/1/2/6, st=0/1/2) + 2 st==3 gone + 5 invalid/self
+          local z12 = table.concat({
+            "Z", "1", "6", "f", "Orgrimmar;Everlook", "@wxyz",
+            "01AAZPackOpen",          -- hd=0 (nd=0, st=0)
+            "G205abZPackPrice2",      -- hd=16 (nd=2, st=0)
+            "A100XZPackBusy",         -- hd=10 (nd=1, st=1)
+            "4301ZPackPause",         -- hd=4 (nd=0, st=2)
+            "q9zz123456ZPackSixDig",  -- hd=52 (nd=6, st=2)
+            "6100ZPackGone0",         -- hd=6 (nd=0, st=3 gone -> SKIP)
+            "E100XZPackGone1",        -- hd=14 (nd=1, st=3 gone -> SKIP)
+            "u100ZBadHead",           -- hd=56 > 55 -> SKIP
+            "00AAZZeroIdx",           -- byte(2)=='0' -> SKIP
+            "01!AZBadAge",            -- non-alnum -> SKIP
+            "G205ab",                 -- #r < 5+nd -> SKIP
+            "01AATest Warlock",       -- self -> SKIP
+          }, "~")
+          assert(#z12 <= 255, "Test Z payload must fit 255B wire limit, len=" .. #z12)
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", z12, "WHISPER", "ZPeer1")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~6~f~Orgrimmar~~01AAZVoteTwo", "WHISPER", "ZPeer2")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~6~f~Orgrimmar~~01AAZVoteThree", "WHISPER", "ZPeer3")
+          assert(wb.ActiveChannelName() == "WuberRouteH", "3 Z replies with f[1]='6' must feed M.rv and switch rider to #6 WuberRouteH, got " .. tostring(wb.ActiveChannelName()))
+          for i = 1, 14 do MockState.time = MockState.time + 1.1; OS.RunTickers() end
+          local zSet = WhisperQTargets()
+          for _, nm in ipairs({"zzeroflag", "zemptyflag", "zoverflag", "zpackopen", "zpackprice2", "zpackbusy", "zpackpause", "zpacksixdig", "zvotetwo", "zvotethree"}) do
+            assert(zSet[nm] == 1, "Z packed row must decode & whisper " .. nm)
+          end
+          for _, bad in ipairs({"zpackgone0", "zpackgone1", "zbadhead", "zzeroidx", "zbadage", "test warlock"}) do
+            assert(zSet[bad] == nil, "Z packed row must skip " .. bad)
+          end
+
+          -- Z malformed / #f-4>12 / #f[3]>60 / blocked / self / secret drops
+          OS.Block.Add("BlkZPeer", "driver")
+          local secWhole = "Z~1~0~f~Orgrimmar~~01AAZSecWhole"
+          MockState.secretSet[secWhole] = true
+          MockState.secretSet["SECSLOT"] = true
+          MockState.secretSet["SECPLACE"] = true
+          MockState.secretSet["01AAZSecRow"] = true
+          local dz0, rxDz0 = wb:Stats().dropped, wb:Stats().rx
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~f~OG~~01AAa~01AAb~01AAc~01AAd~01AAe~01AAf~01AAg~01AAh~01AAi~01AAj~01AAk~01AAl~01AAm", "WHISPER", "ZOver13")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~f~" .. string.rep("P", 61) .. "~~01AAZLongP", "WHISPER", "ZLongP")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~d~OG~~01AAZBadW", "WHISPER", "ZBadW")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~f~OG~~01AAZSelf", "WHISPER", "Test Warlock")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~f~OG~~01AAZBlk", "WHISPER", "BlkZPeer")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", secWhole, "WHISPER", "ZSec1")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~SECSLOT~f~OG~~01AAZSecS", "WHISPER", "ZSec2")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~f~SECPLACE~~01AAZSecP", "WHISPER", "ZSec3")
+          assert(wb:Stats().dropped == dz0 + 8 and wb:Stats().rx == rxDz0,
+            "Expected 8 Z drops (over-12, >60 f[3], bad f[2], self, blocked, secret msg/f[1]/f[3]), got d=" .. tostring(wb:Stats().dropped - dz0) .. " rx=" .. tostring(wb:Stats().rx - rxDz0))
+          -- Secret row inside valid Z is skipped cleanly while sibling row still decodes
+          MockState.time = MockState.time + 65; OS.RunTickers()
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~f~OG~~01AAZSecRow~01AAZAfterSec", "WHISPER", "ZSecRowPeer")
+          MockState.time = MockState.time + 1.1; OS.RunTickers()
+          local srSet = WhisperQTargets()
+          assert(srSet["zaftersec"] == 1 and srSet["zsecrow"] == nil, "Secret Z row must be skipped while valid sibling decodes")
+
+          -- #1268-3: non-ASCII (Cyrillic) driver names pass M.iz & M.ig while digit-only names stay rejected
+          MockState.time = MockState.time + 65; OS.RunTickers()
+          MockState.sentAddon = {}
+          local cyrZ = string.char(208,146,208,176,209,128,208,187,208,190,208,186)
+          local cyrIg = string.char(208,161,209,131,208,188,208,188,208,190,208,189)
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~f~OG~~01AA" .. cyrZ .. "~01AA12345", "WHISPER", "ZCyrPeer")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1, "2.9.31", cyrIg .. ",99999"), "WHISPER", "IgCyrPeer")
+          for i = 1, 4 do MockState.time = MockState.time + 1.1; OS.RunTickers() end
+          local cyrSet = WhisperQTargets()
+          assert(cyrSet[cyrZ:lower()] == 1 and cyrSet[cyrIg:lower()] == 1 and cyrSet["12345"] == nil and cyrSet["99999"] == nil,
+            "#1268-3 Cyrillic names in M.iz/M.ig must decode & whisper while digit-only tokens stay rejected")
+
+          -- I silently ignored: 0 Drp(), 0 rx delta, 0 errors, 0 TX (peer, self & blocked)
+          MockState.sentAddon = {}
+          local dI0, rxI0, errI0 = wb:Stats().dropped, wb:Stats().rx, #__OS_TEST_ERRORS
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "I~1~sync~tok~data", "WHISPER", "IPeer")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "I~1~self~tok", "WHISPER", "Test Warlock")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "I~1~blk~tok", "WHISPER", "BlkZPeer")
+          assert(wb:Stats().dropped == dI0 and wb:Stats().rx == rxI0 and #__OS_TEST_ERRORS == errI0 and #MockState.sentAddon == 0,
+            "Inbound I must be silently ignored (0 drops, 0 rx, 0 errors, 0 TX)")
+        `, "17s-1 Z/M/I decoding, st==3/g skip, Z vs M f[1] M.rv rule, malformed/secret drops & silent I");
+
+        // 2) 17s-2: "2.6.5" cold Q & rotating 45s table Q (M.tq) + UI-closed / IsWL / IsCB / IsT guards
+        const L2 = makeState();
+        runLua(L2, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.MainWindow.Create()
+          OS.MainWindow.frame:Hide()
+
+          -- B:Ping() sends f[7]="2.6.5" + 4-char f[8]; D f[11] & R f[6] stay OS.VERSION ("0.4.4")
+          OS.ChannelOutbox.Reset(); MockState.sentAddon = {}
+          wb:Ping()
+          local qn, qm = CntSent("WUBER", "CHANNEL", "WuberRideH", "Q~1~")
+          assert(qn == 1, "B:Ping must send channel Q on WuberRideH")
+          local qp = OS.Split(qm.msg, "~")
+          assert(qp[9] == "2.6.5" and type(qp[10]) == "string" and qp[10]:match("^[A-Za-z][A-Za-z][A-Za-z][A-Za-z]$") ~= nil,
+            "B:Ping channel Q must send f[7]='2.6.5' and 4-char f[8], got " .. tostring(qm.msg))
+
+          MockState.sentAddon = {}
+          OS.Driver.Open("Orgrimmar", 25000, 3, "VerCheck")
+          local dn, dm = CntSent("WUBER", "CHANNEL", "WuberRideH", "D~1~")
+          assert(dn >= 1 and OS.Split(dm.msg, "~")[13] == "0.4.4" and OS.Split(dm.msg, "~")[13] == OS.VERSION,
+            "Outbound D f[11] must stay OS.VERSION ('0.4.4'), got " .. tostring(dm and OS.Split(dm.msg, "~")[13]))
+          OS.Driver.Close()
+
+          MockState.sentAddon = {}
+          wb:SendRequest("SomeReqDrv", { id = "AbCdEf", dest = "Orgrimmar", price = 25000 })
+          local rn, rm = CntSent("WUBER", "WHISPER", "SomeReqDrv", "R~1~")
+          assert(rn == 1 and OS.Split(rm.msg, "~")[8] == "0.4.4" and OS.Split(rm.msg, "~")[8] == OS.VERSION,
+            "Outbound R f[6] must stay OS.VERSION ('0.4.4')")
+
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~PlainWhisTarget", "WHISPER", "KPeer")
+          local wn, wm = CntSent("WUBER", "WHISPER", "PlainWhisTarget", "Q~1~")
+          assert(wn == 1, "PumpWD must whisper PlainWhisTarget")
+          local wp = OS.Split(wm.msg, "~")
+          assert(wp[7] == "" and wp[9] == "2.6.5",
+            "PumpWD plain whisper Q must keep f[5]='' and f[7]='2.6.5' (A-39), got " .. tostring(wm.msg))
+
+          -- Seed open 2.6.5+ drivers (AlphaTq, BravoTq), busy 2.9.31 (CharlieBusy) & 2.6.4 fallback (DeltaOld)
+          MockState.time = MockState.time + 5
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1, "2.6.5"), "CHANNEL", "Alpha Tq", "", "", 8, "8. WuberRideH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Kargath", 20000, "open", 1, "2.9.31"), "CHANNEL", "Bravo Tq", "", "", 8, "8. WuberRideH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Everlook", 20000, "busy", 1, "2.9.31"), "CHANNEL", "Charlie Busy", "", "", 8, "8. WuberRideH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Gadgetzan", 20000, "open", 1, "2.6.4"), "CHANNEL", "Delta Old", "", "", 8, "8. WuberRideH")
+          -- Settle passive S.nx join triggered by lock before checking UI-closed TX
+          MockState.time = MockState.time + 5; OS.RunTickers()
+
+          -- UI closed: OS.Every(15) must emit 0 Wuber TX
+          MockState.sentAddon = {}
+          local txCl0 = wb:Stats().tx
+          for i = 1, 3 do MockState.time = MockState.time + 15; OS.RunTickers() end
+          assert(wb:Stats().tx == txCl0 and CntSent("WUBER", nil, nil, nil) == 0,
+            "Closed UI must emit 0 Wuber TX from OS.Every(15) / M.tq(), got " .. tostring(wb:Stats().tx - txCl0))
+
+          -- Open UI: 1st 15s tick sends rotating 45s table Q to Alpha Tq with f[5]="l", f[7]="2.6.5", f[10]="1" (S.dWire held)
+          OS.db.stats.wuberKnownDrivers = {}
+          OS.MainWindow.frame:Show()
+          MockState.sentAddon = {}
+          MockState.time = MockState.time + 15; OS.RunTickers()
+          local tq1n, tq1m = CntSent("WUBER", "WHISPER", "Alpha Tq", "Q~1~")
+          assert(tq1n == 1, "Open UI must send 1 table Q to Alpha Tq, got " .. tq1n)
+          local tqp1 = OS.Split(tq1m.msg, "~")
+          assert(tqp1[7] == "l" and tqp1[9] == "2.6.5" and tqp1[10] == "" and tqp1[11] == "" and tqp1[12] == "1",
+            "Table Q must carry f[5]='l', f[7]='2.6.5', f[10]='1' when S.dWire held, got " .. tostring(tq1m.msg))
+
+          -- <45s (at +15s and +30s): 0 table Q sent
+          MockState.sentAddon = {}
+          local tx45 = wb:Stats().tx
+          MockState.time = MockState.time + 15; OS.RunTickers()
+          MockState.time = MockState.time + 15; OS.RunTickers()
+          assert(wb:Stats().tx == tx45 and CntSent("WUBER", nil, nil, nil) == 0,
+            "M.tq() must respect 45s interval (0 Wuber TX at +15s/+30s), got " .. tostring(wb:Stats().tx - tx45))
+
+          -- >=45s (+16s -> 46s total): rotates cursor to Bravo Tq (ignores Charlie Busy and 2.6.4 Delta Old)
+          MockState.time = MockState.time + 16; OS.RunTickers()
+          local tq2n, tq2m = CntSent("WUBER", "WHISPER", "Bravo Tq", "Q~1~")
+          assert(tq2n == 1 and OS.Split(tq2m.msg, "~")[7] == "l" and OS.Split(tq2m.msg, "~")[9] == "2.6.5" and OS.Split(tq2m.msg, "~")[12] == "1",
+            "After 45s M.tq() must rotate to Bravo Tq, got " .. tostring(tq2m and tq2m.msg))
+
+          -- Wrap back to Alpha Tq after another 46s (92s since Alpha -> >60s wdDrv gap)
+          MockState.sentAddon = {}
+          MockState.time = MockState.time + 46; OS.RunTickers()
+          assert(CntSent("WUBER", "WHISPER", "Alpha Tq", "Q~1~") == 1, "M.tq() must wrap cursor back to Alpha Tq")
+
+          -- Guards: IsCB(), IsT(), IsWL() all emit 0 Wuber TX even with UI open & >=45s elapsed
+          MockState.combat = true
+          MockState.sentAddon = {}
+          local txCb0 = wb:Stats().tx
+          MockState.time = MockState.time + 46; OS.RunTickers()
+          assert(wb:Stats().tx == txCb0 and CntSent("WUBER", nil, nil, nil) == 0,
+            "M.tq() must emit 0 Wuber TX during IsCB() combat, got " .. tostring(wb:Stats().tx - txCb0))
+          MockState.combat = false
+
+          OS.TestMode.SetEnabled(true)
+          MockState.sentAddon = {}
+          local txTm0 = wb:Stats().tx
+          MockState.time = MockState.time + 46; OS.RunTickers()
+          assert(wb:Stats().tx == txTm0 and CntSent("WUBER", nil, nil, nil) == 0,
+            "M.tq() must emit 0 Wuber TX during IsT() test mode, got " .. tostring(wb:Stats().tx - txTm0))
+          OS.TestMode.SetEnabled(false)
+
+          -- Confirm M.tq() resumes once combat/TestMode clear, then test IsWL()
+          MockState.sentAddon = {}
+          MockState.time = MockState.time + 46; OS.RunTickers()
+          assert(CntSent("WUBER", "WHISPER", "Bravo Tq", "Q~1~") == 1, "M.tq() must resume after IsCB()/IsT() clear")
+
+          C_AddOns = { IsAddOnLoaded = function(n) return n == "Wuber" end }
+          IsAddOnLoaded = C_AddOns.IsAddOnLoaded
+          MockState.sentAddon = {}
+          local txWl0 = wb:Stats().tx
+          MockState.time = MockState.time + 46; OS.RunTickers()
+          assert(wb:Stats().tx == txWl0 and CntSent("WUBER", nil, nil, nil) == 0,
+            "M.tq() must emit 0 Wuber TX during IsWL() co-residency, got " .. tostring(wb:Stats().tx - txWl0))
+        `, "17s-2 2.6.5 cold Q, D/R/PumpWD OS.VERSION preservation & rotating 45s M.tq() guards");
+
+        // 3) 17s-3: PumpWD 16/min reschedule (no wipe), caps (S.gsp 200, PrnK 120, ColP 120, S.wdQ 120), <15s M.dr() drain vs WhisperDiscoveryRound cooldown, OS.Every(15) keepAlive
+        const L3a = makeState();
+        runLua(L3a, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          MockState.sentAddon = {}
+
+          -- Queue 20 gossip names at t0 -> hits 16/min cap without wiping S.wdQ; remaining 4 send after ~60.5s reschedule
+          local t0 = MockState.time
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~Gsp01~Gsp02~Gsp03~Gsp04~Gsp05~Gsp06~Gsp07~Gsp08", "WHISPER", "KP1")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~Gsp09~Gsp10~Gsp11~Gsp12~Gsp13~Gsp14~Gsp15~Gsp16", "WHISPER", "KP2")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~Gsp17~Gsp18~Gsp19~Gsp20", "WHISPER", "KP3")
+          for i = 1, 20 do MockState.time = MockState.time + 1.05; OS.RunTickers() end
+          local _, l16 = WhisperQTargets()
+          assert(#l16 == 16, "20 queued names must stop at 16/min cap, got " .. #l16)
+          -- At t0 + 59s: still 16 (held in S.wdQ, NOT wiped)
+          MockState.time = t0 + 59; OS.RunTickers()
+          local _, l59 = WhisperQTargets()
+          assert(#l59 == 16, "At t0+59s remaining 4 must wait for 60.5s window, got " .. #l59)
+          -- At t0 + 61s: reschedule fires #17, then 1s pacing drains #18..#20
+          MockState.time = t0 + 61; OS.RunTickers()
+          local _, l61 = WhisperQTargets()
+          assert(#l61 == 17, "After ~60.5s reschedule PumpWD must send #17, got " .. #l61)
+          for i = 1, 5 do MockState.time = MockState.time + 1.05; OS.RunTickers() end
+          local s20, l20 = WhisperQTargets()
+          assert(#l20 == 20, "All 20 queued gossip names must finish after reschedule (S.wdQ not wiped), got " .. #l20)
+          for i = 1, 20 do
+            local k = string.format("gsp%02d", i)
+            assert(s20[k] == 1, "Missing rescheduled gossip whisper for " .. k)
+          end
+
+          -- PrnK cap 120
+          local kn = {}
+          for i = 1, 150 do
+            local nm = string.format("PkDrv%03d", i)
+            kn[nm:lower()] = { name = nm, rawName = nm, ts = MockState.epoch - 150 + i, ruleset = OS.DetectRuleset(), faction = "H" }
+          end
+          OS.db.stats.wuberKnownDrivers = kn
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "WHISPER", "PkFresh151")
+          local kCnt = 0
+          for _ in pairs(OS.db.stats.wuberKnownDrivers) do kCnt = kCnt + 1 end
+          assert(kCnt == 120, "PrnK must cap wuberKnownDrivers at 120, got " .. kCnt)
+          assert(OS.db.stats.wuberKnownDrivers["pkfresh151"] ~= nil and OS.db.stats.wuberKnownDrivers["pkdrv150"] ~= nil and OS.db.stats.wuberKnownDrivers["pkdrv001"] == nil,
+            "PrnK must keep newest 120 and evict oldest")
+        `, "17s-3a PumpWD 16/min reschedule without wipe & PrnK cap 120");
+
+        const L3b = makeState();
+        runLua(L3b, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+
+          -- ColP cap 120 (WuberHelperData populated post-login so SdHl runs cleanly)
+          local rs = OS.DetectRuleset()
+          local hList = {}
+          for i = 1, 150 do hList[i] = string.format("ColpDrv%03d|d|%d", i, 1000 + i) end
+          WuberHelperData = { [rs] = { H = hList } }
+          MockState.combat = true
+          MockState.sentAddon = {}
+          local adColP = wb:WhisperDiscoveryRound(true)
+          assert(adColP == 120, "ColP must cap helper pipe import at 120, got " .. tostring(adColP))
+          MockState.combat = false
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+          -- Drain all 120 across 16/min cycles
+          for cyc = 1, 10 do
+            for s = 1, 18 do MockState.time = MockState.time + 1.05; OS.RunTickers() end
+            MockState.time = MockState.time + 45; OS.RunTickers()
+          end
+          local cSet, cList = WhisperQTargets()
+          assert(#cList == 120 and cSet["colpdrv150"] == 1 and cSet["colpdrv031"] == 1 and cSet["colpdrv030"] == nil,
+            "ColP must drain newest 120 only (got " .. #cList .. ", 150=" .. tostring(cSet["colpdrv150"]) .. ", 030=" .. tostring(cSet["colpdrv030"]) .. ")")
+          assert(wb:WhisperDiscoveryRound(true) == 0, "ColP must leave 0 overflow entries in S.gsp past 120")
+          WuberHelperData = nil
+        `, "17s-3b ColP cap 120");
+
+        const L3c = makeState();
+        runLua(L3c, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+
+          -- Lock Wuber LIVE so echo-walk B:Ping() never triggers WhisperDiscoveryRound(false) mid-drain
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "CHANNEL", "Lock Cap", "", "", 8, "8. WuberRideH")
+          MockState.time = MockState.time + 0.5; OS.RunTickers()
+          OS.db.stats.wuberKnownDrivers = {}
+
+          -- S.gsp cap 200 & S.wdQ cap 120: feed 230 names while combat pauses PumpWD, then drain S.wdQ (120) + remaining S.gsp (80) = 200
+          MockState.combat = true
+          local idx = 0
+          for b = 1, 29 do
+            local parts = { "K", "1" }
+            for j = 1, 8 do
+              idx = idx + 1
+              if idx <= 230 then parts[#parts + 1] = string.format("Gcap%03d", idx) end
+            end
+            MockState.time = MockState.time + 0.01
+            OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", table.concat(parts, "~"), "WHISPER", "CapPeer" .. b)
+          end
+          MockState.sentAddon = {}
+          MockState.combat = false
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+          for cyc = 1, 10 do
+            for s = 1, 18 do MockState.time = MockState.time + 1.05; OS.RunTickers() end
+            MockState.time = MockState.time + 45; OS.RunTickers()
+          end
+          local qSet, qList = WhisperQTargets()
+          assert(#qList == 120, "S.wdQ must cap at 120 queued items, got " .. #qList)
+          -- Remaining 80 live in S.gsp (200 - 120 = 80; oldest 30 evicted by S.gsp cap 200)
+          local remGsp = wb:WhisperDiscoveryRound(true)
+          assert(remGsp == 80, "S.gsp cap 200 minus 120 drained must leave 80 in S.gsp, got " .. tostring(remGsp))
+          for cyc = 1, 7 do
+            for s = 1, 18 do MockState.time = MockState.time + 1.05; OS.RunTickers() end
+            MockState.time = MockState.time + 45; OS.RunTickers()
+          end
+          local allSet, allList = WhisperQTargets()
+          assert(#allList == 200 and allSet["gcap230"] == 1 and allSet["gcap031"] == 1 and allSet["gcap030"] == nil and allSet["gcap001"] == nil,
+            "Total S.gsp drained must be 200 newest (got " .. #allList .. ", gcap031=" .. tostring(allSet["gcap031"]) .. ", gcap030=" .. tostring(allSet["gcap030"]) .. ")")
+        `, "17s-3c S.wdQ cap 120 & S.gsp cap 200");
+
+        const L3d = makeState();
+        runLua(L3d, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+
+          -- f[35] / K / Z drain inside 15s via M.dr() while direct WhisperDiscoveryRound(false) still returns 0, "cooldown"
+          OS.db.stats.wuberKnownDrivers = {
+            seedknown = { name = "Seed Known", rawName = "Seed Known", ts = MockState.epoch, ruleset = OS.DetectRuleset(), faction = "H" },
+          }
+          assert(wb:WhisperDiscoveryRound(true) == 1)
+          MockState.time = MockState.time + 2; OS.RunTickers()
+          local nCd, eCd = wb:WhisperDiscoveryRound(false)
+          assert(nCd == 0 and eCd == "cooldown", "Direct WhisperDiscoveryRound(false) inside 15s must return 0,'cooldown', got " .. tostring(nCd) .. "," .. tostring(eCd))
+
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1, "2.9.31", "RelayF35"), "WHISPER", "SrcF35")
+          MockState.time = MockState.time + 1.1; OS.RunTickers()
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~GossipKDrv", "WHISPER", "SrcK")
+          MockState.time = MockState.time + 1.1; OS.RunTickers()
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~f~Orgrimmar~~01AAZDrnDrv", "WHISPER", "SrcZ")
+          MockState.time = MockState.time + 1.1; OS.RunTickers()
+          local dSet = WhisperQTargets()
+          assert(dSet["relayf35"] == 1 and dSet["gossipkdrv"] == 1 and dSet["zdrndrv"] == 1,
+            "f[35]/K/Z must drain inside 15s via M.dr() without waiting for WhisperDiscoveryRound cooldown")
+          local nCd2, eCd2 = wb:WhisperDiscoveryRound(false)
+          assert(nCd2 == 0 and eCd2 == "cooldown", "Direct WhisperDiscoveryRound(false) must still return 0,'cooldown' inside 15s")
+        `, "17s-3d f[35]/K/Z drain inside 15s via M.dr() vs WhisperDiscoveryRound cooldown");
+
+        const L3e = makeState();
+        runLua(L3e, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.MainWindow.Create()
+          OS.MainWindow.frame:Show()
+
+          -- OS.Every(15) keepAlive (M.ka): 540-600s whisper-only, max 2/tick, front of S.wdQ, skips channel-heard/<90s/S.off/blocked/X-closed
+          local tBase = MockState.time
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "busy", 1), "WHISPER", "KaOld1")
+          MockState.time = tBase + 1
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "busy", 1), "WHISPER", "KaOld2")
+          MockState.time = tBase + 2
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "busy", 1), "WHISPER", "KaOld3")
+          MockState.time = tBase + 3
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "busy", 1), "CHANNEL", "KaChan", "", "", 8, "8. WuberRideH")
+          MockState.time = tBase + 4
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "busy", 1), "WHISPER", "KaBlocked")
+          OS.Block.Add("KaBlocked", "driver")
+          MockState.time = tBase + 5
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "busy", 1), "WHISPER", "KaOff")
+          OS.FireWowEvent("CHAT_MSG_SYSTEM", "No player named 'KaOff' is currently playing.")
+          MockState.time = tBase + 6
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "busy", 1), "WHISPER", "KaClosed")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "X~1~Orgrimmar", "WHISPER", "KaClosed")
+          -- Settle passive S.nx join triggered by KaChan lock
+          MockState.time = tBase + 11; OS.RunTickers()
+
+          -- Fresh whisper-only driver (<90s old at tBase+555)
+          MockState.time = tBase + 520
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "busy", 1), "WHISPER", "KaFresh")
+          OS.db.stats.wuberKnownDrivers = {}
+
+          -- Put Backlog2 in S.wdQ right before OS.Every(15) fires at tBase+555
+          MockState.time = tBase + 554.8
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~Backlog1~Backlog2", "WHISPER", "KBack")
+          MockState.sentAddon = {}
+          -- Tick 1 at tBase+555.0: M.ka() prepends oldest 2 (KaOld1, KaOld2) at FRONT of S.wdQ ahead of Backlog2
+          MockState.time = tBase + 555.0; OS.RunTickers()
+          for i = 1, 4 do MockState.time = MockState.time + 1.1; OS.RunTickers() end
+          local kSet1, kList1 = WhisperQTargets()
+          assert(#kList1 == 3, "Tick 1 must send exactly 2 keepAlives + 1 backlog item, got " .. #kList1)
+          assert(kList1[1].target == "KaOld1" and kList1[2].target == "KaOld2" and kList1[3].target == "Backlog2",
+            "keepAlive must prepend oldest 2 at FRONT of S.wdQ ahead of backlog, got " ..
+            tostring(kList1[1] and kList1[1].target) .. "," .. tostring(kList1[2] and kList1[2].target) .. "," .. tostring(kList1[3] and kList1[3].target))
+          assert(kSet1["kaold3"] == nil, "keepAlive must cap at 2/tick (KaOld3 waits for next tick)")
+          for _, skipNm in ipairs({"kachan", "kablocked", "kaoff", "kaclosed", "kafresh"}) do
+            assert(kSet1[skipNm] == nil, "keepAlive must skip " .. skipNm)
+          end
+
+          -- Tick 2 (+15s -> tBase+570.5): KaOld3 now sent; skipped drivers remain un-pinged
+          MockState.sentAddon = {}
+          MockState.time = tBase + 570.5; OS.RunTickers()
+          MockState.time = MockState.time + 1.1; OS.RunTickers()
+          local kSet2, kList2 = WhisperQTargets()
+          assert(#kList2 == 1 and kList2[1].target == "KaOld3", "Tick 2 must keepAlive KaOld3 only, got " .. #kList2 .. "/" .. tostring(kList2[1] and kList2[1].target))
+          for _, skipNm in ipairs({"kachan", "kablocked", "kaoff", "kaclosed", "kafresh"}) do
+            assert(kSet2[skipNm] == nil, "keepAlive tick 2 must still skip " .. skipNm)
+          end
+        `, "17s-3e OS.Every(15) keepAlive 540-600s, max 2/tick, front of S.wdQ & skip rules");
+
+        const L3f = makeState();
+        runLua(L3f, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "busy", 1), "CHANNEL", "Lock 3f", "", "", 8, "8. WuberRideH")
+          MockState.time = MockState.time + 0.5; OS.RunTickers()
+
+          -- #1267-1a: M.dr() evicts lowest-priority kL at tail, NOT newest gossip Q[1]
+          local rs = OS.DetectRuleset()
+          local h50 = {}
+          for i = 1, 50 do h50[i] = string.format("GspDrv%02d|d|%d", i, 1000 + i) end
+          WuberHelperData = { [rs] = { H = h50 } }
+          local kn70 = {}
+          for i = 1, 70 do
+            local nm = string.format("KnDrv%02d", i)
+            kn70[nm:lower()] = { name = nm, rawName = nm, ts = MockState.epoch - 70 + i, ruleset = rs, faction = "H" }
+          end
+          OS.db.stats.wuberKnownDrivers = kn70
+          MockState.combat = true
+          assert(wb:WhisperDiscoveryRound(true) == 120, "50 ColP + 70 PrnK must fill S.wdQ to 120")
+          MockState.time = MockState.time + 1
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~UltraFresh", "WHISPER", "KUltra")
+          MockState.sentAddon = {}
+          MockState.combat = false
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+          MockState.time = MockState.time + 1.1; OS.RunTickers()
+          local _, fst = WhisperQTargets()
+          assert(#fst >= 1 and fst[1].target == "GspDrv50", "#1267-1 M.dr() must keep newest gossip GspDrv50 at Q[1], got " .. tostring(fst[1] and fst[1].target))
+          for cyc = 1, 10 do
+            for s = 1, 18 do MockState.time = MockState.time + 1.05; OS.RunTickers() end
+            MockState.time = MockState.time + 45; OS.RunTickers()
+          end
+          local mSet, mList = WhisperQTargets()
+          assert(#mList == 120 and mSet["gspdrv50"] == 1 and mSet["ultrafresh"] == 1 and mSet["kndrv01"] == nil,
+            "#1267-1 M.dr() must evict tail kL KnDrv01 and keep GspDrv50 + UltraFresh (got n=" .. #mList .. ", kn01=" .. tostring(mSet["kndrv01"]) .. ")")
+          WuberHelperData = nil
+        `, "17s-3f #1267-1 M.dr() evicts kL tail, preserving newest gossip Q[1]");
+
+        const L3g = makeState();
+        runLua(L3g, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "busy", 1), "CHANNEL", "Lock 3g", "", "", 8, "8. WuberRideH")
+          MockState.time = MockState.time + 0.5; OS.RunTickers()
+          OS.db.stats.wuberKnownDrivers = {}
+          OS.MainWindow.Create(); OS.MainWindow.frame:Show()
+
+          -- #1267-1b: pure-gossip overflow (>120) evicts oldest gossip & does NOT thrash Q[1] across OS.Every(15)
+          local rs = OS.DetectRuleset()
+          local h120 = {}
+          for i = 1, 120 do h120[i] = string.format("CgDrv%03d|d|%d", i, 1000 + i) end
+          WuberHelperData = { [rs] = { H = h120 } }
+          MockState.sentAddon = {}
+          assert(wb:WhisperDiscoveryRound(true) == 120)
+          for s = 1, 17 do MockState.time = MockState.time + 1.05; OS.RunTickers() end
+          local _, c16 = WhisperQTargets()
+          assert(#c16 == 16 and c16[1].target == "CgDrv120" and c16[16].target == "CgDrv105")
+          -- Add 17 fresh K names (104 + 17 = 121 -> evicts oldest CgDrv001, keeps CgDrv104 at Q[1])
+          MockState.time = MockState.time + 1
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~Fr01~Fr02~Fr03~Fr04~Fr05~Fr06~Fr07~Fr08", "WHISPER", "KFr1")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~Fr09~Fr10~Fr11~Fr12~Fr13~Fr14~Fr15~Fr16", "WHISPER", "KFr2")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~Fr17", "WHISPER", "KFr3")
+          -- Tick OS.Every(15) twice while rate-limited -> must NOT thrash CgDrv104 out of Q[1]
+          MockState.time = MockState.time + 15; OS.RunTickers()
+          MockState.time = MockState.time + 15; OS.RunTickers()
+          MockState.sentAddon = {}
+          MockState.time = MockState.time + 20; OS.RunTickers()
+          local _, afterR = WhisperQTargets()
+          assert(#afterR >= 1 and afterR[1].target == "CgDrv104",
+            "#1267-1 pure-gossip overflow must not thrash Q[1] CgDrv104 across OS.Every(15), got " .. tostring(afterR[1] and afterR[1].target))
+          WuberHelperData = nil
+        `, "17s-3g #1267-1b pure-gossip no-thrash across OS.Every(15)");
+
+        const L3h = makeState();
+        runLua(L3h, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          local rs = OS.DetectRuleset()
+
+          -- #1267-2: PrnK alias keys resolving to same Key(tn) deduplicate in WhisperDiscoveryRound
+          OS.db.stats.wuberKnownDrivers = {
+            bob = { name = "Bob", rawName = "Bob-Spineshatter", ts = MockState.epoch - 10, ruleset = rs, faction = "H" },
+            ["bob-spineshatter"] = { name = "Bob", rawName = "Bob-Spineshatter", ts = MockState.epoch - 5, ruleset = rs, faction = "H" },
+          }
+          MockState.combat = true
+          local adDup = wb:WhisperDiscoveryRound(true)
+          assert(adDup == 1, "#1267-2 duplicate PrnK alias keys must deduplicate to 1 queued entry, got " .. tostring(adDup))
+          MockState.combat = false
+
+          -- #1267-3: backward clock jump must NOT stall PumpWD (S.lWd) or WhisperDiscoveryRound (S.lWR)
+          OS.AdapterHost.SetEnabled("wuber", false)
+          OS.AdapterHost.SetEnabled("wuber", true)
+          MockState.time = 1000
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~ClkDrvA", "WHISPER", "KClk1")
+          assert(CntSent("WUBER", "WHISPER", "ClkDrvA", "Q~1~") >= 1)
+          OS.db.stats.wuberKnownDrivers = {
+            clkkn = { name = "ClkKn", rawName = "ClkKn", ts = MockState.epoch, ruleset = rs, faction = "H" },
+          }
+          wb:WhisperDiscoveryRound(true)
+          MockState.time = 1002; OS.RunTickers() -- drain ClkKn so S.tWd is idle while S.lWd=1002 & S.lWR=1000
+          MockState.time = 500 -- backward clock jump (< S.lWd=1002 & < S.lWR=1000)
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~ClkDrvB", "WHISPER", "KClk2")
+          MockState.time = 502; OS.RunTickers()
+          assert(CntSent("WUBER", "WHISPER", "ClkDrvB", "Q~1~") == 1, "#1267-3 backward clock jump must NOT stall PumpWD on S.lWd")
+          OS.db.stats.wuberKnownDrivers = {
+            clkkn2 = { name = "ClkKnTwo", rawName = "ClkKnTwo", ts = MockState.epoch, ruleset = rs, faction = "H" },
+          }
+          local nBk, eBk = wb:WhisperDiscoveryRound(false)
+          assert(nBk == 1 and eBk == nil, "#1267-3 backward clock jump must NOT stall WhisperDiscoveryRound on S.lWR, got " .. tostring(nBk) .. "," .. tostring(eBk))
+        `, "17s-3h #1267-2 PrnK alias dedupe & #1267-3 backward clock jump");
+
+        // 4) 17s-4: Rider passive Slot 2 + #4 M.cq() cold Q on S.nx join (sync & async, dedupe & guards)
+        const L4a = makeState();
+        runLua(L4a, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+
+          -- Custom GetChannelSlotStats omitting 'free' -> M.fr() must fall back to cap - count
+          local mockCount = 16 -- free = 4 (<5)
+          OS.GetChannelSlotStats = function() return { count = mockCount, cap = 20 } end
+
+          -- Locked rider stays 1-slot at free == 4 (2 voices on #1 keep LIVE anchored when 3 voices later nominate #6 for Slot #2)
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "CHANNEL", "Lock Peer", "", "", 8, "8. WuberRideH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "CHANNEL", "Lock Peer2", "", "", 8, "8. WuberRideH")
+          MockState.time = MockState.time + 5; OS.RunTickers()
+          assert(wb.ReachFacts().locked == true and wb.ReachFacts().nextChannel == "", "Locked rider must stay 1-slot when free==4")
+
+          -- Raise free to 5 (cap-count=5 >= 5): joins passive S.nx (WuberLiftH), 0 D/X, exactly 1 "2.6.5" cold Q (#4 sync join)
+          mockCount = 15
+          MockState.sentAddon = {}
+          MockState.time = MockState.time + 15; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "WuberLiftH" and wb.ReachFacts().nextVoice == false,
+            "Locked rider must join passive WuberLiftH when free>=5 (omitted free fallback), got " .. tostring(wb.ReachFacts().nextChannel))
+          assert(CntSent("WUBER", "CHANNEL", "WuberLiftH", "D~1~") == 0 and CntSent("WUBER", "CHANNEL", "WuberLiftH", "X~1~") == 0,
+            "Passive rider S.nx join must emit 0 D and 0 X")
+          local sqN, sqM = CntSent("WUBER", "CHANNEL", "WuberLiftH", "Q~1~")
+          assert(sqN == 1, "Sync S.nx join must send exactly 1 cold Q via M.cq(), got " .. sqN)
+          local sqP = OS.Split(sqM.msg, "~")
+          assert(sqP[9] == "2.6.5" and type(sqP[10]) == "string" and sqP[10]:match("^[A-Za-z][A-Za-z][A-Za-z][A-Za-z]$") ~= nil,
+            "S.nx cold Q must carry '2.6.5' in f[7] and 4-char f[8], got " .. tostring(sqM.msg))
+          -- Duplicate YOU_CHANGED & 15s tick must NOT double-send cold Q
+          local liftId = MockState.channels["WuberLiftH"]
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_CHANGED", "", "", liftId .. ". WuberLiftH", "", "", 0, liftId, "WuberLiftH")
+          MockState.time = MockState.time + 15; OS.RunTickers()
+          assert(CntSent("WUBER", "CHANNEL", "WuberLiftH", "Q~1~") == 1, "S.nx cold Q must be deduped once per join")
+
+          -- CH modal shows [LIVE] + [NEXT] (Joined) for passive locked rider
+          OS.MainWindow.Create()
+          OS.MainWindow.ToggleChannelsModal("wuber")
+          local cm = OS.MainWindow.channelsModal
+          assert(cm.cards[1].role == "LIVE" and cm.cards[2]:IsShown() and cm.cards[2].role == "NEXT" and
+            cm.cards[2].head:GetText():find("WuberLiftH", 1, true) and cm.cards[2].status:GetText():find("Joined", 1, true),
+            "CH modal must display passive rider [NEXT] WuberLiftH (Joined)")
+          cm:Hide(); OS.MainWindow.frame:Hide()
+
+          -- Peer D/Q & self D on passive S.nx: ingests sightings + NoteChanAct, 0 D/X (M.sc no-op), S.ch not stolen (M.ne no-op)
+          OS.AdapterHost.ClearSightings()
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 2), "CHANNEL", "PasNx Drv", "", "", liftId, liftId .. ". WuberLiftH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Q~1~1~~~~~~2.6.5~aBcD", "CHANNEL", "PasNx Rdr", "", "", liftId, liftId .. ". WuberLiftH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 2), "CHANNEL", "Test Warlock", "", "", liftId, liftId .. ". WuberLiftH")
+          MockState.time = MockState.time + 3; OS.RunTickers()
+          assert(#OS.AdapterHost.GetDrivers("Orgrimmar", true, 0) == 1, "Passive S.nx must ingest peer D sightings")
+          local nxAct = OS.GetChanAct("wuber", "WuberLiftH", 60)
+          assert(nxAct.drv >= 1 and nxAct.rdr >= 1, "Passive S.nx must record NoteChanAct drv/rdr")
+          assert(wb.ActiveChannelName() == "WuberRideH", "Self D on passive S.nx must NOT steal S.ch (M.ne no-op)")
+          assert(CntSent("WUBER", "CHANNEL", "WuberLiftH", "D~1~") == 0 and CntSent("WUBER", "CHANNEL", "WuberLiftH", "X~1~") == 0,
+            "Passive S.nx must emit 0 D/X (M.sc no-op)")
+
+          -- Hysteresis: hold at free==4 and free==3, drop cleanly (0 X) at free==2 (<3), stay dropped at 4, rejoin at 5
+          mockCount = 16; MockState.time = MockState.time + 15; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "WuberLiftH", "Passive S.nx must hold at free==4")
+          mockCount = 17; MockState.time = MockState.time + 15; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "WuberLiftH", "Passive S.nx must hold at free==3")
+          mockCount = 18; MockState.sentAddon = {}; MockState.time = MockState.time + 15; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "" and MockState.channels["WuberLiftH"] == nil, "Passive S.nx must drop at free==2 (<3)")
+          assert(CntSent("WUBER", "CHANNEL", nil, "X~1~") == 0, "Passive S.nx drop at free==2 must send 0 X")
+          mockCount = 16; MockState.time = MockState.time + 15; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "", "Passive S.nx must NOT rejoin at free==4")
+          mockCount = 15; MockState.sentAddon = {}; MockState.time = MockState.time + 15; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "WuberLiftH" and CntSent("WUBER", "CHANNEL", "WuberLiftH", "Q~1~") == 1,
+            "Passive S.nx must rejoin at free==5 and send 1 fresh cold Q")
+
+          -- 60s anti-churn switch cooldown (passive S.nx): holds <60s & holds at free==4, switches at >=60s & free>=5 (0 X, 0 D, 1 cold Q)
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Kargath", 20000, "open", 6), "WHISPER", "PasV1")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Kargath", 20000, "open", 6), "WHISPER", "PasV2")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Kargath", 20000, "open", 6), "WHISPER", "PasV3")
+          MockState.time = MockState.time + 5; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "WuberLiftH", "Passive S.nx must hold <60s anti-churn cooldown")
+          mockCount = 16; MockState.time = MockState.time + 60; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "WuberLiftH", "Passive S.nx must NOT switch while free==4")
+          mockCount = 15; MockState.sentAddon = {}; MockState.time = MockState.time + 15; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "WuberRouteH" and wb.ReachFacts().nextVoice == true,
+            "Passive S.nx must switch to #6 WuberRouteH when >=60s and free>=5, got " .. tostring(wb.ReachFacts().nextChannel))
+          assert(MockState.channels["WuberLiftH"] == nil and CntSent("WUBER", "CHANNEL", nil, "X~1~") == 0 and CntSent("WUBER", "CHANNEL", nil, "D~1~") == 0,
+            "Passive switch must leave old slot with 0 X and 0 D")
+          assert(CntSent("WUBER", "CHANNEL", "WuberRouteH", "Q~1~") == 1, "Passive switch to WuberRouteH must send 1 cold Q")
+
+          -- Rider -> Driver (BroadcastShift): reuses passive S.nx (0 leave/rejoin churn, posts 1 copy D f[27]=="1", 0 duplicate Q)
+          local routeCid = MockState.channels["WuberRouteH"]
+          MockState.joinedAttempts = {}
+          MockState.sentAddon = {}
+          MockState.time = MockState.time + 2
+          OS.Driver.Open("Orgrimmar", 25000, 3, "ReusePassive")
+          assert(wb.ReachFacts().nextChannel == "WuberRouteH" and MockState.channels["WuberRouteH"] == routeCid,
+            "Rider->Driver must reuse passive S.nx without leaving/rejoining")
+          for i = 1, #MockState.joinedAttempts do
+            assert(MockState.joinedAttempts[i] ~= "WuberRouteH", "Rider->Driver must NOT rejoin already-joined passive WuberRouteH")
+          end
+          local cpN, cpM = CntSent("WUBER", "CHANNEL", "WuberRouteH", "D~1~")
+          assert(cpN == 1 and OS.Split(cpM.msg, "~")[29] == "1", "Rider->Driver reuse must post 1 copy D with f[27]=='1', got " .. cpN)
+          assert(CntSent("WUBER", "CHANNEL", "WuberRouteH", "Q~1~") == 0, "Rider->Driver reuse must NOT duplicate cold Q")
+
+          -- Driver -> Rider (CloseShift): sends X on S.nx & leaves it
+          MockState.time = MockState.time + 5
+          MockState.sentAddon = {}
+          OS.Driver.Close()
+          local xNx = 0
+          for i = 1, #MockState.sentAddon do
+            local m = MockState.sentAddon[i]
+            if m.prefix == "WUBER" and m.chatType == "CHANNEL" and m.target == routeCid and m.msg:sub(1, 4) == "X~1~" then xNx = xNx + 1 end
+          end
+          assert(xNx >= 1 and MockState.channels["WuberRouteH"] == nil and wb.ReachFacts().nextChannel == "",
+            "Driver->Rider CloseShift must send X on S.nx and leave it")
+        `, "17s-4a locked rider passive Slot #2, omitted-free fallback, hysteresis, 60s anti-churn, M.sc/M.ne no-op & Rider<->Driver transitions");
+
+        const L4b = makeState(`
+          MockState.channels["WuberRideH"] = nil; MockState.channelById[8] = nil
+          MockState.channels["WuberLiftH"] = 8; MockState.channelById[8] = "WuberLiftH"
+          OpenSummonDB = { schemaVersion = 2, stats = { wuberRefusedChannels = { ["EU-PvE|H"] = { wuberrideh = 1735500000 - 120 } } } }
+        `);
+        runLua(L4b, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          assert(wb.ActiveChannelName() == "WuberLiftH")
+
+          -- Locked <1g driver joins passive S.nx (WuberRoadH), emits 0 D/X, and M.tl look-down stays no-op (does not probe #1)
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 2), "CHANNEL", "Lock L2", "", "", 8, "8. WuberLiftH")
+          MockState.time = MockState.time + 0.5; OS.RunTickers()
+          assert(wb.ReachFacts().locked == true and wb.ReachFacts().nextChannel == "WuberRoadH")
+          OS.Driver.Open("Orgrimmar", 5000, 3, "LowPrice")
+          MockState.sentAddon = {}
+          MockState.time = MockState.time + 4; OS.RunTickers()
+          MockState.time = MockState.time + 15; OS.RunTickers()
+          MockState.time = MockState.time + 100; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "WuberRoadH", "Locked <1g driver must keep passive S.nx WuberRoadH")
+          assert(MockState.channels["WuberRideH"] == nil, "M.tl look-down must no-op when not IsBc() (<1g driver)")
+          assert(CntSent("WUBER", "CHANNEL", "WuberRoadH", "D~1~") == 0 and CntSent("WUBER", "CHANNEL", "WuberRoadH", "X~1~") == 0,
+            "<1g passive driver must emit 0 D/X on S.nx")
+          OS.Driver.Close()
+        `, "17s-4b locked <1g driver passive Slot #2 & M.tl no-op");
+
+        const L4c = makeState();
+        runLua(L4c, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+
+          -- Async S.nx YOU_JOINED sends exactly 1 "2.6.5" cold Q (deduped once per join)
+          local origJoin = JoinTemporaryChannel
+          function JoinTemporaryChannel(name) MockState.joinedAttempts[#MockState.joinedAttempts + 1] = name end
+          function JoinChannelByName(name) JoinTemporaryChannel(name) end
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "CHANNEL", "Async Lock", "", "", 8, "8. WuberRideH")
+          MockState.sentAddon = {}
+          MockState.time = MockState.time + 0.5; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "" and CntSent("WUBER", "CHANNEL", "WuberLiftH", "Q~1~") == 0,
+            "Pending async S.nP must emit 0 cold Q before YOU_JOINED")
+          MockState.channels["WuberLiftH"] = 14; MockState.channelById[14] = "WuberLiftH"
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", "14. WuberLiftH", "", "", 0, 14, "WuberLiftH")
+          assert(wb.ReachFacts().nextChannel == "WuberLiftH")
+          local aqN, aqM = CntSent("WUBER", "CHANNEL", "WuberLiftH", "Q~1~")
+          assert(aqN == 1, "Async YOU_JOINED on S.nx must send exactly 1 cold Q, got " .. aqN)
+          local aqP = OS.Split(aqM.msg, "~")
+          assert(aqP[9] == "2.6.5" and type(aqP[10]) == "string" and aqP[10]:match("^[A-Za-z][A-Za-z][A-Za-z][A-Za-z]$") ~= nil,
+            "Async S.nx cold Q must carry '2.6.5' + 4-char f[8], got " .. tostring(aqM.msg))
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_CHANGED", "", "", "14. WuberLiftH", "", "", 0, 14, "WuberLiftH")
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", "14. WuberLiftH", "", "", 0, 14, "WuberLiftH")
+          assert(CntSent("WUBER", "CHANNEL", "WuberLiftH", "Q~1~") == 1, "Duplicate YOU_CHANGED/YOU_JOINED must not resend cold Q")
+
+          -- M.cq() guard: IsCB() -> 0 cold Q even when async YOU_JOINED completes in combat
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "NOT_ALLOWED_IN_CHANNEL", "", "", "14. WuberLiftH", "", "", 0, 14, "WuberLiftH")
+          MockState.time = MockState.time + 5; OS.RunTickers() -- queues pending WuberRoadH
+          MockState.combat = true
+          MockState.sentAddon = {}
+          MockState.channels["WuberRoadH"] = 15; MockState.channelById[15] = "WuberRoadH"
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", "15. WuberRoadH", "", "", 0, 15, "WuberRoadH")
+          assert(CntSent("WUBER", "CHANNEL", "WuberRoadH", "Q~1~") == 0, "M.cq() must emit 0 cold Q when IsCB() is active")
+          MockState.combat = false
+
+          -- M.cq() guard: WSCAN.a -> 0 cold Q when scan is active
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "NOT_ALLOWED_IN_CHANNEL", "", "", "15. WuberRoadH", "", "", 0, 15, "WuberRoadH")
+          MockState.time = MockState.time + 5; OS.RunTickers() -- queues pending WuberTripH
+          OS._wuberScan.a = true
+          MockState.sentAddon = {}
+          MockState.channels["WuberTripH"] = 16; MockState.channelById[16] = "WuberTripH"
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", "16. WuberTripH", "", "", 0, 16, "WuberTripH")
+          assert(CntSent("WUBER", "CHANNEL", "WuberTripH", "Q~1~") == 0, "M.cq() must emit 0 cold Q while WSCAN.a is active")
+          OS._wuberScan.a = false
+
+          -- M.cq() guard: IsT() -> 0 S.nx join & 0 cold Q
+          JoinTemporaryChannel = origJoin; JoinChannelByName = origJoin
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "NOT_ALLOWED_IN_CHANNEL", "", "", "16. WuberTripH", "", "", 0, 16, "WuberTripH")
+          OS.TestMode.SetEnabled(true)
+          MockState.sentAddon = {}
+          MockState.time = MockState.time + 15; OS.RunTickers()
+          assert(CntSent("WUBER", "CHANNEL", nil, "Q~1~") == 0, "M.cq() must emit 0 cold Q during IsT() test mode")
+          OS.TestMode.SetEnabled(false)
+
+          -- IsWL() guard: stays 1-slot & 0 cold Q
+          C_AddOns = { IsAddOnLoaded = function(n) return n == "Wuber" end }
+          IsAddOnLoaded = C_AddOns.IsAddOnLoaded
+          MockState.sentAddon = {}
+          MockState.time = MockState.time + 15; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "" and CntSent("WUBER", "CHANNEL", nil, "Q~1~") == 0,
+            "IsWL() must stay 1-slot and emit 0 cold Q")
+        `, "17s-4c #4 M.cq() async YOU_JOINED, dedupe & IsCB/WSCAN.a/IsT/IsWL guards");
+
+        const L4d = makeState();
+        runLua(L4d, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          local origJoin = JoinTemporaryChannel
+
+          -- #1266-1A: SwSl clears same-slot pending S.nP so Slot 1 YOU_JOINED is NOT hijacked into S.nx
+          function JoinTemporaryChannel(name) MockState.joinedAttempts[#MockState.joinedAttempts + 1] = name end
+          function JoinChannelByName(name) JoinTemporaryChannel(name) end
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "CHANNEL", "LkOne", "", "", 8, "8. WuberRideH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Kargath", 20000, "open", 6), "CHANNEL", "HijV1", "", "", 8, "8. WuberRideH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Kargath", 20000, "open", 6), "CHANNEL", "HijV2", "", "", 8, "8. WuberRideH")
+          MockState.time = MockState.time + 0.5; OS.RunTickers() -- sets async S.nP="WuberRouteH", S.nPS=6
+          -- 3rd voice triggers SwSl(6) (3 > 1*2), clearing S.nP and starting Slot 1 async join to WuberRouteH
+          MockState.time = MockState.time + 4.5
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Kargath", 20000, "open", 6), "CHANNEL", "HijV3", "", "", 8, "8. WuberRideH")
+          MockState.channels["WuberRouteH"] = 14; MockState.channelById[14] = "WuberRouteH"
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", "14. WuberRouteH", "", "", 0, 14, "WuberRouteH")
+          assert(wb.ActiveChannelName() == "WuberRouteH" and wb.ReachFacts().nextChannel == "",
+            "#1266-1A SwSl must clear S.nP so YOU_JOINED lands in LIVE S.ch, not S.nx (ch=" .. tostring(wb.ActiveChannelName()) .. " nx=" .. tostring(wb.ReachFacts().nextChannel) .. ")")
+
+          -- #1266-1B: SwSl clears unrelated pending S.nP so Slot 2 is NOT bricked after locking new LIVE slot
+          OS.AdapterHost.SetEnabled("wuber", false)
+          OS.db.stats.wuberLiveChannel = {}
+          for nm, id in pairs(MockState.channels) do
+            if nm:sub(1, 5) == "Wuber" then MockState.channels[nm] = nil; MockState.channelById[id] = nil end
+          end
+          MockState.channels["WuberRideH"] = 8; MockState.channelById[8] = "WuberRideH"
+          MockState.time = MockState.time + 5
+          OS.AdapterHost.SetEnabled("wuber", true)
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "CHANNEL", "LkOneB", "", "", 8, "8. WuberRideH")
+          MockState.time = MockState.time + 0.5; OS.RunTickers() -- sets unrelated async S.nP="WuberLiftH" (slot 2)
+          -- 3 voices for #8 WuberLaneH trigger SwSl(8) (3 > 1*2) while unrelated S.nP="WuberLiftH" is pending
+          MockState.time = MockState.time + 5
+          JoinTemporaryChannel = origJoin; JoinChannelByName = origJoin
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Everlook", 20000, "open", 8), "WHISPER", "UnrV1")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Everlook", 20000, "open", 8), "WHISPER", "UnrV2")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Everlook", 20000, "open", 8), "WHISPER", "UnrV3")
+          assert(wb.ActiveChannelName() == "WuberLaneH")
+          local l8 = MockState.channels["WuberLaneH"]
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Everlook", 20000, "open", 8), "CHANNEL", "LkEight", "", "", l8, l8 .. ". WuberLaneH")
+          MockState.time = MockState.time + 5; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel ~= "", "#1266-1B SwSl must clear unrelated S.nP so Slot 2 recovers cleanly")
+
+          -- #1266-1C: ResetWalk (Rider->Driver) clears pending S.nP so LIVE #1 YOU_JOINED is NOT hijacked into S.nx
+          OS.AdapterHost.SetEnabled("wuber", false)
+          OS.db.stats.wuberLiveChannel = {}
+          for nm, id in pairs(MockState.channels) do
+            if nm:sub(1, 5) == "Wuber" then MockState.channels[nm] = nil; MockState.channelById[id] = nil end
+          end
+          MockState.channels["WuberLiftH"] = 8; MockState.channelById[8] = "WuberLiftH"
+          MockState.time = MockState.time + 5
+          OS.AdapterHost.SetEnabled("wuber", true)
+          assert(wb.ActiveChannelName() == "WuberLiftH")
+          function JoinTemporaryChannel(name) MockState.joinedAttempts[#MockState.joinedAttempts + 1] = name end
+          function JoinChannelByName(name) JoinTemporaryChannel(name) end
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 2), "CHANNEL", "LkTwo", "", "", 8, "8. WuberLiftH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "CHANNEL", "V1a", "", "", 8, "8. WuberLiftH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "CHANNEL", "V1b", "", "", 8, "8. WuberLiftH")
+          MockState.time = MockState.time + 0.5; OS.RunTickers() -- sets async S.nP="WuberRideH", S.nPS=1
+          MockState.time = MockState.time + 5
+          OS.Driver.Open("Orgrimmar", 25000, 3, "RwNoHijack") -- calls ResetWalk -> clears S.nP, joins #1 async
+          MockState.channels["WuberRideH"] = 15; MockState.channelById[15] = "WuberRideH"
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", "15. WuberRideH", "", "", 0, 15, "WuberRideH")
+          assert(wb.ActiveChannelName() == "WuberRideH" and wb.ReachFacts().nextChannel ~= "WuberRideH",
+            "#1266-1C ResetWalk must clear S.nP so Driver #1 YOU_JOINED is never hijacked into S.nx (nx=" .. tostring(wb.ReachFacts().nextChannel) .. ")")
+          OS.Driver.Close()
+
+          -- #1266-1D: MkCp at 20/20 clears pending S.nP so Slot 2 recovers once 5 slots are freed
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "CHANNEL", "LkCap1", "", "", 15, "15. WuberRideH")
+          MockState.time = MockState.time + 5; OS.RunTickers() -- sets async S.nP="WuberLiftH"
+          local fillN = 0
+          while OS.GetChannelSlotStats().count < 20 do
+            fillN = fillN + 1
+            local id = 40 + fillN; local nm = "CapFill" .. fillN
+            MockState.channels[nm] = id; MockState.channelById[id] = nm
+          end
+          OS.FireWowEvent("CHAT_MSG_SYSTEM", "You have reached the maximum number of channels.")
+          JoinTemporaryChannel = origJoin; JoinChannelByName = origJoin
+          for i = 1, 5 do
+            local nm = "CapFill" .. i; local id = MockState.channels[nm]
+            MockState.channels[nm] = nil; MockState.channelById[id] = nil
+          end
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_LEFT", "", "", "41. CapFill1", "", "", 0, 41, "CapFill1")
+          MockState.time = MockState.time + 15; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "WuberLiftH",
+            "#1266-1D MkCp must clear S.nP so Slot 2 recovers once cap clears (free>=5), got " .. tostring(wb.ReachFacts().nextChannel))
+          for i = 6, fillN do
+            local nm = "CapFill" .. i; local id = MockState.channels[nm]
+            if id then MockState.channels[nm] = nil; MockState.channelById[id] = nil end
+          end
+
+          -- #1266-2: LOAD_QUIET dead S.nx same-slot async rejoin clears stale S.nx/S.nQ and fires M.cq()
+          OS.FireWowEvent("LOADING_SCREEN_ENABLED")
+          OS.FireWowEvent("LOADING_SCREEN_DISABLED")
+          local lId = MockState.channels["WuberLiftH"]
+          MockState.channels["WuberLiftH"] = nil; MockState.channelById[lId] = nil
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_LEFT", "", "", lId .. ". WuberLiftH", "", "", 0, lId, "WuberLiftH")
+          assert(wb.ReachFacts().nextChannel == "WuberLiftH", "LOAD_QUIET suppresses YOU_LEFT leaving stale S.nx with Ci==0")
+          MockState.time = MockState.time + 65 -- past 30s LOAD_QUIET & 60s S.nSw cooldown so M.pn() triggers M.sn()
+          function JoinTemporaryChannel(name) MockState.joinedAttempts[#MockState.joinedAttempts + 1] = name end
+          function JoinChannelByName(name) JoinTemporaryChannel(name) end
+          OS.RunTickers() -- M.pn() -> M.sn() clears dead S.nx via ClrNx() and starts async S.nP="WuberLiftH"
+          MockState.sentAddon = {}
+          MockState.channels["WuberLiftH"] = 16; MockState.channelById[16] = "WuberLiftH"
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", "16. WuberLiftH", "", "", 0, 16, "WuberLiftH")
+          local q1266 = CntSent("WUBER", "CHANNEL", "WuberLiftH", "Q~1~")
+          assert(wb.ReachFacts().nextChannel == "WuberLiftH" and q1266 == 1,
+            "#1266-2 async same-slot rejoin after LOAD_QUIET drop must clear stale S.nx/S.nQ and send 1 cold Q via M.cq(), got nx=" ..
+            tostring(wb.ReachFacts().nextChannel) .. " q=" .. q1266 .. " free=" .. tostring(OS.GetChannelSlotStats().free))
+        `, "17s-4d #1266-1 SwSl/ResetWalk/MkCp pending S.nP cleanup & #1266-2 LOAD_QUIET stale S.nx M.cq() rejoin");
+
+        // 5) 17s-5: Wyft full parity + isolation (S.cT @tag + S.wdDrv Z/M/I, PumpWD, keepAlive, passive Slot 2, S.nx cold Q, 0 cross-pollution)
+        const L5 = makeState();
+        runLua(L5, helper + `
+          local OS = OpenSummon
+          local wb, wy = OS.AdapterHost.Get("wuber"), OS.AdapterHost.Get("wyft")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(wb.ActiveChannelName() == "WuberRideH" and wy.ActiveChannelName() == "WyftRideH")
+
+          -- Cold Q S.cT routing (@<id> in f[4]) for Wyft AND Wuber with zero cross-pollution
+          OS.ChannelOutbox.Reset(); MockState.sentAddon = {}
+          wy:Ping()
+          local wyQn, wyQm = CntSent("WUBER", "CHANNEL", "WyftRideH", "Q~1~")
+          assert(wyQn == 1)
+          local wyQp = OS.Split(wyQm.msg, "~")
+          local wyTag = wyQp[10]
+          assert(wyQp[9] == "2.6.5" and type(wyTag) == "string" and wyTag:match("^[A-Za-z][A-Za-z][A-Za-z][A-Za-z]$") ~= nil,
+            "Wyft Ping must emit 2.6.5 cold Q with 4-char tag")
+
+          wb:Ping()
+          local wbQn, wbQm = CntSent("WUBER", "CHANNEL", "WuberRideH", "Q~1~")
+          assert(wbQn == 1)
+          local wbTag = OS.Split(wbQm.msg, "~")[10]
+          assert(wbTag ~= wyTag)
+
+          -- Z reply tagged @wyTag routes ONLY to Wyft (not Wuber) and whispers WyftColdDrv via Wyft PumpWD
+          local wbRx0, wyRx0, wbTx0, wyTx0 = wb:Stats().rx, wy:Stats().rx, wb:Stats().tx, wy:Stats().tx
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~6~f~Orgrimmar~@" .. wyTag .. "~01AAWyftColdDrv", "WHISPER", "WyftColdPeer")
+          assert(wy:Stats().rx == wyRx0 + 1 and wb:Stats().rx == wbRx0, "Wyft @tag Z must route ONLY to Wyft (0 Wuber rx)")
+          assert(wy:Stats().tx == wyTx0 + 1 and wb:Stats().tx == wbTx0, "Wyft @tag Z must whisper via Wyft PumpWD only")
+          assert(CntSent("WUBER", "WHISPER", "WyftColdDrv", "Q~1~") == 1)
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 25000, "open", 6, "2.6.5"), "WHISPER", "WyftColdDrv")
+          assert(wy:Stats().seen == 1 and wb:Stats().seen == 0, "WyftColdDrv D reply must stay isolated to Wyft (0 Wuber sightings)")
+
+          -- Reverse: Z reply tagged @wbTag routes ONLY to Wuber (0 Wyft pollution)
+          local wbRx1, wyRx1, wbTx1, wyTx1 = wb:Stats().rx, wy:Stats().rx, wb:Stats().tx, wy:Stats().tx
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~7~f~Orgrimmar~@" .. wbTag .. "~01AAWubColdDrv", "WHISPER", "WubColdPeer")
+          assert(wb:Stats().rx == wbRx1 + 1 and wy:Stats().rx == wyRx1, "Wuber @tag Z must route ONLY to Wuber (0 Wyft rx)")
+          assert(wb:Stats().tx == wbTx1 + 1 and wy:Stats().tx == wyTx1, "Wuber @tag Z must whisper via Wuber PumpWD only")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 25000, "open", 7, "2.6.5"), "WHISPER", "WubColdDrv")
+          assert(wb:Stats().seen == 1 and wy:Stats().seen == 1, "WubColdDrv D reply must stay isolated to Wuber (Wyft seen stays 1)")
+
+          -- Wyft passive rider Slot 2 + #4 M.cq() S.nx cold Q (with S.cT routing) & zero Wuber impact
+          OS.ChannelOutbox.Reset(); MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 0, "open", 1, "2.6.5"), "CHANNEL", "Wyft LiveDrv", "", "", 9, "9. WyftRideH")
+          MockState.time = MockState.time + 0.5; OS.RunTickers()
+          assert(wy.ReachFacts().locked == true and wy.ReachFacts().nextChannel == "WyftLiftH",
+            "Locked Wyft rider must join passive WyftLiftH, got " .. tostring(wy.ReachFacts().nextChannel))
+          assert(wb.ReachFacts().locked == false and wb.ReachFacts().nextChannel == "", "Wuber must remain unaffected by Wyft lock/passive Slot #2")
+          assert(CntSent("WUBER", "CHANNEL", "WyftLiftH", "D~1~") == 0 and CntSent("WUBER", "CHANNEL", "WyftLiftH", "X~1~") == 0)
+          local wnxN, wnxM = CntSent("WUBER", "CHANNEL", "WyftLiftH", "Q~1~")
+          assert(wnxN == 1, "Wyft passive S.nx join must send 1 cold Q, got " .. wnxN)
+          local wnxP = OS.Split(wnxM.msg, "~")
+          local wyNxTag = wnxP[10]
+          assert(wnxP[9] == "2.6.5" and type(wyNxTag) == "string" and wyNxTag:match("^[A-Za-z][A-Za-z][A-Za-z][A-Za-z]$") ~= nil)
+          -- S.nx cold Q tag routes Z reply to Wyft only
+          local wbRx2, wyRx2 = wb:Stats().rx, wy:Stats().rx
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~f~Orgrimmar~@" .. wyNxTag .. "~01AAWyftNxDrv", "WHISPER", "WyftNxPeer")
+          assert(wy:Stats().rx == wyRx2 + 1 and wb:Stats().rx == wbRx2, "Wyft S.nx cold Q @tag must route Z strictly to Wyft")
+          MockState.time = MockState.time + 1.1; OS.RunTickers()
+
+          -- Wyft M.tq() (45s rotating table Q) sets Wyft S.wdDrv -> Z/M/I replies route via S.wdDrv with 0 Wuber cross-pollution
+          OS.MainWindow.Create()
+          OS.MainWindow.frame:Show()
+          MockState.sentAddon = {}
+          local wyTx2 = wy:Stats().tx
+          MockState.time = MockState.time + 15; OS.RunTickers()
+          local wtqN, wtqM = CntSent("WUBER", "WHISPER", "Wyft LiveDrv", "Q~1~")
+          assert(wtqN == 1 and wy:Stats().tx > wyTx2, "Wyft M.tq() must send table Q to Wyft LiveDrv")
+          local wtqP = OS.Split(wtqM.msg, "~")
+          assert(wtqP[7] == "l" and wtqP[9] == "2.6.5" and wtqP[12] == "1", "Wyft table Q must carry f[5]='l', f[7]='2.6.5', f[10]='1'")
+
+          MockState.sentAddon = {}
+          local wbRx3, wyRx3, wbDrp3, wyDrp3 = wb:Stats().rx, wy:Stats().rx, wb:Stats().dropped, wy:Stats().dropped
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~f~Orgrimmar~~01AAWyftWdZDrv", "WHISPER", "Wyft LiveDrv")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "M~1~1~f~Orgrimmar~~WyftWdMDrv:o:0:5:1", "WHISPER", "Wyft LiveDrv")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "I~1~wyftsync", "WHISPER", "Wyft LiveDrv")
+          assert(wy:Stats().rx == wyRx3 + 2 and wb:Stats().rx == wbRx3, "Wyft S.wdDrv Z/M must route ONLY to Wyft (0 Wuber rx)")
+          assert(wy:Stats().dropped == wyDrp3 and wb:Stats().dropped == wbDrp3, "Wyft Z/M/I must cause 0 drops")
+          for i = 1, 3 do MockState.time = MockState.time + 1.1; OS.RunTickers() end
+          local wyWSet = WhisperQTargets()
+          assert(wyWSet["wyftwdzdrv"] == 1 and wyWSet["wyftwdmdrv"] == 1, "Wyft PumpWD must whisper Z/M-decoded targets")
+
+          -- Wyft whisper-only driver + keepAlive (M.ka) at 540-600s with 0 Wuber TX
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 0, "busy", 6, "2.6.5"), "WHISPER", "WyftWdZDrv")
+          -- Close Wuber's driver & anchor Wuber LIVE with a busy channel peer so Wuber neither echo-walks nor runs M.tq()/M.ka() at +550s
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "X~1~Orgrimmar", "WHISPER", "WubColdDrv")
+          assert(wb:Stats().seen == 0, "Closing WubColdDrv must clear Wuber sightings without affecting Wyft")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "busy", 1, "2.6.5"), "CHANNEL", "WubLockBusy", "", "", 8, "8. WuberRideH")
+          MockState.time = MockState.time + 1; OS.RunTickers()
+          OS.db.stats.wyftKnownDrivers = {}
+          OS.db.stats.wuberKnownDrivers = {}
+          MockState.sentAddon = {}
+          local wbTxKa, wyTxKa = wb:Stats().tx, wy:Stats().tx
+          MockState.time = MockState.time + 550; OS.RunTickers()
+          for i = 1, 3 do MockState.time = MockState.time + 1.1; OS.RunTickers() end
+          assert(CntSent("WUBER", "WHISPER", "WyftWdZDrv", "Q~1~") == 1, "Wyft OS.Every(15) keepAlive must re-ping WyftWdZDrv at 540-600s")
+          assert(wy:Stats().tx > wyTxKa and wb:Stats().tx == wbTxKa, "Wyft keepAlive must run on Wyft with 0 Wuber TX, got wbDelta=" .. tostring(wb:Stats().tx - wbTxKa))
+
+          -- Wyft passive Slot 2 drops cleanly (0 X) at free == 2
+          OS.GetChannelSlotStats = function() return { count = 18, cap = 20 } end
+          MockState.sentAddon = {}
+          MockState.time = MockState.time + 15; OS.RunTickers()
+          assert(wy.ReachFacts().nextChannel == "" and MockState.channels["WyftLiftH"] == nil and CntSent("WUBER", "CHANNEL", nil, "X~1~") == 0,
+            "Wyft passive Slot #2 must drop cleanly with 0 X at free==2")
+        `, "17s-5 Wyft full parity (S.cT/S.wdDrv Z/M/I, PumpWD, keepAlive, passive Slot #2, S.nx cold Q) & zero cross-pollution");
+
+        const L5b = makeState();
+        runLua(L5b, helper + `
+          local OS = OpenSummon
+          local wb, wy = OS.AdapterHost.Get("wuber"), OS.AdapterHost.Get("wyft")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- #1268-1: @<tag> cold-Q Z reply routes strictly to tag owner even when OTHER bridge holds S.wdDrv[sk] (<60s)
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~SharedPeer", "WHISPER", "KSeed")
+          assert(CntSent("WUBER", "WHISPER", "SharedPeer", "Q~1~") == 1) -- wuber now holds S.wdDrv["sharedpeer"]
+          OS.ChannelOutbox.Reset(); MockState.sentAddon = {}
+          wy:Ping()
+          local _, wyQm = CntSent("WUBER", "CHANNEL", "WyftRideH", "Q~1~")
+          local wyTag = OS.Split(wyQm.msg, "~")[10]
+          local wbRx0, wyRx0, wbTx0, wyTx0 = wb:Stats().rx, wy:Stats().rx, wb:Stats().tx, wy:Stats().tx
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~2~f~Orgrimmar~@" .. wyTag .. "~01AAWyftOnlyPeer", "WHISPER", "SharedPeer")
+          assert(wy:Stats().rx == wyRx0 + 1 and wb:Stats().rx == wbRx0,
+            "#1268-1 @wyTag Z from SharedPeer must NOT leak to Wuber even while Wuber holds S.wdDrv")
+          assert(wy:Stats().tx == wyTx0 + 1 and wb:Stats().tx == wbTx0,
+            "#1268-1 @wyTag Z must whisper via Wyft PumpWD only")
+
+          -- Reverse #1268-1: Wyft holds S.wdDrv["revshared"], Wuber sends @wbTag -> routes strictly to Wuber
+          local rs = OS.DetectRuleset()
+          OS.db.stats.wyftKnownDrivers = {
+            revshared = { name = "RevShared", rawName = "RevShared", ts = MockState.epoch, ruleset = rs, faction = "H" },
+          }
+          MockState.time = MockState.time + 2; OS.RunTickers()
+          assert(wy:WhisperDiscoveryRound(true) == 1) -- wyft now holds S.wdDrv["revshared"]
+          OS.ChannelOutbox.Reset(); MockState.sentAddon = {}
+          wb:Ping()
+          local _, wbQm = CntSent("WUBER", "CHANNEL", "WuberRideH", "Q~1~")
+          local wbTag = OS.Split(wbQm.msg, "~")[10]
+          local wbRx1, wyRx1, wbTx1, wyTx1 = wb:Stats().rx, wy:Stats().rx, wb:Stats().tx, wy:Stats().tx
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~2~f~Orgrimmar~@" .. wbTag .. "~01AAWubOnlyPeer", "WHISPER", "RevShared")
+          assert(wb:Stats().rx == wbRx1 + 1 and wy:Stats().rx == wyRx1,
+            "#1268-1 reverse: @wbTag Z from RevShared must NOT leak to Wyft while Wyft holds S.wdDrv")
+          assert(wb:Stats().tx == wbTx1 + 1 and wy:Stats().tx == wyTx1,
+            "#1268-1 reverse: @wbTag Z must whisper via Wuber PumpWD only")
+
+          -- #1268-2: untagged Z/M routes via S.tqD only, NOT leaked to other bridge holding plain PumpWD S.wdDrv
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 0, "open", 1, "2.6.5"), "CHANNEL", "SwitchedDrv", "", "", 9, "9. WyftRideH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "busy", 1, "2.6.5"), "CHANNEL", "WubBusyLock", "", "", 8, "8. WuberRideH")
+          MockState.time = MockState.time + 2; OS.RunTickers()
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~SwitchedDrv", "WHISPER", "KSw") -- wuber plain PumpWD sets S.wdDrv["switcheddrv"] (NOT S.tqD!)
+          OS.MainWindow.Create(); OS.MainWindow.frame:Show()
+          MockState.sentAddon = {}
+          MockState.time = MockState.time + 15; OS.RunTickers() -- wyft M.tq() sends table Q to SwitchedDrv (sets wyft S.tqD!)
+          assert(CntSent("WUBER", "WHISPER", "SwitchedDrv", "Q~1~") >= 1)
+          local wbRx2, wyRx2, wbTx2, wyTx2 = wb:Stats().rx, wy:Stats().rx, wb:Stats().tx, wy:Stats().tx
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~2~f~Orgrimmar~~01AAWyftTqBuddy", "WHISPER", "SwitchedDrv")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "M~1~1~f~Orgrimmar~~WyftTqMBuddy:o:0:5:1", "WHISPER", "SwitchedDrv")
+          assert(wy:Stats().rx == wyRx2 + 2 and wb:Stats().rx == wbRx2,
+            "#1268-2 untagged Z/M must route via Wyft S.tqD only (0 Wuber rx leak despite Wuber plain PumpWD S.wdDrv)")
+          for i = 1, 3 do MockState.time = MockState.time + 1.1; OS.RunTickers() end
+          assert(wy:Stats().tx > wyTx2 and wb:Stats().tx == wbTx2,
+            "#1268-2 untagged Z/M must whisper via Wyft only (0 Wuber tx leak)")
+        `, "17s-5b #1268-1/2 cross-bridge @<tag> & S.tqD isolation with S.wdDrv held on other bridge");
+      });
+
+      // 17t. Track B: Map icon size (large/small/logo), OpenSummonWorldMapToggle button & Editable Thank-You Messages + Settings geometry
+      runSub("17t", () => {
+        // 1) 17t-1: Map icon size ("large", "small", "logo"), defaults/backfill, Settings cycle, live viewSig Refresh + RescalePins (0 recluster / 0 SetBackdrop), exact 3-mode geometry & bogus fallback
+        const L1 = createLuaState(`
+          OpenSummonDB = {
+            schemaVersion = 2,
+            ui = { showMapPins = true, activeTab = "ride" },
+          }
+        `);
+        runLua(
+          L1,
+          `
+          local OS = OpenSummon
+          local WMP = OS.WorldMapPins
+          assert(OS.DEFAULTS.ui.mapIconSize == "large", "OS.DEFAULTS.ui.mapIconSize must default to 'large'")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.EnsureDB()
+          assert(OS.db.ui.mapIconSize == "large", "EnsureDB() must backfill missing mapIconSize to 'large', got " .. tostring(OS.db.ui.mapIconSize))
+
+          -- Set up WorldMapFrame + 3 distinct clusters: normal open (y=0.40), flipped Quick Ride (y=0.08 < 0.14), busy (y=0.55)
+          local fakeChild = CreateFrame("Frame", nil, UIParent)
+          fakeChild:SetSize(1000, 500)
+          fakeChild:SetScale(0.5)
+          WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent)
+          WorldMapFrame.ScrollContainer = { Child = fakeChild }
+          WorldMapFrame.GetMapID = function() return 1454 end
+          WorldMapFrame:Show()
+
+          OS.AdapterHost.ClearSightings()
+          OS.AdapterHost.ReportDriver("native", { name = "Open Pin", dest = "Orgrimmar", mapID = 1454, x = 0.50, y = 0.40, price = 30000, state = "open", seats = 3, faction = "H" })
+          OS.AdapterHost.ReportDriver("native", { name = "Flip Qr", dest = "Kargath", mapID = 1454, x = 0.30, y = 0.08, price = 20000, state = "open", seats = 2, queue = 0, quickRide = true, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+          OS.AdapterHost.ReportDriver("native", { name = "Busy Pin", dest = "Everlook", mapID = 1454, x = 0.72, y = 0.55, price = 40000, state = "busy", seats = 1, faction = "H" })
+          WMP.Refresh()
+
+          local pOpen, pFlip, pBusy = nil, nil, nil
+          for i = 1, #WMP.pins do
+            local pin = WMP.pins[i]
+            if pin and pin:IsShown() and pin.cluster then
+              if pin.cluster.y < 0.14 then pFlip = pin
+              elseif pin.cluster.hasOpen then pOpen = pin
+              else pBusy = pin end
+            end
+          end
+          assert(pOpen and pFlip and pBusy, "Expected all 3 test pins (open, flipped QR, busy) to show")
+
+          local function approx(a, b) return math.abs((a or 0) - (b or 0)) < 0.01 end
+          local function checkPinGeom(pin, mode, isFlip)
+            local exp = {
+              large = { w = 40, h = 54, drop = 54, icon = 26, glow = 44, oy = 18, pbH = 15, pbMin = 36, pbMax = 68, pbPad = 14 },
+              small = { w = 30, h = 40, drop = 40, icon = 20, glow = 32, oy = 13, pbH = 14, pbMin = 32, pbMax = 64, pbPad = 12 },
+              logo  = { w = 30, h = 30, drop = 0,  icon = 24, glow = 40, oy = 0,  pbH = 14, pbMin = 32, pbMax = 64, pbPad = 12 },
+            }
+            local e = exp[mode]
+            assert(pin:GetWidth() == e.w and pin:GetHeight() == e.h,
+              mode .. " pin size mismatch: got " .. pin:GetWidth() .. "x" .. pin:GetHeight())
+            assert(pin.icon:GetWidth() == e.icon and pin.icon:GetHeight() == e.icon,
+              mode .. " icon size mismatch: got " .. pin.icon:GetWidth() .. "x" .. pin.icon:GetHeight())
+            assert(pin.glow:GetWidth() == e.glow and pin.glow:GetHeight() == e.glow,
+              mode .. " glow size mismatch: got " .. pin.glow:GetWidth() .. "x" .. pin.glow:GetHeight())
+            assert(pin.priceBg:GetHeight() == e.pbH,
+              mode .. " priceBg height mismatch: got " .. pin.priceBg:GetHeight())
+            local expPw = math.max(e.pbMin, math.min(e.pbMax, (pin._ll or 0) * 6 + e.pbPad))
+            assert(pin.priceBg:GetWidth() == expPw,
+              mode .. " priceBg width mismatch: expected " .. expPw .. ", got " .. pin.priceBg:GetWidth())
+
+            local pbPt, _, pbRelPt, _, pbY = pin.priceBg:GetPoint(1)
+            if isFlip then
+              assert(pbPt == "TOP" and pbRelPt == "BOTTOM" and pbY == -1,
+                mode .. " flipped priceBg anchor must be TOP->BOTTOM (0,-1), got " .. tostring(pbPt) .. "->" .. tostring(pbRelPt) .. " y=" .. tostring(pbY))
+            else
+              assert(pbPt == "BOTTOM" and pbRelPt == "TOP" and pbY == 1,
+                mode .. " normal priceBg anchor must be BOTTOM->TOP (0,1), got " .. tostring(pbPt) .. "->" .. tostring(pbRelPt) .. " y=" .. tostring(pbY))
+            end
+
+            local icPt, _, icRelPt, icX, icY = pin.icon:GetPoint(1)
+            local glPt, _, glRelPt, glX, glY = pin.glow:GetPoint(1)
+            local pinAnchor = pin._lastPoint and pin._lastPoint[1]
+            if mode == "logo" then
+              assert(not pin.drop:IsShown() and pin.ring:IsShown(), "logo mode must hide drop and show ring")
+              assert(pin.ring:GetWidth() == 30 and pin.ring:GetHeight() == 30, "logo ring must be 30x30")
+              assert(pinAnchor == "CENTER", "logo pin map anchor must be CENTER even on flip=" .. tostring(isFlip) .. ", got " .. tostring(pinAnchor))
+              assert(icPt == "CENTER" and icRelPt == "CENTER" and icX == 0 and icY == 0, "logo icon must anchor CENTER (0,0)")
+              assert(glPt == "CENTER" and glRelPt == "CENTER" and glX == 0 and glY == 0, "logo glow must anchor CENTER (0,0)")
+            else
+              assert(pin.drop:IsShown() and not pin.ring:IsShown(), mode .. " mode must show drop and hide ring")
+              assert(pin.drop:GetWidth() == e.drop and pin.drop:GetHeight() == e.drop, mode .. " drop must be " .. e.drop .. "x" .. e.drop)
+              local expPinAnc = isFlip and "TOP" or "BOTTOM"
+              assert(pinAnchor == expPinAnc, mode .. " flip=" .. tostring(isFlip) .. " pin anchor must be " .. expPinAnc .. ", got " .. tostring(pinAnchor))
+              local expSubPt = isFlip and "BOTTOM" or "TOP"
+              local expSubY = isFlip and e.oy or -e.oy
+              assert(icPt == "CENTER" and icRelPt == expSubPt and icX == 0 and icY == expSubY,
+                mode .. " icon anchor mismatch: got " .. tostring(icRelPt) .. " " .. tostring(icY))
+              assert(glPt == "CENTER" and glRelPt == expSubPt and glX == 0 and glY == expSubY,
+                mode .. " glow anchor mismatch: got " .. tostring(glRelPt) .. " " .. tostring(glY))
+              if isFlip then
+                assert(pin.drop._texCoord and pin.drop._texCoord[3] == 1 and pin.drop._texCoord[4] == 0,
+                  mode .. " flipped drop must invert V texCoord (0,1,1,0)")
+              end
+            end
+          end
+
+          -- Verify initial "large" geometry
+          checkPinGeom(pOpen, "large", false)
+          checkPinGeom(pFlip, "large", true)
+          checkPinGeom(pBusy, "large", false)
+
+          -- Show Settings and spy on WMP.ComputePins + SetBackdrop count
+          OS.MainWindow.ShowTab("settings")
+          local sp = OS.MainWindow.panels.settings
+          assert(sp.mapIconSizeBtn ~= nil and sp.mapIconSizeBtn:GetWidth() == 94 and sp.mapIconSizeBtn:GetHeight() == 17,
+            "Settings mapIconSizeBtn must exist with size 94x17")
+          assert(sp.mapIconSizeBtn.text:GetText() == "Large Pin", "Initial mapIconSizeBtn label must be 'Large Pin'")
+
+          local reclusterCalls = 0
+          local origCompute = WMP.ComputePins
+          WMP.ComputePins = function(...)
+            reclusterCalls = reclusterCalls + 1
+            return origCompute(...)
+          end
+          local bd0 = MockState.setBackdropCalls
+
+          -- Cycle 1: Large Pin -> Small Pin (live Refresh fast-path via viewSig)
+          sp.mapIconSizeBtn._scripts["OnClick"](sp.mapIconSizeBtn)
+          assert(OS.db.ui.mapIconSize == "small" and sp.mapIconSizeBtn.text:GetText() == "Small Pin",
+            "Click 1 must cycle 'large' -> 'small' ('Small Pin')")
+          assert(reclusterCalls == 0 and MockState.setBackdropCalls == bd0,
+            "Live mapIconSize Refresh must do 0 re-clustering and 0 post-build SetBackdrop")
+          checkPinGeom(pOpen, "small", false)
+          checkPinGeom(pFlip, "small", true)
+          checkPinGeom(pBusy, "small", false)
+
+          -- Cycle 2: Small Pin -> Logo (live Refresh fast-path via viewSig + ring tinted by TintPin)
+          sp.mapIconSizeBtn._scripts["OnClick"](sp.mapIconSizeBtn)
+          assert(OS.db.ui.mapIconSize == "logo" and sp.mapIconSizeBtn.text:GetText() == "Logo",
+            "Click 2 must cycle 'small' -> 'logo' ('Logo')")
+          assert(reclusterCalls == 0 and MockState.setBackdropCalls == bd0,
+            "Live mapIconSize Refresh to 'logo' must do 0 re-clustering and 0 post-build SetBackdrop")
+          checkPinGeom(pOpen, "logo", false)
+          checkPinGeom(pFlip, "logo", true)
+          checkPinGeom(pBusy, "logo", false)
+
+          -- Verify TintPin tints pin.ring for Quick Ride (gold), Open (purple), Busy (slate), and hover brightening
+          local rcOpen, rcQr, rcBusy = pOpen.ring._vertexColor, pFlip.ring._vertexColor, pBusy.ring._vertexColor
+          assert(rcOpen and approx(rcOpen[1], 0.58) and approx(rcOpen[2], 0.30) and approx(rcOpen[3], 0.94),
+            "logo Open ring must receive purple TintPin color")
+          assert(rcQr and approx(rcQr[1], 0.984) and approx(rcQr[2], 0.749) and approx(rcQr[3], 0.141),
+            "logo Quick Ride ring must receive gold TintPin color")
+          assert(rcBusy and approx(rcBusy[1], 0.46) and approx(rcBusy[2], 0.46) and approx(rcBusy[3], 0.54),
+            "logo Busy ring must receive slate TintPin color")
+          pOpen._scripts["OnEnter"](pOpen)
+          pOpen._scripts["OnUpdate"](pOpen, 0.2)
+          assert(approx(pOpen.ring._vertexColor[1], 0.78) and approx(pOpen.ring._vertexColor[2], 0.54) and approx(pOpen.ring._vertexColor[3], 1.0),
+            "logo ring must brighten on hover via TintPin")
+          pOpen._scripts["OnLeave"](pOpen)
+          pOpen._scripts["OnUpdate"](pOpen, 0.2)
+
+          -- Cycle 3: Logo -> Large Pin
+          sp.mapIconSizeBtn._scripts["OnClick"](sp.mapIconSizeBtn)
+          assert(OS.db.ui.mapIconSize == "large" and sp.mapIconSizeBtn.text:GetText() == "Large Pin",
+            "Click 3 must cycle 'logo' -> 'large' ('Large Pin')")
+          assert(reclusterCalls == 0 and MockState.setBackdropCalls == bd0,
+            "Live mapIconSize Refresh back to 'large' must do 0 re-clustering and 0 post-build SetBackdrop")
+          checkPinGeom(pOpen, "large", false)
+          checkPinGeom(pFlip, "large", true)
+
+          -- RescalePins() viewSig fast-path also applies mapIconSize live with 0 re-clustering & 0 SetBackdrop
+          OS.db.ui.mapIconSize = "small"
+          WMP.RescalePins()
+          assert(reclusterCalls == 0 and MockState.setBackdropCalls == bd0, "RescalePins() must do 0 re-clustering and 0 SetBackdrop")
+          checkPinGeom(pOpen, "small", false)
+          checkPinGeom(pFlip, "small", true)
+
+          OS.db.ui.mapIconSize = "logo"
+          WMP.RescalePins()
+          assert(reclusterCalls == 0 and MockState.setBackdropCalls == bd0, "RescalePins() to logo must do 0 re-clustering and 0 SetBackdrop")
+          checkPinGeom(pOpen, "logo", false)
+          checkPinGeom(pFlip, "logo", true)
+
+          -- Bogus mapIconSize values fall back safely to "large"
+          for _, bogus in ipairs({ "giant", "", 123, false }) do
+            OS.db.ui.mapIconSize = bogus
+            WMP.Refresh()
+            OS.MainWindow.RefreshSettings()
+            assert(sp.mapIconSizeBtn.text:GetText() == "Large Pin", "Bogus mapIconSize=" .. tostring(bogus) .. " must display 'Large Pin'")
+            checkPinGeom(pOpen, "large", false)
+            checkPinGeom(pFlip, "large", true)
+          end
+          OS.db.ui.mapIconSize = nil
+          WMP.Refresh()
+          OS.MainWindow.RefreshSettings()
+          assert(sp.mapIconSizeBtn.text:GetText() == "Large Pin")
+          checkPinGeom(pOpen, "large", false)
+          -- Clicking from bogus/nil advances cleanly to "small"
+          OS.db.ui.mapIconSize = "bogus_val"
+          sp.mapIconSizeBtn._scripts["OnClick"](sp.mapIconSizeBtn)
+          assert(OS.db.ui.mapIconSize == "small" and sp.mapIconSizeBtn.text:GetText() == "Small Pin",
+            "Clicking mapIconSizeBtn from bogus value must cycle cleanly to 'small'")
+          assert(reclusterCalls == 0 and MockState.setBackdropCalls == bd0,
+            "All mode switches & fallbacks must incur 0 re-clustering and 0 post-build SetBackdrop")
+
+          WMP.ComputePins = origCompute
+          WMP.HideAll()
+          WorldMapFrame = nil
+        `,
+          "17t-1 Map icon size (large/small/logo), EnsureDB backfill, live viewSig Refresh/RescalePins & bogus fallback"
+        );
+
+        // 2) 17t-2: OpenSummonWorldMapToggle button (geometry, level 9050, ScrollContainer vs fallback anchor, strata sync, reparenting, bidirectional sync, 0 SetBackdrop, 0 SetAlpha(0))
+        const L2 = createLuaState();
+        runLua(
+          L2,
+          `
+          local OS = OpenSummon
+          local WMP = OS.WorldMapPins
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.MainWindow.ShowTab("settings")
+          local sp = OS.MainWindow.panels.settings
+
+          -- Case A: Mock WorldMapFrame where ScrollContainer is a plain table without GetRight -> fallback (-8, -62)
+          local fakeChild1 = CreateFrame("Frame", nil, UIParent)
+          fakeChild1:SetSize(1000, 500)
+          local map1 = CreateFrame("Frame", "WorldMapFrame", UIParent)
+          map1:SetFrameStrata("MEDIUM")
+          map1.ScrollContainer = { Child = fakeChild1 }
+          map1.GetMapID = function() return 1454 end
+          map1:Show()
+          WorldMapFrame = map1
+
+          OS.AdapterHost.ClearSightings()
+          OS.AdapterHost.ReportDriver("native", { name = "Tog Pin", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.4, price = 25000, state = "open", seats = 3, faction = "H" })
+          MockState.setAlphaZeroCalls = 0
+          local bdPreToggle = MockState.setBackdropCalls
+          local b = WMP.SyncToggleBtn()
+          assert(b ~= nil and b == WMP.toggleBtn and b == MockState.frames["OpenSummonWorldMapToggle"],
+            "SyncToggleBtn must create OpenSummonWorldMapToggle")
+          assert(MockState.setBackdropCalls == bdPreToggle and b._backdrop == nil,
+            "OpenSummonWorldMapToggle must use 0 SetBackdrop calls even at build")
+          assert(b:GetParent() == map1, "Toggle button must parent to WorldMapFrame")
+          assert(b:GetWidth() == 28 and b:GetHeight() == 28, "Toggle button must be 28x28")
+          assert(b:GetFrameLevel() == 9050, "Toggle button frame level must be 9050, got " .. tostring(b:GetFrameLevel()))
+          assert(b:GetFrameStrata() == "HIGH", "MEDIUM WorldMapFrame must sync toggle strata to HIGH, got " .. tostring(b:GetFrameStrata()))
+          assert(b.bg:GetWidth() == 24 and b.icon:GetWidth() == 20 and b.ring:GetWidth() == 30 and b.hl:GetWidth() == 30,
+            "Toggle button textures must be bg=24, icon=20, ring=30, hl=30")
+          assert(b.hl._blend == "ADD" and not b.hl:IsShown(), "Toggle highlight must be ADD blend and hidden by default")
+          local p1, r1, rp1, x1, y1 = b:GetPoint(1)
+          assert(p1 == "TOPRIGHT" and r1 == map1 and rp1 == "TOPRIGHT" and x1 == -8 and y1 == -62,
+            "Mock ScrollContainer fallback must anchor TOPRIGHT->WorldMapFrame TOPRIGHT (-8,-62), got " .. tostring(x1) .. "," .. tostring(y1))
+
+          -- Case B: Real ScrollContainer frame WITH GetRight -> (-8, -38), reparenting on new WorldMapFrame & safe strata sync
+          local map2 = CreateFrame("Frame", "WorldMapFrame", UIParent)
+          local sc2 = CreateFrame("Frame", nil, map2)
+          sc2:SetSize(980, 520)
+          local fakeChild2 = CreateFrame("Frame", nil, sc2)
+          fakeChild2:SetSize(1000, 500)
+          sc2.Child = fakeChild2
+          map2.ScrollContainer = sc2
+          map2.GetMapID = function() return 1454 end
+          map2:SetFrameStrata("FULLSCREEN_DIALOG")
+          map2:Show()
+          WorldMapFrame = map2
+          WMP._hooked = false
+          WMP.Refresh()
+
+          assert(b:GetParent() == map2, "Toggle button must reparent cleanly when WorldMapFrame changes")
+          local p2, r2, rp2, x2, y2 = b:GetPoint(1)
+          assert(p2 == "TOPRIGHT" and r2 == sc2 and rp2 == "TOPRIGHT" and x2 == -8 and y2 == -38,
+            "ScrollContainer with GetRight must anchor TOPRIGHT->ScrollContainer TOPRIGHT (-8,-38), got " .. tostring(x2) .. "," .. tostring(y2))
+          assert(b:GetFrameStrata() == "FULLSCREEN_DIALOG", "FULLSCREEN_DIALOG WorldMapFrame must sync toggle strata")
+
+          for _, pair in ipairs({
+            { "FULLSCREEN", "FULLSCREEN" },
+            { "DIALOG", "DIALOG" },
+            { "MEDIUM", "HIGH" },
+            { "LOW", "HIGH" },
+          }) do
+            map2:SetFrameStrata(pair[1])
+            WMP.SyncToggleBtn()
+            assert(b:GetFrameStrata() == pair[2], "Map strata " .. pair[1] .. " must sync toggle strata to " .. pair[2] .. ", got " .. tostring(b:GetFrameStrata()))
+          end
+          -- Secret strata value falls back safely to HIGH without error
+          MockState.secretSet["SECRET_STRATA"] = true
+          local origGetStrata = map2.GetFrameStrata
+          map2.GetFrameStrata = function() return "SECRET_STRATA" end
+          WMP.SyncToggleBtn()
+          assert(b:GetFrameStrata() == "HIGH", "Secret WorldMapFrame strata must safely fall back to HIGH")
+          map2.GetFrameStrata = origGetStrata
+
+          local bdAfterBuild = MockState.setBackdropCalls
+          local pin1 = WMP.pins[1]
+          assert(pin1 ~= nil and pin1:IsShown(), "World map pin must show while showMapPins=true")
+          assert(b:IsShown() and b._on == true and b.icon:IsDesaturated() == false, "Toggle button must start in ON state")
+          assert(b.icon._vertexColor[1] == 1 and b.icon._vertexColor[4] == 1 and b.ring._vertexColor[1] == 1 and b.ring._vertexColor[2] == 0.86,
+            "ON toggle button must have full-color icon and gold ring tint")
+          assert(sp.mapPinsBtn.text:GetText() == "ON", "Settings mapPinsBtn must show ON")
+
+          -- Hover OnEnter -> hl shown + GameTooltip shows ON
+          b._scripts["OnEnter"](b)
+          assert(b.hl:IsShown() and GameTooltip:IsShown() and GameTooltip:IsOwned(b) and GameTooltip._anchor == "ANCHOR_LEFT",
+            "OnEnter must show highlight and ANCHOR_LEFT GameTooltip")
+          assert(GameTooltip._lines[1] == "OpenSummons Map Pins: ON" and GameTooltip._lines[2]:find("/os mappins", 1, true),
+            "ON tooltip lines mismatch: " .. tostring(GameTooltip._lines[1]))
+
+          -- Click toggle button while hovered -> OFF: hides pins, keeps button visible, desaturates & dims, updates tooltip live, syncs Settings
+          b._scripts["OnClick"](b)
+          assert(OS.db.ui.showMapPins == false, "Click must set OS.db.ui.showMapPins=false")
+          assert(not pin1:IsShown() and b:IsShown(), "Toggle OFF must hide pins while keeping toggle button visible")
+          assert(b._on == false and b.icon:IsDesaturated() == true, "Toggle OFF must desaturate icon")
+          assert(b.icon._vertexColor[1] == 0.45 and b.icon._vertexColor[3] == 0.5 and b.icon._vertexColor[4] == 0.85,
+            "Toggle OFF icon tint mismatch")
+          assert(b.ring._vertexColor[1] == 0.45 and b.ring._vertexColor[2] == 0.45 and b.ring._vertexColor[3] == 0.5 and b.ring._vertexColor[4] == 0.8,
+            "Toggle OFF ring tint mismatch")
+          assert(GameTooltip._lines[1] == "OpenSummons Map Pins: OFF",
+            "Hovered click must live-update GameTooltip to OFF, got " .. tostring(GameTooltip._lines[1]))
+          assert(sp.mapPinsBtn.text:GetText() == "OFF",
+            "Toggle button click must sync Settings mapPinsBtn to OFF while MainWindow is shown")
+
+          -- OnLeave & OnHide hide highlight + owned tooltip
+          b._scripts["OnLeave"](b)
+          assert(not b.hl:IsShown() and not GameTooltip:IsShown(), "OnLeave must hide highlight and GameTooltip")
+          b._scripts["OnEnter"](b)
+          assert(b.hl:IsShown() and GameTooltip:IsOwned(b))
+          b._scripts["OnHide"](b)
+          assert(not b.hl:IsShown() and not GameTooltip:IsShown(), "OnHide must hide highlight and owned GameTooltip")
+
+          -- Bidirectional sync: Settings p.mapPinsBtn click -> ON (calls WMP.Refresh() -> WMP.SyncToggleBtn())
+          sp.mapPinsBtn._scripts["OnClick"](sp.mapPinsBtn)
+          assert(OS.db.ui.showMapPins == true and sp.mapPinsBtn.text:GetText() == "ON", "Settings click must restore showMapPins=true")
+          assert(WMP.pins[1]:IsShown() and b._on == true and b.icon:IsDesaturated() == false,
+            "Settings mapPinsBtn toggle must show pins and sync toggle button back to ON")
+
+          -- Bidirectional sync: /os mappins -> OFF -> ON
+          OS.MainWindow.HandleSlash("mappins")
+          assert(OS.db.ui.showMapPins == false and not WMP.pins[1]:IsShown() and b._on == false and b.icon:IsDesaturated() == true and sp.mapPinsBtn.text:GetText() == "OFF",
+            "/os mappins OFF must hide pins, dim toggle button & sync Settings")
+          OS.MainWindow.HandleSlash("mappins")
+          assert(OS.db.ui.showMapPins == true and WMP.pins[1]:IsShown() and b._on == true and b.icon:IsDesaturated() == false and sp.mapPinsBtn.text:GetText() == "ON",
+            "/os mappins ON must show pins, restore toggle button & sync Settings")
+
+          -- Clicking toggle button while MainWindow is hidden works cleanly without opening MainWindow
+          OS.MainWindow.frame:Hide()
+          b._scripts["OnClick"](b)
+          assert(OS.db.ui.showMapPins == false and not OS.MainWindow.frame:IsShown() and not WMP.pins[1]:IsShown() and b._on == false,
+            "Toggle click with hidden MainWindow must not open MainWindow")
+          OS.MainWindow.ShowTab("settings")
+          assert(sp.mapPinsBtn.text:GetText() == "OFF", "Settings must show OFF when opened after World Map toggle")
+
+          -- Zero post-build SetBackdrop & zero :SetAlpha(0)
+          assert(MockState.setBackdropCalls == bdAfterBuild,
+            "WorldMap toggle & bidirectional sync must make 0 post-build SetBackdrop calls, delta=" .. tostring(MockState.setBackdropCalls - bdAfterBuild))
+          assert(MockState.setAlphaZeroCalls == 0,
+            "WorldMap toggle must make 0 SetAlpha(0) calls, got " .. tostring(MockState.setAlphaZeroCalls))
+          assert(b:GetAlpha() == 1 and b.bg:GetAlpha() == 1 and b.icon:GetAlpha() == 1 and b.ring:GetAlpha() == 1 and b.hl:GetAlpha() == 1,
+            "Toggle button and all child textures must keep alpha == 1")
+
+          WMP.HideAll()
+          WorldMapFrame = nil
+        `,
+          "17t-2 OpenSummonWorldMapToggle geometry, fallback/ScrollContainer anchor, strata sync, reparenting & bidirectional sync"
+        );
+        // Static invariant check: zero :SetAlpha(0) and zero SetBackdrop in UI/WorldMapPins.lua
+        const wmpSrc = fs.readFileSync(path.join(ADDON_DIR, "UI", "WorldMapPins.lua"), "utf8");
+        assert.equal(wmpSrc.includes(":SetAlpha(0)"), false, "UI/WorldMapPins.lua must contain zero :SetAlpha(0)");
+        assert.equal(wmpSrc.includes("SetBackdrop("), false, "UI/WorldMapPins.lua must contain zero SetBackdrop(");
+
+        // 3) 17t-3: Editable Thank-You Message & 464x436 Settings Card Geometry (0 overlap, bounds <= 436, Enter/FocusLost/SaveBtn, sanitize <=180, interpolation, focus preservation, blank/whitespace/||| resets & 255B macro)
+        const L3 = createLuaState();
+        runLua(
+          L3,
+          `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.MainWindow.ShowTab("settings")
+          local sp = OS.MainWindow.panels.settings
+          local card = sp._children[1]
+          assert(card ~= nil and card:GetWidth() == 464 and card:GetHeight() == 436,
+            "Settings card 'a' must be 464x436, got " .. tostring(card and card:GetWidth()) .. "x" .. tostring(card and card:GetHeight()))
+          assert(sp.suGuildBtn == nil, "Deleted sp.suGuildBtn must remain nil")
+
+          -- Verify all required named Settings widgets exist with expected sizes
+          local namedChecks = {
+            { "mapPinsBtn", sp.mapPinsBtn, 46, 17 },
+            { "mapIconSizeBtn", sp.mapIconSizeBtn, 94, 17 },
+            { "rulesetBtn", sp.rulesetBtn, 78, 20 },
+            { "seatsModeBtn", sp.seatsModeBtn, 78, 20 },
+            { "seatsBox", sp.seatsBox, 42, 20 },
+            { "minShardsBox", sp.minShardsBox, 38, 20 },
+            { "adCooldownBox", sp.adCooldownBox, 52, 20 },
+            { "kwBox", sp.kwBox, 134, 20 },
+            { "adTextBox", sp.adTextBox, 440, 22 },
+            { "partyTextBox", sp.partyTextBox, 440, 22 },
+            { "riderThanksBox", sp.riderThanksBox, 440, 22 },
+            { "driverThanksBox", sp.driverThanksBox, 440, 22 },
+            { "saveBtn", sp.saveBtn, 112, 24 },
+            { "testModeBtn", sp.testModeBtn, 78, 20 },
+          }
+          for i = 1, #namedChecks do
+            local c = namedChecks[i]
+            assert(c[2] ~= nil and c[2]:GetWidth() == c[3] and c[2]:GetHeight() == c[4],
+              "Settings widget " .. c[1] .. " must be " .. c[3] .. "x" .. c[4] .. ", got " .. tostring(c[2] and c[2]:GetWidth()) .. "x" .. tostring(c[2] and c[2]:GetHeight()))
+          end
+
+          -- Full geometry check across ALL 45 direct children of card 'a' (incl. Keybindings)
+          local aL, aT = card:GetLeft(), card:GetTop()
+          local rects, foundKeybindings, maxY = {}, false, 0
+          for i = 1, #card._children do
+            local ch = card._children[i]
+            local x1 = ch:GetLeft() - aL
+            local y1 = aT - ch:GetTop()
+            local x2, y2
+            if ch._type == "FontString" then
+              local txt = ch:GetText() or ""
+              if txt:find("Keybindings:", 1, true) then foundKeybindings = true end
+              local rawX2 = ch:GetRight() - aL
+              x2 = (rawX2 > x1) and rawX2 or (x1 + math.max(1, #txt) * 6)
+              y2 = y1 + ((ch._fontObj == "GameFontNormal") and 13 or 11)
+            else
+              x2 = ch:GetRight() - aL
+              y2 = aT - ch:GetBottom()
+            end
+            assert(x1 >= 0 and y1 >= 0 and x2 <= 464 and y2 <= 436,
+              string.format("Settings widget #%d (%s '%s') out of 464x436 bounds: [%.1f,%.1f]-[%.1f,%.1f]",
+                i, tostring(ch._type), tostring(ch:GetText()), x1, y1, x2, y2))
+            if y2 > maxY then maxY = y2 end
+            rects[#rects + 1] = { idx = i, kind = ch._type, txt = ch:GetText(), x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+          end
+          assert(#rects == 45, "Settings card 'a' must contain all 45 widgets, got " .. #rects)
+          assert(foundKeybindings, "Keybindings FontString must be present inside Settings card 'a'")
+          assert(maxY <= 436, "Settings card maxY must be <= 436, got " .. tostring(maxY))
+          for i = 1, #rects do
+            for j = i + 1, #rects do
+              local r1, r2 = rects[i], rects[j]
+              local ov = (r1.x1 < r2.x2 and r2.x1 < r1.x2 and r1.y1 < r2.y2 and r2.y1 < r1.y2)
+              assert(not ov, string.format("Settings widget overlap between #%d (%s '%s' [%.1f,%.1f]-[%.1f,%.1f]) and #%d (%s '%s' [%.1f,%.1f]-[%.1f,%.1f])",
+                r1.idx, r1.kind, r1.txt, r1.x1, r1.y1, r1.x2, r1.y2, r2.idx, r2.kind, r2.txt, r2.x1, r2.y1, r2.x2, r2.y2))
+            end
+          end
+
+          -- Initial defaults shown in both EditBoxes
+          assert(OS.DEFAULTS.rider.thanksText == "Thanks for the summon!")
+          assert(OS.DEFAULTS.driver.thanksText == "Thanks for riding with OpenSummons! Safe travels.")
+          assert(sp.riderThanksBox:GetText() == OS.DEFAULTS.rider.thanksText, "riderThanksBox must initialize to default")
+          assert(sp.driverThanksBox:GetText() == OS.DEFAULTS.driver.thanksText, "driverThanksBox must initialize to default")
+
+          -- Save via OnEnterPressed (strips pipes, tildes, control chars, collapses whitespace)
+          sp.riderThanksBox:SetFocus()
+          sp.riderThanksBox:SetText("  Ty   {driver} for {dest} ({price})!|cffff0000~\\n\\t  ")
+          sp.riderThanksBox._scripts["OnEnterPressed"](sp.riderThanksBox)
+          assert(not sp.riderThanksBox:HasFocus(), "OnEnterPressed must clear focus")
+          assert(OS.db.rider.thanksText == "Ty {driver} for {dest} ({price})! cffff0000",
+            "Rider thanks Enter save/sanitize mismatch: " .. tostring(OS.db.rider.thanksText))
+          assert(sp.riderThanksBox:GetText() == OS.db.rider.thanksText)
+
+          -- Save via Focus-Loss (ClearFocus -> OnEditFocusLost)
+          sp.driverThanksBox:SetFocus()
+          sp.driverThanksBox:SetText("  Cheers   {rider} from {driver} at {dest} ({price})!~|  ")
+          sp.driverThanksBox:ClearFocus()
+          assert(OS.db.driver.thanksText == "Cheers {rider} from {driver} at {dest} ({price})!",
+            "Driver thanks focus-loss save/sanitize mismatch: " .. tostring(OS.db.driver.thanksText))
+          assert(sp.driverThanksBox:GetText() == OS.db.driver.thanksText)
+
+          -- Save via p.saveBtn + <=180 char truncation
+          sp.riderThanksBox:SetText(string.rep("R", 220))
+          sp.driverThanksBox:SetText(string.rep("D", 220))
+          sp.saveBtn._scripts["OnClick"](sp.saveBtn)
+          assert(#OS.db.rider.thanksText == 180 and OS.db.rider.thanksText == string.rep("R", 180),
+            "saveBtn must clamp riderThanksBox to <=180 chars, got " .. #OS.db.rider.thanksText)
+          assert(#OS.db.driver.thanksText == 180 and OS.db.driver.thanksText == string.rep("D", 180),
+            "saveBtn must clamp driverThanksBox to <=180 chars, got " .. #OS.db.driver.thanksText)
+          assert(sp.riderThanksBox:GetText() == OS.db.rider.thanksText and sp.driverThanksBox:GetText() == OS.db.driver.thanksText)
+
+          -- UI.RefreshSettings() syncs unfocused boxes AND preserves in-focus drafts
+          OS.db.rider.thanksText = "Synced Rider Msg"
+          OS.db.driver.thanksText = "Synced Driver Msg"
+          OS.MainWindow.RefreshSettings()
+          assert(sp.riderThanksBox:GetText() == "Synced Rider Msg" and sp.driverThanksBox:GetText() == "Synced Driver Msg",
+            "RefreshSettings must sync unfocused thank-you boxes")
+
+          sp.riderThanksBox:SetFocus()
+          sp.riderThanksBox:SetText("In-focus rider draft")
+          sp.driverThanksBox:SetFocus()
+          sp.driverThanksBox:SetText("In-focus driver draft")
+          OS.db.rider.thanksText = "External Rider Overwrite"
+          OS.db.driver.thanksText = "External Driver Overwrite"
+          OS.MainWindow.RefreshSettings()
+          assert(sp.riderThanksBox:GetText() == "In-focus rider draft" and sp.driverThanksBox:GetText() == "In-focus driver draft",
+            "RefreshSettings must preserve in-focus text in both thank-you boxes")
+          sp.riderThanksBox:ClearFocus()
+          sp.driverThanksBox:ClearFocus()
+          assert(OS.db.rider.thanksText == "In-focus rider draft" and OS.db.driver.thanksText == "In-focus driver draft",
+            "Focus-loss after draft must persist edited text")
+
+          -- Blank / whitespace-only / ||| inputs reset to defaults via Enter, Focus-Loss, and saveBtn
+          local badInputs = { "", "   \\t  ", "|||", "~|~" }
+          for _, bad in ipairs(badInputs) do
+            sp.riderThanksBox:SetFocus()
+            sp.riderThanksBox:SetText(bad)
+            sp.riderThanksBox._scripts["OnEnterPressed"](sp.riderThanksBox)
+            assert(OS.db.rider.thanksText == OS.DEFAULTS.rider.thanksText and sp.riderThanksBox:GetText() == OS.DEFAULTS.rider.thanksText,
+              "Rider Enter with '" .. bad .. "' must reset to default")
+
+            sp.driverThanksBox:SetFocus()
+            sp.driverThanksBox:SetText(bad)
+            sp.driverThanksBox:ClearFocus()
+            assert(OS.db.driver.thanksText == OS.DEFAULTS.driver.thanksText and sp.driverThanksBox:GetText() == OS.DEFAULTS.driver.thanksText,
+              "Driver focus-loss with '" .. bad .. "' must reset to default")
+
+            sp.riderThanksBox:SetText(bad)
+            sp.driverThanksBox:SetText(bad)
+            sp.saveBtn._scripts["OnClick"](sp.saveBtn)
+            assert(OS.db.rider.thanksText == OS.DEFAULTS.rider.thanksText and sp.riderThanksBox:GetText() == OS.DEFAULTS.rider.thanksText,
+              "Rider saveBtn with '" .. bad .. "' must reset to default")
+            assert(OS.db.driver.thanksText == OS.DEFAULTS.driver.thanksText and sp.driverThanksBox:GetText() == OS.DEFAULTS.driver.thanksText,
+              "Driver saveBtn with '" .. bad .. "' must reset to default")
+          end
+
+          -- Direct DB corruption also displays defaults on RefreshSettings()
+          OS.db.rider.thanksText = "|||"
+          OS.db.driver.thanksText = "   "
+          OS.MainWindow.RefreshSettings()
+          assert(sp.riderThanksBox:GetText() == OS.DEFAULTS.rider.thanksText and sp.driverThanksBox:GetText() == OS.DEFAULTS.driver.thanksText,
+            "RefreshSettings must show default text when DB contains blank/||| values")
+
+          -- Rider.ThankAndLeave() interpolation ({driver}, {dest}, {price} incl. Free) & never-empty whisper on blank/|||/nil/secret/empty-placeholder
+          local function runRiderThanks(tpl, isQr, price)
+            OS.db.rider.autoThank = true
+            OS.db.rider.thanksText = tpl
+            MockState.sentChat = {}
+            MockState.inGroup = false
+            OS.Rider.active = {
+              id = "RdThk1", driver = "Summon Lock", rawDriver = "Summon Lock",
+              dest = "Orgrimmar", price = price or 25000, isQuickRide = isQr or false,
+              stage = "paid", status = "accepted", thanked = false,
+            }
+            assert(OS.Rider.ThankAndLeave() == true and OS.Rider.active == nil)
+            assert(#MockState.sentChat == 1 and MockState.sentChat[1].chatType == "WHISPER" and MockState.sentChat[1].chanId == "Summon Lock",
+              "ThankAndLeave must emit 1 whisper to Summon Lock")
+            return MockState.sentChat[1].msg
+          end
+          assert(runRiderThanks("Ty {driver} for {dest} ({price})!", false, 25000) == "Ty Summon Lock for Orgrimmar (2g 50s)!",
+            "Rider ThankAndLeave must interpolate {driver}/{dest}/{price}")
+          assert(runRiderThanks("Quick thanks {driver} at {dest} ({price})", true, 0) == "Quick thanks Summon Lock at Orgrimmar (Free)",
+            "Rider ThankAndLeave Quick Ride 0c must interpolate {price} as Free")
+          MockState.secretSet["SEC_RIDER_THANKS"] = true
+          for _, bad in ipairs({ "", "   ", "|||", "{rider}", "SEC_RIDER_THANKS" }) do
+            local got = runRiderThanks(bad, false, 25000)
+            assert(got == OS.DEFAULTS.rider.thanksText and got ~= "",
+              "Rider ThankAndLeave with '" .. tostring(bad) .. "' must emit default, got '" .. tostring(got) .. "'")
+          end
+          assert(runRiderThanks(nil, false, 25000) == OS.DEFAULTS.rider.thanksText, "Rider ThankAndLeave with nil must emit default")
+
+          -- Driver NextButtonPlan() macro interpolation ({rider}, {driver}, {dest}, {price}), never-empty whisper on blank/|||/nil/secret & <=255B with intact /uninvite
+          OS.Driver.Open("Kargath", 30000, 3, "ThanksTest")
+          MockState.inGroup = true
+          MockState.isLeader = true
+          MockState.groupMembers = { { unit = "party1", name = "BobRider-Twisting Nether", connected = true } }
+          OS.Driver.ScanRoster()
+          local function driverMacroFor(tpl, price, isQr, rawName, cleanName)
+            OS.db.driver.thanksText = tpl
+            OS.Driver.queue = { {
+              id = "DrThk1", rider = cleanName or "BobRider", rawRider = rawName or "BobRider-Twisting Nether",
+              key = OS.Key(rawName or "BobRider-Twisting Nether"), adapterId = "native",
+              price = price ~= nil and price or 30000, isQuickRide = isQr or false,
+              stage = "paid", status = "accepted",
+            } }
+            local pl = OS.Driver.NextButtonPlan(nil)
+            assert(pl.mode == "thanks", "Paid rider must produce thanks plan, got " .. tostring(pl.mode))
+            assert(#pl.macro <= 255, "Driver thanks macro exceeded 255B: " .. #pl.macro)
+            return pl.macro
+          end
+
+          local mInterp = driverMacroFor("Ty {rider} from {driver} at {dest} ({price})!", 30000, false)
+          assert(mInterp:find("/w BobRider-TwistingNether Ty BobRider from Test Warlock at Kargath (3g)!", 1, true),
+            "Driver macro must interpolate {rider}/{driver}/{dest}/{price}, got: " .. tostring(mInterp))
+          assert(mInterp:find("/uninvite BobRider-TwistingNether", 1, true), "Driver macro must keep intact /uninvite")
+
+          local mFree = driverMacroFor("Free ride {rider} ({price})!", 0, true)
+          assert(mFree:find("/w BobRider-TwistingNether Free ride BobRider (Free)!", 1, true),
+            "Driver Quick Ride 0c macro must interpolate {price} as Free, got: " .. tostring(mFree))
+
+          MockState.secretSet["SEC_DRIVER_THANKS"] = true
+          for _, bad in ipairs({ "", "   ", "|||", "SEC_DRIVER_THANKS" }) do
+            local mBad = driverMacroFor(bad, 30000, false)
+            assert(mBad:find("/w BobRider-TwistingNether " .. OS.DEFAULTS.driver.thanksText, 1, true),
+              "Driver macro with '" .. tostring(bad) .. "' must emit default thanks, got: " .. tostring(mBad))
+            assert(mBad:find("/uninvite BobRider-TwistingNether", 1, true), "Driver fallback macro must keep intact /uninvite")
+          end
+          local mNil = driverMacroFor(nil, 30000, false)
+          assert(mNil:find("/w BobRider-TwistingNether " .. OS.DEFAULTS.driver.thanksText, 1, true) and mNil:find("/uninvite BobRider-TwistingNether", 1, true),
+            "Driver macro with nil must emit default thanks and intact /uninvite")
+
+          -- #1271: editing sp.driverThanksBox via Enter, Focus-Loss, and sp.saveBtn updates OpenSummonCastButton macrotext immediately
+          OS.MainWindow.ShowTab("settings")
+          OS.MainWindow.SyncCastButton()
+          assert(OS.MainWindow.castBtn ~= nil, "OpenSummonCastButton must exist")
+          sp.driverThanksBox:SetFocus()
+          sp.driverThanksBox:SetText("Enter thanks {rider}!")
+          sp.driverThanksBox._scripts["OnEnterPressed"](sp.driverThanksBox)
+          assert(tostring(OS.MainWindow.castBtn:GetAttribute("macrotext")):find("/w BobRider-TwistingNether Enter thanks BobRider!", 1, true),
+            "#1271 driverThanksBox Enter must immediately update castBtn macrotext, got: " .. tostring(OS.MainWindow.castBtn:GetAttribute("macrotext")))
+
+          sp.driverThanksBox:SetFocus()
+          sp.driverThanksBox:SetText("Blur thanks {rider}!")
+          sp.driverThanksBox:ClearFocus()
+          assert(tostring(OS.MainWindow.castBtn:GetAttribute("macrotext")):find("/w BobRider-TwistingNether Blur thanks BobRider!", 1, true),
+            "#1271 driverThanksBox Focus-Loss must immediately update castBtn macrotext, got: " .. tostring(OS.MainWindow.castBtn:GetAttribute("macrotext")))
+
+          sp.driverThanksBox:SetText("SaveBtn thanks {rider}!")
+          sp.saveBtn._scripts["OnClick"](sp.saveBtn)
+          assert(tostring(OS.MainWindow.castBtn:GetAttribute("macrotext")):find("/w BobRider-TwistingNether SaveBtn thanks BobRider!", 1, true),
+            "#1271 sp.saveBtn must immediately update castBtn macrotext to latest driverThanksBox value, got: " .. tostring(OS.MainWindow.castBtn:GetAttribute("macrotext")))
+
+          -- Extreme length: 180-char + 200-char thanksText & long rider name -> <=255B with non-empty whisper & intact /uninvite
+          MockState.groupMembers = { { unit = "party1", name = "Superlongridername-Reallylongrealmname", connected = true } }
+          OS.Driver.ScanRoster()
+          for _, len in ipairs({ 180, 200 }) do
+            local mLong = driverMacroFor(string.rep("X", len), 30000, false, "Superlongridername-Reallylongrealmname", "Superlongridername")
+            assert(#mLong <= 255, "Long (" .. len .. ") thanks macro must stay <= 255B, got " .. #mLong)
+            assert(mLong:find("/w Superlongridername-Reallylongrealmname X", 1, true), "Long thanks macro must keep non-empty whisper")
+            assert(mLong:sub(-#"/uninvite Superlongridername-Reallylongrealmname") == "/uninvite Superlongridername-Reallylongrealmname",
+              "Long thanks macro must keep intact trailing /uninvite, got: " .. tostring(mLong))
+          end
+          OS.Driver.Close()
+        `,
+          "17t-3 Settings 464x436 45-widget zero-overlap geometry, editable thank-you boxes, sanitization, interpolation & fallback"
+        );
+      });
+
+      // 17u. Wave 2 P0/P1/P2 regressions across Slices A-D
+      runSub("17u", () => {
+        const makeForeverState = (pre = "") => createLuaState(`
+          MockState.realm = ""
+          MockState.normalizedRealm = ""
+          MockState.guid = "Player-6939-00001234"
+          MockState.channels = { General = 1, Trade = 2, Services = 4, SummonersUnion = 6, OpenSummonH = 7, WuberRideH = 8, WyftRideH = 9 }
+          MockState.channelById = { [1] = "General", [2] = "Trade", [4] = "Services", [6] = "SummonersUnion", [7] = "OpenSummonH", [8] = "WuberRideH", [9] = "WyftRideH" }
+          ${pre}
+        `);
+        const helper = `
+          local function MkD(dest, price, st, slot, ver, f35)
+            local f = {}
+            for i = 1, 35 do f[i] = "" end
+            f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[13], f[16] =
+              dest or "Orgrimmar", "1454", "452", "638", tostring(price ~= nil and price or 20000), "summon", st or "open", "1", "3", "H", ver or "2.9.31", "0", "1"
+            f[27] = slot and tostring(slot) or ""
+            f[29] = "A"
+            f[32] = "A6939"
+            if f35 then f[35] = f35 end
+            return "D~1~" .. table.concat(f, "~")
+          end
+          local function CntSent(pfx, ct, tgtSub, kindPfx)
+            local n, last = 0, nil
+            for i = 1, #MockState.sentAddon do
+              local m = MockState.sentAddon[i]
+              local okT = true
+              if tgtSub then
+                local nm = type(m.target) == "number" and MockState.channelById[m.target] or tostring(m.target or "")
+                okT = nm:lower() == tgtSub:lower()
+              end
+              if m.prefix == pfx and (not ct or m.chatType == ct) and okT and (not kindPfx or m.msg:sub(1, #kindPfx) == kindPfx) then
+                n = n + 1; last = m
+              end
+            end
+            return n, last
+          end
+          local function WhisperQTargets()
+            local set, list = {}, {}
+            for i = 1, #MockState.sentAddon do
+              local m = MockState.sentAddon[i]
+              if m.prefix == "WUBER" and m.chatType == "WHISPER" and m.msg:sub(1, 4) == "Q~1~" then
+                local t = tostring(m.target or "")
+                set[t:lower()] = (set[t:lower()] or 0) + 1
+                list[#list + 1] = { target = t, msg = m.msg, time = m.time }
+              end
+            end
+            return set, list
+          end
+        `;
+
+        // 17u-1 (D-07): Driver.lua tonumber in UNIT_SPELLCAST_* (no nil _dq crash)
+        const L1 = createLuaState();
+        runLua(L1, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.db.driver.autoInvite = false
+          OS.Driver.Open("Orgrimmar", 25000, 3, "D07")
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "SpellRider", connected = true } }
+          OS.Driver.ScanRoster()
+          OS.Emit("RIDE_REQUEST", { id = "SpCast", rider = "SpellRider", rawRider = "SpellRider", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          assert(#OS.Driver.queue == 1, "Expected queued rider for D-07")
+          local e = OS.Driver.queue[1]
+          OS.Driver.AcceptById(e.id)
+          OS.Driver.ScanRoster()
+          assert(e.stage == "joined", "Expected rider stage joined, got " .. tostring(e.stage))
+
+          local err0 = #__OS_TEST_ERRORS
+          OS.Driver.pendingSummonReqId = e.id
+          OS.Driver.pendingSummonAt = MockState.time
+          -- String spellID in a3 exercises _dq(a3) == 698
+          OS.FireWowEvent("UNIT_SPELLCAST_START", "player", "Cast-3-1234-0-0-698", "698")
+          assert(#__OS_TEST_ERRORS == err0 and e.stage == "summoning" and OS.Driver.castingReqId == e.id,
+            "D-07 UNIT_SPELLCAST_START with string spellID '698' must not crash and must enter summoning, got stage=" .. tostring(e.stage))
+
+          -- String spell name + empty string a3 exercises _dq("") + _dq(name) + _bi(a2)
+          OS.FireWowEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "Ritual of Summoning", "")
+          assert(#__OS_TEST_ERRORS == err0 and e.stage == "portal",
+            "D-07 UNIT_SPELLCAST_CHANNEL_START with string args must advance to portal, got " .. tostring(e.stage))
+
+          -- String spellID in a2 exercises _dq(a2) == 698
+          OS.FireWowEvent("UNIT_SPELLCAST_INTERRUPTED", "player", "698", nil)
+          assert(#__OS_TEST_ERRORS == err0 and OS.Driver.castingReqId == nil and e.stage == "joined",
+            "D-07 UNIT_SPELLCAST_INTERRUPTED with string '698' must clear castingReqId and revert to joined")
+
+          -- Non-summon string spellID ignored without error
+          OS.FireWowEvent("UNIT_SPELLCAST_FAILED", "player", "Shadow Bolt", "686")
+          assert(#__OS_TEST_ERRORS == err0 and OS.Driver.lastSummonFailAt == 0,
+            "D-07 non-summon UNIT_SPELLCAST_FAILED must be ignored without error")
+
+          -- Summon UNIT_SPELLCAST_FAILED with string spellID sets lastSummonFailAt
+          OS.FireWowEvent("UNIT_SPELLCAST_FAILED", "player", "Cast-3-1234-0-0-698", "698")
+          assert(#__OS_TEST_ERRORS == err0 and OS.Driver.lastSummonFailAt == MockState.time,
+            "D-07 summon UNIT_SPELLCAST_FAILED with string '698' must record lastSummonFailAt")
+
+          -- UNIT_SPELLCAST_CHANNEL_STOP with string args + secret guard
+          OS.Driver.castingReqId = e.id
+          e.stage = "summoning"
+          OS.FireWowEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Ritual of Summoning", "698")
+          assert(#__OS_TEST_ERRORS == err0 and OS.Driver.castingReqId == nil and e.stage == "joined",
+            "D-07 UNIT_SPELLCAST_CHANNEL_STOP with string args must clear castingReqId cleanly")
+
+          MockState.secretSet["SEC_SPELL"] = true
+          OS.FireWowEvent("UNIT_SPELLCAST_START", "player", "SEC_SPELL", "SEC_SPELL")
+          assert(#__OS_TEST_ERRORS == err0, "D-07 secret spell args must not error")
+          OS.Driver.Close()
+        `, "17u-1 D-07 Driver.lua tonumber in UNIT_SPELLCAST_* (no nil _dq crash)");
+
+        // 17u-2 (D-01): Hyphenated Forever name "Jean-Luc Vane" preservation vs realmed "BobRider-TwistingNether"
+        const L2a = makeForeverState(`MockState.playerName = "Jean-Luc Vane"`);
+        runLua(L2a, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(OS.PlayerRealm() == "", "Forever test state must be realmless")
+          assert(OS.Key("Jean-Luc Vane") == "jean-luc vane",
+            "D-01 realmless OS.Key must preserve space in hyphenated name, got " .. tostring(OS.Key("Jean-Luc Vane")))
+          assert(OS.CompactTarget("Jean-Luc Vane", false) == "Jean-Luc Vane",
+            "D-01 realmless CompactTarget(false) must preserve 'Jean-Luc Vane', got " .. tostring(OS.CompactTarget("Jean-Luc Vane", false)))
+          assert(OS.CompactTarget("Jean-Luc Vane", true) == "Jean-Luc-Vane",
+            "D-01 realmless CompactTarget(true) must convert spaces to '-' for /w, got " .. tostring(OS.CompactTarget("Jean-Luc Vane", true)))
+          assert(OS.Key("Jean-Luc") == "jean-luc")
+          assert(OS.IsSelf("Jean-Luc Vane") == true and OS.IsSelf("Jean-Luc") == false,
+            "D-01 OS.IsSelf must match hyphenated Forever self 'Jean-Luc Vane' without falsely matching 'Jean-Luc'")
+        `, "17u-2a D-01 realmless Forever hyphenated 'Jean-Luc Vane' preservation");
+
+        const L2b = createLuaState(`MockState.realm = "EU-PvE"`);
+        runLua(L2b, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(OS.Key("BobRider-Twisting Nether") == "bobrider-twistingnether",
+            "D-01 realmed OS.Key must compact realm tail spaces, got " .. tostring(OS.Key("BobRider-Twisting Nether")))
+          assert(OS.Key("BobRider-TwistingNether") == "bobrider-twistingnether")
+          assert(OS.CompactTarget("BobRider-Twisting Nether", false) == "BobRider-TwistingNether",
+            "D-01 realmed CompactTarget(false) must compact realm tail, got " .. tostring(OS.CompactTarget("BobRider-Twisting Nether", false)))
+          assert(OS.CompactTarget("BobRider-Twisting Nether", true) == "BobRider-TwistingNether")
+          assert(OS.Key("CrossGuy-US PvP") == "crossguy-uspvp")
+          MockState.realm = "Twisting Nether"
+          assert(OS.Key("BobRider-TwistingNether") == "bobrider" and OS.CompactTarget("BobRider-Twisting Nether", false) == "BobRider",
+            "D-01 same-realm stripping must remain intact")
+        `, "17u-2b D-01 realmed 'BobRider-TwistingNether' compaction");
+
+        // 17u-3 (A-04 / D-12): 20/20 disabled-slot ghost & sticky-slot MkCp()/MC() halt without infinite 4s leave thrash
+        const L3a = createLuaState(`
+          MockState.realm = ""
+          MockState.normalizedRealm = ""
+          MockState.guid = "Player-6939-00001234"
+          MockState.channels = { General = 1, Trade = 2 }
+          MockState.channelById = { [1] = "General", [2] = "Trade" }
+          for i = 3, 18 do
+            local nm = "FullChan" .. i
+            MockState.channels[nm] = i
+            MockState.channelById[i] = nm
+          end
+          MockState.channels["WuberLiftH"] = 19; MockState.channelById[19] = "WuberLiftH"
+          MockState.channels["OpenSummonAmberH"] = 20; MockState.channelById[20] = "OpenSummonAmberH"
+          MockState.disabledChannels["WuberLiftH"] = true
+          MockState.disabledChannels["OpenSummonAmberH"] = true
+          __leaveCounts = {}
+          local _origLeave = LeaveChannelByName
+          function LeaveChannelByName(nm)
+            __leaveCounts[nm] = (__leaveCounts[nm] or 0) + 1
+            if MockState.disabledChannels[nm] then return end
+            return _origLeave(nm)
+          end
+        `);
+        runLua(L3a, `
+          local OS = OpenSummon
+          local wb, na = OS.AdapterHost.Get("wuber"), OS.AdapterHost.Get("native")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.AdapterHost.SetEnabled("sumunion", false)
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(wb.ReachFacts().channelCapHit == true and wb.ReachFacts().needsManualJoin == true,
+            "A-04 20/20 disabled-slot ghost must trigger Wuber MkCp() cleanly")
+          assert(na.ReachFacts().channelCapHit == true and na.ReachFacts().needsManualJoin == true,
+            "D-12 20/20 disabled-slot ghost must trigger Native MC() cleanly")
+          assert((__leaveCounts["WuberLiftH"] or 0) == 0 and (__leaveCounts["OpenSummonAmberH"] or 0) == 0,
+            "A-04/D-12 must skip disabled=true ghost slots (0 LeaveChannelByName calls), got wb=" ..
+            tostring(__leaveCounts["WuberLiftH"]) .. " na=" .. tostring(__leaveCounts["OpenSummonAmberH"]))
+          for i = 1, 6 do MockState.time = MockState.time + 4.5; OS.RunTickers() end
+          assert((__leaveCounts["WuberLiftH"] or 0) == 0 and (__leaveCounts["OpenSummonAmberH"] or 0) == 0,
+            "A-04/D-12 must NOT thrash LeaveChannelByName across 4s ticks on 20/20 disabled ghosts")
+        `, "17u-3a A-04/D-12 20/20 disabled-slot ghost MkCp()/MC() halt without 4s leave thrash");
+
+        const L3b = createLuaState(`
+          MockState.realm = ""
+          MockState.normalizedRealm = ""
+          MockState.guid = "Player-6939-00001234"
+          MockState.channels = { General = 1, Trade = 2 }
+          MockState.channelById = { [1] = "General", [2] = "Trade" }
+          for i = 3, 18 do
+            local nm = "FullChan" .. i
+            MockState.channels[nm] = i
+            MockState.channelById[i] = nm
+          end
+          MockState.channels["WuberLiftH"] = 19; MockState.channelById[19] = "WuberLiftH"
+          MockState.channels["OpenSummonAmberH"] = 20; MockState.channelById[20] = "OpenSummonAmberH"
+          __leaveCounts = {}
+          function LeaveChannelByName(nm)
+            __leaveCounts[nm] = (__leaveCounts[nm] or 0) + 1
+            -- Sticky ghost: server never removes channel on leave
+          end
+        `);
+        runLua(L3b, `
+          local OS = OpenSummon
+          local wb, na = OS.AdapterHost.Get("wuber"), OS.AdapterHost.Get("native")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.AdapterHost.SetEnabled("sumunion", false)
+          OS.FireWowEvent("PLAYER_LOGIN")
+          -- Both adapters adopt their pre-joined non-disabled slot; refuse them so both try to rotate at 20/20
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "WRONG_PASSWORD", "", "", "19. WuberLiftH", "", "", 0, 19, "WuberLiftH")
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "WRONG_PASSWORD", "", "", "20. OpenSummonAmberH", "", "", 0, 20, "OpenSummonAmberH")
+          assert(__leaveCounts["WuberLiftH"] == 1 and __leaveCounts["OpenSummonAmberH"] == 1,
+            "Refusal leaves sticky channel once before 20/20 rotation")
+          -- First 4s rotation hits 20/20 -> LvOt/JS tries leaving sticky slot once & records 120s S.stkL/W.slL
+          MockState.time = MockState.time + 4.5; OS.RunTickers()
+          assert(__leaveCounts["WuberLiftH"] == 2 and __leaveCounts["OpenSummonAmberH"] == 2,
+            "First 20/20 rotation attempt tries leaving sticky addon slot once, got wb=" ..
+            tostring(__leaveCounts["WuberLiftH"]) .. " na=" .. tostring(__leaveCounts["OpenSummonAmberH"]))
+          -- Next 4s retry sees 120s S.stkL/W.slL cooldown -> halts via MkCp()/MC() with 0 extra leaves
+          for i = 1, 6 do MockState.time = MockState.time + 4.5; OS.RunTickers() end
+          assert(wb.ReachFacts().channelCapHit == true and na.ReachFacts().channelCapHit == true,
+            "A-04/D-12 sticky-slot 120s cooldown must halt via MkCp()/MC() instead of looping")
+          assert(__leaveCounts["WuberLiftH"] == 2 and __leaveCounts["OpenSummonAmberH"] == 2,
+            "A-04/D-12 must halt with 0 further leaves across 6x 4.5s ticks, got wb=" ..
+            tostring(__leaveCounts["WuberLiftH"]) .. " na=" .. tostring(__leaveCounts["OpenSummonAmberH"]))
+        `, "17u-3b A-04/D-12 20/20 sticky-slot 120s cooldown halts at 1 leave via MkCp()/MC()");
+
+        // 17u-4 (A-05): Forever syncListOnJoin InvalidChannel(7) immunity (S.jAsk)
+        const L4 = makeForeverState(`
+          MockState.channels["WuberRideH"] = nil; MockState.channelById[8] = nil
+        `);
+        runLua(L4, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.FireWowEvent("PLAYER_LOGIN")
+          -- JnSl(1) joined WuberRideH synchronously & armed S.jAsk["wuberrideh"] + 3s S.tF ping
+          assert(wb.ActiveChannelName() == "WuberRideH" and MockState.channels["WuberRideH"] ~= nil)
+          local rid = MockState.channels["WuberRideH"]
+
+          -- Fire InvalidChannel(7) at +3.1s (< JG=4s): S.jAsk immunity preserves WuberRideH & resets S.pS
+          MockState.sendAddonResult = 7
+          MockState.time = MockState.time + 3.1
+          OS.RunTickers()
+          assert(wb.ActiveChannelName() == "WuberRideH" and MockState.channels["WuberRideH"] == rid,
+            "A-05 InvalidChannel(7) within <4s S.jAsk window must NOT leave or blacklist WuberRideH, got " .. tostring(wb.ActiveChannelName()))
+
+          -- YOU_JOINED clears S.jAsk and retries Ping cleanly once channel is ready
+          MockState.sendAddonResult = 0
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", rid .. ". WuberRideH", "", "", 0, rid, "WuberRideH")
+          assert(CntSent("WUBER", "CHANNEL", "WuberRideH", "Q~1~") == 1,
+            "A-05 YOU_JOINED after S.jAsk InvalidChannel(7) must clear S.jAsk and retry channel Q")
+
+          -- S.nx syncListOnJoin InvalidChannel(7) immunity: lock WuberRideH -> M.sn joins WuberLiftH while result==7 -> stays in S.nx, retries M.cq on YOU_JOINED
+          MockState.sendAddonResult = 7
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "CHANNEL", "A05 Lock", "", "", rid, rid .. ". WuberRideH")
+          MockState.time = MockState.time + 1.0; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "WuberLiftH" and MockState.channels["WuberLiftH"] ~= nil,
+            "A-05 S.nx InvalidChannel(7) within S.jAsk must keep WuberLiftH in S.nx without M.fn skip/leave, got " .. tostring(wb.ReachFacts().nextChannel))
+          local lid = MockState.channels["WuberLiftH"]
+          MockState.sendAddonResult = 0
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", lid .. ". WuberLiftH", "", "", 0, lid, "WuberLiftH")
+          assert(CntSent("WUBER", "CHANNEL", "WuberLiftH", "Q~1~") == 1,
+            "A-05 YOU_JOINED on S.nx after InvalidChannel(7) must retry M.cq cold Q")
+
+          -- After S.jAsk expires (>4s & cleared), InvalidChannel(7) on unlocked primary DOES advance normally
+          OS.AdapterHost.SetEnabled("wuber", false)
+          MockState.channels["WuberRideH"] = nil; MockState.channelById[rid] = nil
+          MockState.channels["WuberLiftH"] = nil; MockState.channelById[lid] = nil
+          OS.AdapterHost.SetEnabled("wuber", true)
+          assert(wb.ActiveChannelName() == "WuberRideH")
+          MockState.time = MockState.time + 5; OS.RunTickers() -- past JG=4s
+          MockState.sendAddonResult = 7
+          wb:Ping()
+          MockState.sendAddonResult = 0
+          assert(MockState.channels["WuberRideH"] == nil,
+            "A-05 InvalidChannel(7) after S.jAsk expires must still leave & advance unlocked slot")
+        `, "17u-4 A-05 Forever syncListOnJoin InvalidChannel(7) S.jAsk immunity & YOU_JOINED retry");
+
+        // 17u-5 (A-01 / A-02 / A-03): S.nP / S.pJn / ActI wedges & combat S.tNx deferral
+        const L5a = makeForeverState();
+        runLua(L5a, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- A-01(1): missed YOU_JOINED while Ci(nn)>0 -> S.tNx adopts S.nP into S.nx & sends cold Q
+          local origJoin = JoinTemporaryChannel
+          function JoinTemporaryChannel(nm) MockState.joinedAttempts[#MockState.joinedAttempts + 1] = nm end
+          function JoinChannelByName(nm) JoinTemporaryChannel(nm) end
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "CHANNEL", "A01 Lock", "", "", 8, "8. WuberRideH")
+          MockState.time = MockState.time + 0.5; OS.RunTickers() -- queues async S.nP = WuberLiftH
+          assert(wb.ReachFacts().nextChannel == "", "Pending S.nP must not yet appear as S.nx")
+          MockState.channels["WuberLiftH"] = 14; MockState.channelById[14] = "WuberLiftH"
+          MockState.sentAddon = {}
+          MockState.time = MockState.time + 4.2; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "WuberLiftH" and MockState.channels["WuberLiftH"] == 14,
+            "A-01 S.tNx must adopt Ci(nn)>0 into S.nx instead of falsely refusing, got " .. tostring(wb.ReachFacts().nextChannel))
+          assert(CntSent("WUBER", "CHANNEL", "WuberLiftH", "Q~1~") == 1, "A-01 S.tNx adoption must send 1 cold Q")
+
+          -- A-03: ActI() taking S.nx into S.ch must call ClrNx() so S.nx ~= S.ch
+          MockState.channels["WuberRideH"] = nil; MockState.channelById[8] = nil
+          wb:Ping() -- S.ch missing -> ActI() falls back to FJ(true) -> adopts WuberLiftH and clears S.nx
+          assert(wb.ActiveChannelName() == "WuberLiftH" and wb.ReachFacts().nextChannel == "",
+            "A-03 ActI() taking S.nx into S.ch must clear S.nx, got ch=" .. tostring(wb.ActiveChannelName()) .. " nx=" .. tostring(wb.ReachFacts().nextChannel))
+          JoinTemporaryChannel = origJoin; JoinChannelByName = origJoin
+        `, "17u-5a A-01 S.tNx adoption of Ci(nn)>0 & A-03 ActI() ClrNx()");
+
+        const L5b = makeForeverState();
+        runLua(L5b, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- A-01(2): S.tNx firing in combat defers WITHOUT skipping/blacklisting WuberLiftH
+          local origJoin = JoinTemporaryChannel
+          function JoinTemporaryChannel(nm) MockState.joinedAttempts[#MockState.joinedAttempts + 1] = nm end
+          function JoinChannelByName(nm) JoinTemporaryChannel(nm) end
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "CHANNEL", "A01Cb Lock", "", "", 8, "8. WuberRideH")
+          MockState.time = MockState.time + 0.5; OS.RunTickers() -- S.nP = WuberLiftH armed
+          MockState.combat = true
+          MockState.time = MockState.time + 4.2; OS.RunTickers() -- S.tNx fires in combat -> defer, NO skip
+          MockState.combat = false
+          JoinTemporaryChannel = origJoin; JoinChannelByName = origJoin
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+          MockState.time = MockState.time + 4.2; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "WuberLiftH",
+            "A-01 combat S.tNx deferral must NOT skip WuberLiftH (must join WuberLiftH after combat), got " .. tostring(wb.ReachFacts().nextChannel))
+        `, "17u-5b A-01 combat S.tNx deferral without false refusal");
+
+        const L5c = makeForeverState();
+        runLua(L5c, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- A-02(1): LkLv clears wedged S.pJn/S.pL so passive S.nx proceeds cleanly
+          local origJoin = JoinTemporaryChannel
+          function JoinTemporaryChannel(nm) MockState.joinedAttempts[#MockState.joinedAttempts + 1] = nm end
+          function JoinChannelByName(nm) JoinTemporaryChannel(nm) end
+          -- 3 whisper Z votes for slot #6 trigger SwSl(6) -> async ArmP sets S.pJn = WuberRouteH
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~6~f~Orgrimmar~~01AAPjnV1", "WHISPER", "PjnP1")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~6~f~Orgrimmar~~01AAPjnV2", "WHISPER", "PjnP2")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~6~f~Orgrimmar~~01AAPjnV3", "WHISPER", "PjnP3")
+          -- Before 4s timeout, peer D locks WuberRideH -> LkLv must clear S.pJn & allow S.nx join
+          JoinTemporaryChannel = origJoin; JoinChannelByName = origJoin
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "CHANNEL", "A02 Lock", "", "", 8, "8. WuberRideH")
+          MockState.time = MockState.time + 4.5; OS.RunTickers()
+          assert(wb.ReachFacts().locked == true and wb.ActiveChannelName() == "WuberRideH" and wb.ReachFacts().nextChannel == "WuberRouteH",
+            "A-02 LkLv must clear S.pJn so passive S.nx joins voted WuberRouteH, got ch=" .. tostring(wb.ActiveChannelName()) .. " nx=" .. tostring(wb.ReachFacts().nextChannel))
+
+          -- A-02(2): ArmP timeout in combat clears S.pJn before returning on IsCB()
+          OS.AdapterHost.SetEnabled("wuber", false)
+          MockState.channels["WuberRideH"] = nil; MockState.channelById[8] = nil
+          MockState.channels["WuberLiftH"] = nil
+          for id, nm in pairs(MockState.channelById) do if nm == "WuberLiftH" then MockState.channelById[id] = nil end end
+          function JoinTemporaryChannel(nm) MockState.joinedAttempts[#MockState.joinedAttempts + 1] = nm end
+          function JoinChannelByName(nm) JoinTemporaryChannel(nm) end
+          OS.AdapterHost.SetEnabled("wuber", true) -- JnSl(1) -> ArmP sets S.pJn = WuberRideH
+          MockState.combat = true
+          MockState.time = MockState.time + 4.2; OS.RunTickers() -- ArmP fires in combat -> clears S.pJn, sets defW
+          MockState.combat = false
+          JoinTemporaryChannel = origJoin; JoinChannelByName = origJoin
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED") -- ResD -> JnPg joins WuberRideH
+          assert(wb.ActiveChannelName() == "WuberRideH" and MockState.channels["WuberRideH"] ~= nil,
+            "A-02 ArmP combat exit must recover cleanly onto WuberRideH")
+          local rid2 = MockState.channels["WuberRideH"]
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "CHANNEL", "A02 Lock2", "", "", rid2, rid2 .. ". WuberRideH")
+          MockState.time = MockState.time + 4.5; OS.RunTickers()
+          assert(wb.ReachFacts().nextChannel == "WuberLiftH",
+            "A-02 cleared S.pJn must allow passive S.nx after combat recovery, got " .. tostring(wb.ReachFacts().nextChannel))
+        `, "17u-5c A-02 S.pJn cleared in LkLv & ArmP combat timeout");
+
+        // 17u-6 (A-08 / A-09): OwnN co-residency R/Q delivery & Wyft @tag expiry/secret guard
+        const L6a = makeForeverState();
+        runLua(L6a, helper + `
+          local OS = OpenSummon
+          local wb, wy = OS.AdapterHost.Get("wuber"), OS.AdapterHost.Get("wyft")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.db.driver.autoInvite = false
+
+          -- A-08(S2A): Wyft addon loaded, Wuber active, Driver open at 2g -> R & Q delivered to Wuber
+          Wyft = { ChannelStatus = function() return { live = "WyftRideH", joined = true } end }
+          assert(wy.IsConflictLoaded() == true and wb.IsConflictLoaded() == false)
+          OS.Driver.Open("Orgrimmar", 20000, 3, "S2A")
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "R~1~AbCdEf~Orgrimmar~20000~0~0~2.9.31", "WHISPER", "S2ARider")
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].adapterId == "wuber" and OS.Driver.queue[1].id == "AbCdEf",
+            "A-08 S2A: Wuber R~ >=1g must be delivered when Wyft addon is co-resident")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Q~1~1~~~~~~2.9.31", "WHISPER", "S2AQPeer")
+          assert(CntSent("WUBER", "WHISPER", "S2AQPeer", "D~1~") == 1,
+            "A-08 S2A: Wuber whisper Q~ must receive D reply when Wyft addon is co-resident")
+          OS.Driver.Close()
+          Wyft = nil
+
+          -- A-08(S1C + 17a guardrail): Wuber addon loaded, Wyft active, Driver open at 0c -> 0c R & Q delivered to Wyft; >=1g R still dropped!
+          Wuber = { ChannelStatus = function() return { live = "WuberRideH", joined = true } end }
+          assert(wb.IsConflictLoaded() == true and wy.IsConflictLoaded() == false)
+          OS.Driver.Open("Orgrimmar", 0, 3, "S1C")
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "R~1~WyFree~Orgrimmar~0~0~0~2.9.31", "WHISPER", "S1CRider")
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].adapterId == "wyft" and OS.Driver.queue[1].id == "WyFree",
+            "A-08 S1C: Wyft 0c R~ must be delivered when Wuber addon is co-resident")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Q~1~1~~~~~~2.9.31", "WHISPER", "S1CQPeer")
+          assert(CntSent("WUBER", "WHISPER", "S1CQPeer", "D~1~") == 1,
+            "A-08 S1C: Wyft whisper Q~ must receive D reply when Wuber addon is co-resident")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "R~1~PaidNo~Orgrimmar~50000~0~0~2.9.31", "WHISPER", "PaidRider")
+          assert(#OS.Driver.queue == 1, "A-08 17a guardrail: >=1g R~ must still drop on Wyft when Wuber addon is loaded")
+          OS.Driver.Close()
+          Wuber = nil
+        `, "17u-6a A-08 OwnN co-residency R/Q delivery (S2A & S1C) + 17a guardrail");
+
+        const L6b = makeForeverState();
+        runLua(L6b, helper + `
+          local OS = OpenSummon
+          local wb, wy = OS.AdapterHost.Get("wuber"), OS.AdapterHost.Get("wyft")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- A-09: Wyft @tag expires after 30s -> must NOT leak into Wuber (or Wyft)
+          OS.ChannelOutbox.Reset(); MockState.sentAddon = {}
+          wy:Ping()
+          local _, wyQm = CntSent("WUBER", "CHANNEL", "WyftRideH", "Q~1~")
+          local wyTag = OS.Split(wyQm.msg, "~")[10]
+          assert(type(wyTag) == "string" and #wyTag == 4)
+          MockState.time = MockState.time + 35
+          local wbRx0, wyRx0 = wb:Stats().rx, wy:Stats().rx
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~f~Orgrimmar~@" .. wyTag .. "~01AAExpiredTagDrv", "WHISPER", "ExpTagPeer")
+          assert(wb:Stats().rx == wbRx0 and wy:Stats().rx == wyRx0,
+            "A-09 expired Wyft @tag Z must NOT leak into Wuber or Wyft, got wb=" .. (wb:Stats().rx - wbRx0) .. " wy=" .. (wy:Stats().rx - wyRx0))
+
+          -- A-09: B._wd secret guard (no error, returns false)
+          MockState.secretSet["SEC_TAG"] = true
+          MockState.secretSet["SEC_SK"] = true
+          local err0 = #__OS_TEST_ERRORS
+          assert(wb._wd("peer", "SEC_TAG") == false and wb._wd("SEC_SK", "@abcd") == false and wy._wd("SEC_SK", nil) == false,
+            "A-09 B._wd must reject secret tg/sk and return false")
+          assert(#__OS_TEST_ERRORS == err0)
+        `, "17u-6b A-09 Wyft @tag expiry no-leak & B._wd secret guard");
+
+        // 17u-7 (A-18): M.tq() non-starvation under 16/min backlog
+        const L7 = makeForeverState();
+        runLua(L7, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.MainWindow.Create(); OS.MainWindow.frame:Show()
+
+          -- Seed open 2.9.31 driver so M.tq() has an eligible target, settle passive S.nx
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1, "2.9.31"), "CHANNEL", "TqStarveDrv", "", "", 8, "8. WuberRideH")
+          MockState.time = MockState.time + 5; OS.RunTickers()
+
+          -- Advance past initial 45s window and saturate S.wdQ with 25 gossip names
+          MockState.time = MockState.time + 50
+          local sentTimes = {}
+          local origSend = C_ChatInfo.SendAddonMessage
+          C_ChatInfo.SendAddonMessage = function(p, m, ct, t)
+            if p == "WUBER" and ct == "WHISPER" and m:sub(1, 4) == "Q~1~" then
+              sentTimes[#sentTimes + 1] = MockState.time
+            end
+            return origSend(p, m, ct, t)
+          end
+          MockState.sentAddon = {}
+          MockState.combat = true
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~St01~St02~St03~St04~St05~St06~St07~St08", "WHISPER", "KSt1")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~St09~St10~St11~St12~St13~St14~St15~St16", "WHISPER", "KSt2")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~St17~St18~St19~St20~St21~St22~St23~St24", "WHISPER", "KSt3")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~St25~St26~St27~St28~St29~St30~St31~St32", "WHISPER", "KSt4")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~St33~St34~St35~St36~St37~St38~St39~St40", "WHISPER", "KSt5")
+          MockState.combat = false
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+
+          -- Drain across 2 minutes under continuous backlog
+          for step = 1, 130 do
+            MockState.time = MockState.time + 1.05
+            OS.RunTickers()
+          end
+          local tqCount = 0
+          for i = 1, #MockState.sentAddon do
+            local m = MockState.sentAddon[i]
+            if m.prefix == "WUBER" and m.chatType == "WHISPER" and m.target == "TqStarveDrv" and m.msg:sub(1, 4) == "Q~1~" then
+              if OS.Split(m.msg, "~")[7] == "l" then tqCount = tqCount + 1 end
+            end
+          end
+          assert(tqCount >= 2, "A-18 M.tq() must NOT starve under 16/min gossip backlog (expected >=2 table Qs in 135s, got " .. tqCount .. ")")
+
+          -- Strict sliding 60s whisper cap <= 16/min preserved
+          local peakPerMin = 0
+          for i = 1, #sentTimes do
+            local c = 0
+            for j = i, #sentTimes do
+              if sentTimes[j] - sentTimes[i] < 60 then c = c + 1 else break end
+            end
+            if c > peakPerMin then peakPerMin = c end
+          end
+          assert(peakPerMin <= 16, "A-18 sliding 60s whisper cap must stay <=16/min, got " .. peakPerMin)
+        `, "17u-7 A-18 M.tq() non-starvation under 16/min backlog & strict <=16/min cap");
+
+        // 17u-8 (A-19): M.ka() promotion of buried queue entry & <=660s window
+        const L8 = makeForeverState();
+        runLua(L8, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.MainWindow.Create(); OS.MainWindow.frame:Show()
+
+          local t0 = MockState.time
+          -- Whisper-only busy driver (won't be picked by M.tq()) & older expired driver
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "busy", 1), "WHISPER", "ExpiredKa")
+          MockState.time = t0 + 40
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "busy", 1), "WHISPER", "BuriedKa")
+          -- Lock WuberRideH with busy channel peer so no echo-walk/M.tq interferes
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "busy", 1), "CHANNEL", "KaLockBusy", "", "", 8, "8. WuberRideH")
+          MockState.time = t0 + 45; OS.RunTickers()
+
+          -- At t0+665: ExpiredKa age=665 (>660 -> dropped), BuriedKa age=625 (in 600..660!)
+          -- Bury BuriedKa behind 8 gossip entries as a non-ka kL entry in S.wdQ while combat pauses PumpWD
+          MockState.time = t0 + 665
+          MockState.combat = true
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~Bg01~Bg02~Bg03~Bg04~Bg05~Bg06~Bg07~Bg08", "WHISPER", "KBg")
+          -- Seed wuberKnownDrivers with BuriedKa so WhisperDiscoveryRound(true) appends BuriedKa at tail (non-ka)
+          OS.db.stats.wuberKnownDrivers = {
+            buriedka = { name = "BuriedKa", rawName = "BuriedKa", ts = MockState.epoch, ruleset = OS.DetectRuleset(), faction = "H" },
+          }
+          assert(wb:WhisperDiscoveryRound(true) == 1, "BuriedKa must enter S.wdQ tail as non-ka kL entry")
+          OS.db.stats.wuberKnownDrivers = {}
+
+          -- Unpause combat and trigger OS.Every(15) at t0+680 (BuriedKa age=640 <= 660, ExpiredKa age=680 > 660)
+          MockState.combat = false
+          MockState.sentAddon = {}
+          MockState.time = t0 + 680; OS.RunTickers()
+          local _, kList = WhisperQTargets()
+          assert(#kList >= 1 and kList[1].target == "BuriedKa",
+            "A-19 M.ka() must promote buried BuriedKa (age=640 in 540..660s) to Q[1] ahead of gossip, got " .. tostring(kList[1] and kList[1].target))
+          -- Verify ExpiredKa (>660s) was NOT kept alive
+          for i = 1, 10 do MockState.time = MockState.time + 1.1; OS.RunTickers() end
+          local kSet = WhisperQTargets()
+          assert(kSet["expiredka"] == nil, "A-19 driver >660s old must NOT be pinged by M.ka()")
+        `, "17u-8 A-19 M.ka() 540..660s window & promotion of buried non-ka Q entry");
+
+        // 17u-9 (A-21 / A-22 / D-13): quiet-realm own-echo anchor + #1 recovery consensus (>=3 non-lock) + M.rc(IsBc()) + solo-driver D echo persist
+        const L9a = makeForeverState();
+        runLua(L9a, helper + `
+          local OS = OpenSummon
+          local wb, na = OS.AdapterHost.Get("wuber"), OS.AdapterHost.Get("native")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(wb.ActiveChannelName() == "WuberRideH" and na.ActiveChannelName() == "OpenSummonH")
+
+          -- A-21 & D-13: own Q echo anchors quiet-realm rider on #1 past 10s ArmE/AE timer
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Q~1~1~~~~~~2.6.5~aBcD", "CHANNEL", "Test Warlock", "", "", 8, "8. WuberRideH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.3", "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
+          MockState.time = MockState.time + 15; OS.RunTickers()
+          assert(wb.ActiveChannelName() == "WuberRideH" and MockState.channels["WuberRideH"] ~= nil,
+            "A-21 own echo must anchor quiet-realm Wuber rider on #1, got " .. tostring(wb.ActiveChannelName()))
+          assert(na.ActiveChannelName() == "OpenSummonH" and MockState.channels["OpenSummonH"] ~= nil,
+            "D-13 own echo must anchor quiet-realm Native rider on #1, got " .. tostring(na.ActiveChannelName()))
+
+          -- A-22(c): solo driver D echo persists wuberLiveChannel after >=60s
+          OS.Driver.Open("Orgrimmar", 25000, 3, "SoloPersist")
+          MockState.epoch = MockState.epoch + 65
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 25000, "open", 1), "CHANNEL", "Test Warlock", "", "", 8, "8. WuberRideH")
+          local ldb = OS.db.stats.wuberLiveChannel and OS.db.stats.wuberLiveChannel["EU-PvE|H"]
+          assert(ldb ~= nil and ldb.name == "WuberRideH" and ldb.slot == 1,
+            "A-22(c) solo driver D echo must persist wuberLiveChannel on #1")
+          OS.Driver.Close()
+        `, "17u-9a A-21/D-13 quiet-realm own-echo anchor & A-22(c) solo-driver persist");
+
+        const L9b = makeForeverState(`
+          MockState.channels["WuberRideH"] = nil; MockState.channelById[8] = nil
+          OpenSummonDB = { schemaVersion = 2, stats = { wuberRefusedChannels = { ["EU-PvE|H"] = { wuberrideh = 1735500000 - 120 } } } }
+        `);
+        runLua(L9b, helper + `
+          local OS = OpenSummon
+          local wb = OS.AdapterHost.Get("wuber")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- A-22(a): M.rc(IsBc()) must NOT poison #1 for riders despite persisted refusal
+          assert(wb.ActiveChannelName() == "WuberRideH" and MockState.channels["WuberRideH"] ~= nil,
+            "A-22(a) M.rc(false) must NOT poison #1 for riders, got " .. tostring(wb.ActiveChannelName()))
+
+          -- A-22(b): Walk off #1 on silence (non-lock skip), lock #2 WuberLiftH (1 peer), then 3 whisper votes for #1 recover back to #1
+          MockState.time = MockState.time + 10.5; OS.RunTickers() -- ArmE silent walk off #1 (non-lock skip)
+          MockState.time = MockState.time + 4.5; OS.RunTickers()  -- joins #2 WuberLiftH
+          assert(wb.ActiveChannelName() == "WuberLiftH", "Expected silent walk to #2 WuberLiftH, got " .. tostring(wb.ActiveChannelName()))
+          local l2Id = MockState.channels["WuberLiftH"]
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 2), "CHANNEL", "L2SoloPeer", "", "", l2Id, l2Id .. ". WuberLiftH")
+          assert(wb.ReachFacts().locked == true and wb.ActiveChannelName() == "WuberLiftH")
+          MockState.time = MockState.time + 4.5 -- clear 4s join throttle so SwSl(1) fires synchronously
+          -- 3 distinct whisper drivers reporting slot #1 clear non-lock skip & switch back to #1
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "WHISPER", "RecVote1")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "WHISPER", "RecVote2")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "WHISPER", "RecVote3")
+          assert(wb.ActiveChannelName() == "WuberRideH",
+            "A-22(b) >=3 non-lock #1 votes must recover stranded rider from #2 back to #1, got " .. tostring(wb.ActiveChannelName()))
+
+          -- Guardrail: lock-skipped #1 (WRONG_PASSWORD) must NOT be overridden by 3 votes
+          local r1Id = MockState.channels["WuberRideH"]
+          OS.FireWowEvent("CHAT_MSG_CHANNEL_NOTICE", "WRONG_PASSWORD", "", "", r1Id .. ". WuberRideH", "", "", 0, r1Id, "WuberRideH")
+          MockState.time = MockState.time + 4.5; OS.RunTickers()
+          assert(wb.ActiveChannelName() == "WuberLiftH")
+          local l2b = MockState.channels["WuberLiftH"]
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 2), "CHANNEL", "L2LockPeer", "", "", l2b, l2b .. ". WuberLiftH")
+          MockState.time = MockState.time + 4.5
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "WHISPER", "LockVote1")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "WHISPER", "LockVote2")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1), "WHISPER", "LockVote3")
+          assert(wb.ActiveChannelName() == "WuberLiftH",
+            "A-22(b) password-locked #1 must NOT be recovered by 3 votes, got " .. tostring(wb.ActiveChannelName()))
+        `, "17u-9b A-22(a)/(b) M.rc(IsBc()) & >=3 non-lock #1 consensus recovery");
+
+        // 17u-10 (A-38): EnqG OS.IsSelf & hostile target token rejection
+        const L10 = makeForeverState(`MockState.playerName = "Test Warlock"`);
+        runLua(L10, helper + `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.FireWowEvent("PLAYER_LOGIN")
+          MockState.sentAddon = {}
+          -- Self (exact & hyphenated) + hostile tokens + 2 valid names (GoodDrv, Jean-Luc)
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER",
+            "K~1~Test Warlock~Test-Warlock~Bad|Pipe~A~12345~Bad/Slash~Bad[Brk]~GoodDrv",
+            "WHISPER", "KHostile1")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER",
+            "K~1~" .. string.rep("Z", 61) .. "~Bad;Semi~Bad$Dol~Bad\\nLine~Bad:Col~Jean-Luc",
+            "WHISPER", "KHostile2")
+          for i = 1, 6 do MockState.time = MockState.time + 1.1; OS.RunTickers() end
+          local wSet, wList = WhisperQTargets()
+          assert(#wList == 2 and wSet["gooddrv"] == 1 and wSet["jean-luc"] == 1,
+            "A-38 EnqG must reject OS.IsSelf variants & hostile tokens while allowing GoodDrv & Jean-Luc, got n=" .. #wList)
+          for _, bad in ipairs({"test warlock", "test-warlock", "bad|pipe", "a", "12345", "bad/slash", "bad[brk]", "bad;semi", "bad$dol"}) do
+            assert(wSet[bad] == nil, "A-38 must reject " .. bad)
+          end
+        `, "17u-10 A-38 EnqG OS.IsSelf & hostile target token rejection");
+
+        // 17u-11 (B-01 / B-02 / B-03): WorldMapPins combat guard + maximized strata + OpenMap viewport scale
+        const L11 = createLuaState();
+        runLua(L11, `
+          local OS = OpenSummon
+          local WMP = OS.WorldMapPins
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          local map = CreateFrame("Frame", "WorldMapFrame", UIParent)
+          map:SetFrameStrata("MEDIUM")
+          local sc = CreateFrame("Frame", nil, map)
+          sc:SetSize(1000, 500)
+          sc._left, sc._bottom, sc._right, sc._top = 100, 0, 1100, 500
+          function sc:GetEffectiveScale() return 1.0 end
+          local child = CreateFrame("Frame", nil, sc)
+          child:SetSize(1000, 500)
+          sc.Child = child
+          map.ScrollContainer = sc
+          map.GetMapID = function() return 1454 end
+          function map:Maximize() self:SetFrameStrata("FULLSCREEN") end
+          function map:Minimize() self:SetFrameStrata("MEDIUM") end
+          map:Show()
+          WorldMapFrame = map
+
+          OS.AdapterHost.ClearSightings()
+          OS.AdapterHost.ReportDriver("native", { name = "MapPin Drv", dest = "Orgrimmar", mapID = 1454, x = 0.50, y = 0.40, price = 25000, state = "open", seats = 3, faction = "H" })
+
+          -- B-01: Combat lockdown guards prevent CreateFrame/SetParent/SetFrameStrata & recover on PLAYER_REGEN_ENABLED
+          local cfCalls = 0
+          local origCF = CreateFrame
+          CreateFrame = function(...) cfCalls = cfCalls + 1; return origCF(...) end
+          MockState.combat = true
+          WMP.SyncToggleBtn()
+          WMP.Refresh()
+          assert(cfCalls == 0 and WMP._pendCombat == true and WMP.toggleBtn == nil and #WMP.pins == 0,
+            "B-01 combat guard must defer frame creation (0 CreateFrame calls, _pendCombat=true), got cf=" .. cfCalls)
+          CreateFrame = origCF
+
+          MockState.combat = false
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+          assert(WMP._pendCombat == nil and WMP.toggleBtn ~= nil and WMP.toggleBtn:IsShown() and WMP.pins[1] and WMP.pins[1]:IsShown(),
+            "B-01 PLAYER_REGEN_ENABLED must recover toggle button and pins cleanly")
+
+          -- B-01: ShowPopover in combat defers without creating popover
+          MockState.combat = true
+          WMP.ShowPopover(WMP.pins[1])
+          assert(WMP.popover == nil and WMP._pendCombat == true, "B-01 ShowPopover in combat must not create popover")
+          MockState.combat = false
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+
+          -- B-02: Maximize/Minimize hooks sync toggle, pin & popover strata (FULLSCREEN / FULLSCREEN_DIALOG / HIGH / DIALOG)
+          map:Maximize()
+          assert(WMP.toggleBtn:GetFrameStrata() == "FULLSCREEN" and WMP.pins[1]:GetFrameStrata() == "FULLSCREEN",
+            "B-02 Maximize must raise toggle & pin strata to FULLSCREEN, got t=" .. tostring(WMP.toggleBtn:GetFrameStrata()) .. " p=" .. tostring(WMP.pins[1]:GetFrameStrata()))
+          WMP.ShowPopover(WMP.pins[1])
+          assert(WMP.popover and WMP.popover:IsShown() and WMP.popover:GetFrameStrata() == "FULLSCREEN_DIALOG" and WMP.popover:GetFrameLevel() == 9100,
+            "B-02 Maximized popover must use FULLSCREEN_DIALOG strata & level 9100, got " .. tostring(WMP.popover and WMP.popover:GetFrameStrata()))
+          map:Minimize()
+          assert(WMP.toggleBtn:GetFrameStrata() == "HIGH" and WMP.pins[1]:GetFrameStrata() == "HIGH" and WMP.popover:GetFrameStrata() == "DIALOG",
+            "B-02 Minimize must restore HIGH toggle/pin and DIALOG popover strata")
+
+          -- B-03: OpenMap smooth-zoom effective-scale conversion in IsPinInViewport
+          sc._left, sc._bottom, sc._right, sc._top = 100, 100, 500, 400
+          local pin = WMP.pins[1]
+          function pin:GetEffectiveScale() return 0.5 end
+          function pin:GetCenter() return 600, 400 end -- 600*0.5=300 in [100,500], 400*0.5=200 in [100,400] (raw 600 > 500!)
+          WMP.RescalePins()
+          WMP.Refresh()
+          assert(WMP.popover:IsShown() == true,
+            "B-03 IsPinInViewport must scale pin center by pinScale/scScale so visible zoomed pin keeps popover open")
+          function pin:GetCenter() return 1200, 400 end -- 1200*0.5=600 > 500 (genuinely offscreen)
+          WMP.Refresh()
+          assert(WMP.popover:IsShown() == false,
+            "B-03 genuinely offscreen pin after effective-scale conversion must auto-close popover")
+
+          WMP.HideAll()
+          WorldMapFrame = nil
+        `, "17u-11 B-01/B-02/B-03 WorldMapPins combat guard, maximized strata & OpenMap viewport scale");
+
+        // 17u-12 (C-01 / C-02): Settings Escape-cancel + Save-blurs-seatsBox
+        const L12 = createLuaState();
+        runLua(L12, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.db.driver.autoInvite = false
+          OS.Driver.Open("Orgrimmar", 25000, 3, "CfgEsc")
+          OS.Emit("RIDE_REQUEST", { id = "EscRid", rider = "EscRider", rawRider = "EscRider", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          OS.Driver.AcceptById("EscRid")
+          OS.Driver.MarkPaid("EscRid")
+          OS.MainWindow.ShowTab("settings")
+          OS.MainWindow.SyncCastButton()
+          local sp = OS.MainWindow.panels.settings
+
+          -- C-01: Escape reverts draft without committing DB or updating OpenSummonCastButton
+          local origThanks = OS.db.driver.thanksText
+          local origSeats = OS.db.driver.seats
+          local origMacro = OS.MainWindow.castBtn:GetAttribute("macrotext")
+          sp.driverThanksBox:SetFocus()
+          sp.driverThanksBox:SetText("Abandoned Escape Draft!")
+          sp.driverThanksBox._scripts["OnEscapePressed"](sp.driverThanksBox)
+          assert(not sp.driverThanksBox:HasFocus(), "C-01 Escape must clear focus")
+          assert(OS.db.driver.thanksText == origThanks and sp.driverThanksBox:GetText() == origThanks,
+            "C-01 Escape must revert driverThanksBox without saving DB, got db=" .. tostring(OS.db.driver.thanksText) .. " box=" .. tostring(sp.driverThanksBox:GetText()))
+          assert(OS.MainWindow.castBtn:GetAttribute("macrotext") == origMacro,
+            "C-01 Escape must NOT mutate OpenSummonCastButton macrotext")
+
+          OS.Driver.SetSeatsMode("manual")
+          OS.MainWindow.RefreshSettings()
+          origSeats = OS.db.driver.seats
+          sp.seatsBox:SetFocus()
+          sp.seatsBox:SetText("9")
+          sp.seatsBox._scripts["OnEscapePressed"](sp.seatsBox)
+          assert(not sp.seatsBox:HasFocus() and OS.db.driver.seats == origSeats and sp.seatsBox:GetText() == tostring(origSeats),
+            "C-01 Escape on seatsBox must revert without committing")
+
+          -- C-02: Save Settings blurs focused seatsBox (saving it) and blurs focused riderThanksBox (re-rendering default)
+          sp.seatsBox:SetFocus()
+          sp.seatsBox:SetText("7")
+          sp.saveBtn._scripts["OnClick"](sp.saveBtn)
+          assert(not sp.seatsBox:HasFocus() and OS.db.driver.seats == 7 and sp.seatsBox:GetText() == "7",
+            "C-02 Save Settings must blur focused seatsBox and commit value 7, got focus=" .. tostring(sp.seatsBox:HasFocus()) .. " seats=" .. tostring(OS.db.driver.seats))
+
+          sp.riderThanksBox:SetFocus()
+          sp.riderThanksBox:SetText("|||")
+          sp.saveBtn._scripts["OnClick"](sp.saveBtn)
+          assert(not sp.riderThanksBox:HasFocus() and OS.db.rider.thanksText == OS.DEFAULTS.rider.thanksText and sp.riderThanksBox:GetText() == OS.DEFAULTS.rider.thanksText,
+            "C-02 Save Settings must blur focused riderThanksBox and re-render default text")
+          OS.Driver.Close()
+        `, "17u-12 C-01/C-02 Settings Escape-cancel & Save-blurs-seatsBox");
+
+        // 17u-13 (D-02 / D-03 / D-04 / D-05): ReadExternalAddonChannel sanitize/speaking/pos-int/C_AddOns secret guard & NoteChanAct cB<=64 cap
+        const L13 = makeForeverState(`
+          MockState.channels["WuberRouteH"] = 11; MockState.channelById[11] = "WuberRouteH"
+          MockState.channels["WuberRideH"] = nil; MockState.channelById[8] = nil
+        `);
+        runLua(L13, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- D-02: ReadExternalAddonChannel sanitizes channel & speaking (no \\n / |H / |c)
+          Wuber = { ChannelStatus = function() return { live = "WuberRouteH\\n|Hitem:1|h|cffff0000BAD|r", joined = true } end }
+          local rSan = OS.ReadExternalAddonChannel("wuber")
+          assert(rSan.loaded == true and type(rSan.channel) == "string" and not rSan.channel:find("\\n", 1, true) and not rSan.channel:find("|", 1, true),
+            "D-02 ReadExternalAddonChannel must sanitize control/pipe escapes, got " .. tostring(rSan.channel))
+
+          -- D-03: Joined speaking overrides stale live, recomputes chatNum, drops stale slot; speaking==false when joined==false
+          Wuber = { ChannelStatus = function() return { live = "WuberRideH", speaking = "WuberRouteH", index = 1, chatNum = 8, joined = true } end }
+          local rSpk = OS.ReadExternalAddonChannel("wuber")
+          assert(rSpk.channel == "WuberRouteH" and rSpk.chatNum == 11 and rSpk.slot == nil and rSpk.speaking == true,
+            "D-03 joined speaking must prefer WuberRouteH (/11), drop stale slot, set speaking=true, got ch=" .. tostring(rSpk.channel) .. " num=" .. tostring(rSpk.chatNum) .. " slot=" .. tostring(rSpk.slot))
+
+          Wuber = { ChannelStatus = function() return { speaking = "WuberRouteH", joined = false } end }
+          local rNotJ = OS.ReadExternalAddonChannel("wuber")
+          assert(rNotJ.joined == false and rNotJ.speaking == false,
+            "D-03 string speaking with joined=false must report speaking=false, got " .. tostring(rNotJ.speaking))
+
+          -- D-04: Positive-integer slot/chatNum only (reject 0/negative, floor positive floats)
+          Wuber = { ChannelStatus = function() return { live = "WuberUnjoinedH", index = 0, slot = -3, chatNum = 0, channelId = -5, joined = false } end }
+          local rZero = OS.ReadExternalAddonChannel("wuber")
+          assert(rZero.slot == nil and rZero.chatNum == nil,
+            "D-04 zero/negative slot & chatNum must normalize to nil, got slot=" .. tostring(rZero.slot) .. " chatNum=" .. tostring(rZero.chatNum))
+          Wuber = { ChannelStatus = function() return { live = "WuberRouteH", index = 2.9, chatNum = 11.8, joined = true } end }
+          local rFlt = OS.ReadExternalAddonChannel("wuber")
+          assert(rFlt.slot == 2 and rFlt.chatNum == 11,
+            "D-04 positive float slot/chatNum must floor to integers 2/11, got " .. tostring(rFlt.slot) .. "/" .. tostring(rFlt.chatNum))
+
+          -- D-05: Secret C_AddOns table guard
+          Wuber = nil
+          local secCA = { IsAddOnLoaded = function() return true end }
+          MockState.secretSet[secCA] = true
+          C_AddOns = secCA
+          local origIAL = IsAddOnLoaded; IsAddOnLoaded = nil
+          local err0 = #__OS_TEST_ERRORS
+          local rSecCA = OS.ReadExternalAddonChannel("wuber")
+          assert(#__OS_TEST_ERRORS == err0 and rSecCA.loaded == false,
+            "D-05 secret C_AddOns must fail closed with 0 errors")
+          C_AddOns = nil; IsAddOnLoaded = origIAL
+
+          -- D-05: NoteChanAct H(k) guard, cK %c strip & cB <= 64 bucket cap
+          OS.NoteChanAct("wuber", "NonStrCh", "d", 12345)
+          OS.NoteChanAct("wuber", "NonStrCh", "d", {})
+          assert(OS.GetChanAct("wuber", "NonStrCh", 60).drv == 0, "D-05 non-string k must be ignored")
+          MockState.time = 990
+          OS.NoteChanAct("wuber", "Ctrl\\nChan", "d", "CtrlPeer")
+          assert(OS.GetChanAct("wuber", "CtrlChan", 60).drv == 1, "D-05 cK must strip %c control chars")
+
+          -- Fill 64 buckets (CapChan1 at t=1000, CapChan2..64 at t=1020) then add CapChan65 at t=1030 -> evicts oldest CtrlChan & CapChan1
+          MockState.time = 1000
+          OS.NoteChanAct("captest", "CapChan1", "d", "CapPeer1")
+          MockState.time = 1020
+          for i = 2, 64 do OS.NoteChanAct("captest", "CapChan" .. i, "d", "CapPeer" .. i) end
+          MockState.time = 1030
+          -- Note: CtrlChan already occupies 1 bucket, so CapChan1 is already evicted at CapChan64 or CapChan65!
+          OS.NoteChanAct("captest", "CapChan65", "d", "CapPeer65")
+          assert(OS.GetChanAct("captest", "CapChan1", 60).lastAt == 0,
+            "D-05 NoteChanAct cB<=64 cap must evict oldest bucket CapChan1")
+          assert(OS.GetChanAct("captest", "CapChan65", 60).drv == 1,
+            "D-05 newest bucket CapChan65 must be retained")
+        `, "17u-13 D-02/D-03/D-04/D-05 ReadExternalAddonChannel & NoteChanAct cB<=64 cap");
+
+        // 17u-14 (C-03 / D-11 / D-19): Wyft 0c Free UI (MainWindow + StepBar) + overcharge guard (Rider.lua)
+        const L14 = makeForeverState();
+        runLua(L14, helper + `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.db.driver.autoInvite = false
+          OS.db.driver.partyCallout = true
+          OS.db.driver.partyText = "Summoning {rider} ({price})"
+
+          -- C-03(1): BuildSummonMacro formats Wyft 0c as Free (never Ask)
+          local mac = UI.BuildSummonMacro({ rider = "WyftRdr", rawRider = "WyftRdr", adapterId = "wyft", price = 0, isQuickRide = false })
+          assert(mac:find("(Free)", 1, true) and not mac:find("(Ask)", 1, true),
+            "C-03 BuildSummonMacro must render Wyft 0c as 'Free', got " .. tostring(mac))
+
+          -- C-03(2): MiniHud QueueDrawer renders Wyft 0c as Free + free-summon tooltip
+          OS.Driver.Open("Orgrimmar", 0, 3, "WyftFree")
+          OS.Emit("RIDE_REQUEST", { id = "WyUiId", rider = "WyftRdr", rawRider = "WyftRdr", adapterId = "wyft", dest = "Orgrimmar", price = 0 })
+          local qe = OS.Driver.queue[1]
+          assert(qe ~= nil)
+          qe.status = "accepted"; qe.stage = "arrived"
+          OS.Emit("DRIVER_CHANGED")
+          assert(UI.miniHud and UI.miniHud.queueDrawer and UI.miniHud.queueDrawer:IsShown(),
+            "Expected MiniHud queueDrawer shown for arrived Wyft rider")
+          local qRow = UI.miniHud.queueDrawer.rows[1]
+          assert(qRow.text:GetText():find("Free", 1, true) and not qRow.text:GetText():find("Ask", 1, true),
+            "C-03 QueueDrawer must render Wyft 0c as 'Free', got " .. tostring(qRow.text:GetText()))
+          assert(qRow.btn1._osTipBody == "Mark free summon complete.",
+            "C-03 QueueDrawer Done tooltip must say 'Mark free summon complete.', got " .. tostring(qRow.btn1._osTipBody))
+          OS.Driver.Close()
+
+          -- D-19: StepBar.DriverStep shows 'Free ride - click Finish' for Wyft 0c arrived
+          local stWy, lbWy = OS.StepBar.DriverStep({ stage = "arrived", price = 0, adapterId = "wyft", isQuickRide = false })
+          assert(stWy == 5 and lbWy == "Free ride - click Finish",
+            "D-19 StepBar.DriverStep must show 'Free ride - click Finish' for Wyft 0c, got " .. tostring(stWy) .. " / " .. tostring(lbWy))
+          local stWb, lbWb = OS.StepBar.DriverStep({ stage = "arrived", price = 0, adapterId = "wuber", isQuickRide = false })
+          assert(stWb == 5 and lbWb == "Arrived - click Finish",
+            "D-19 non-free Wuber 0c must keep 'Arrived - click Finish', got " .. tostring(lbWb))
+
+          -- D-11: Rider.lua strictly rejects A quotes > 0 on 0c Wyft rides, while accepting 0c
+          MockState.sentAddon = {}
+          MockState.prints = {}
+          OS.Rider.active = {
+            id = "WyOvCh", driver = "GreedyWyft", driverKey = "greedywyft", rawDriver = "GreedyWyft",
+            adapterId = "wyft", dest = "Orgrimmar", price = 0, requestedPrice = 0, maxPrice = 0,
+            isQuickRide = false, freePromised = false, status = "requested", stage = "requested",
+          }
+          OS.AdapterHost.OnRideEvent("wyft", { kind = "A", id = "WyOvCh", from = "GreedyWyft", price = 10000, eta = 60 })
+          assert(OS.Rider.active == nil,
+            "D-11 0c Wyft ride must cancel when driver quotes >0c (10000c overcharge)")
+          assert(CntSent("WUBER", "WHISPER", "GreedyWyft", "C~1~WyOvCh") == 1,
+            "D-11 overcharged Wyft ride must send C~ cancel to GreedyWyft")
+
+          OS.Rider.active = {
+            id = "WyOkFr", driver = "FairWyft", driverKey = "fairwyft", rawDriver = "FairWyft",
+            adapterId = "wyft", dest = "Orgrimmar", price = 0, requestedPrice = 0, maxPrice = 0,
+            isQuickRide = false, freePromised = false, status = "requested", stage = "requested",
+          }
+          OS.AdapterHost.OnRideEvent("wyft", { kind = "A", id = "WyOkFr", from = "FairWyft", price = 0, eta = 60 })
+          assert(OS.Rider.active ~= nil and OS.Rider.active.status == "accepted" and OS.Rider.active.price == 0,
+            "D-11 legitimate 0c A quote on Wyft ride must be accepted")
+          OS.Rider.active = nil
+        `, "17u-14 C-03/D-11/D-19 Wyft 0c Free UI (MainWindow + StepBar) & Rider overcharge guard");
+
+        // 17u-15 (#1345 Core/Init.lua Ap()): CAMWOW realm preserves hyphenated "Jean-Luc Vane" while realmed "BobRider-TwistingNether" still strips
+        const L15 = createLuaState(`
+          MockState.realm = "CAMWOW EU5 Realm 5 PvE"
+          MockState.guid = "Player-6939-00001234"
+          MockState.playerName = "Jean-Luc Vane"
+        `);
+        runLua(L15, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(GetRealmName() == "CAMWOW EU5 Realm 5 PvE")
+          assert(OS.Key("Jean-Luc Vane") == "jean-luc vane",
+            "#1345 CAMWOW realm must preserve 'jean-luc vane' in OS.Key, got " .. tostring(OS.Key("Jean-Luc Vane")))
+          assert(OS.CompactTarget("Jean-Luc Vane", false) == "Jean-Luc Vane",
+            "#1345 CAMWOW realm must preserve 'Jean-Luc Vane' in CompactTarget(false), got " .. tostring(OS.CompactTarget("Jean-Luc Vane", false)))
+          assert(OS.CompactTarget("Jean-Luc Vane", true) == "Jean-Luc-Vane",
+            "#1345 CAMWOW realm CompactTarget(true) must convert space to '-', got " .. tostring(OS.CompactTarget("Jean-Luc Vane", true)))
+          assert(OS.CleanName("Jean-Luc Vane-CAMWOW EU5 Realm 5 PvE") == "Jean-Luc Vane" and
+            OS.Key("Jean-Luc Vane-CAMWOW EU5 Realm 5 PvE") == "jean-luc vane",
+            "#1345 CAMWOW suffix must still strip cleanly from hyphenated Forever name")
+
+          -- Realmed WoW: own-realm "-TwistingNether" still strips while cross-realm compacts realm tail
+          MockState.realm = "Twisting Nether"
+          assert(OS.Key("BobRider-TwistingNether") == "bobrider" and OS.CompactTarget("BobRider-TwistingNether", false) == "BobRider",
+            "#1345 realmed Twisting Nether must still strip '-TwistingNether', got key=" .. tostring(OS.Key("BobRider-TwistingNether")) ..
+            " ct=" .. tostring(OS.CompactTarget("BobRider-TwistingNether", false)))
+          MockState.realm = "EU-PvE"
+          assert(OS.Key("BobRider-Twisting Nether") == "bobrider-twistingnether" and
+            OS.CompactTarget("BobRider-Twisting Nether", false) == "BobRider-TwistingNether",
+            "#1345 cross-realm BobRider-Twisting Nether must still compact realm tail")
+        `, "17u-15 #1345 CAMWOW realm preserves 'Jean-Luc Vane' vs realmed 'BobRider-TwistingNether' strip");
+
+        // 17u-16 (#1346 WuberBridge OwnN/B._wd): untagged legacy M ingests on wuber while expired Wyft @tag & recent Wyft-heard peer untagged M/Z do not leak
+        const L16 = makeForeverState();
+        runLua(L16, helper + `
+          local OS = OpenSummon
+          local wb, wy = OS.AdapterHost.Get("wuber"), OS.AdapterHost.Get("wyft")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(not wb.IsConflictLoaded() and not wy.IsConflictLoaded())
+
+          -- 1) Untagged legacy M (pt[6]=="") from fresh peer ingests on wuber & whispers target
+          MockState.sentAddon = {}
+          local wbRx0, wyRx0, wbTx0, wyTx0 = wb:Stats().rx, wy:Stats().rx, wb:Stats().tx, wy:Stats().tx
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "M~1~1~f~Orgrimmar~~LegTargetA:o:20000:5:1", "WHISPER", "LegacyMPeer")
+          MockState.time = MockState.time + 1.1; OS.RunTickers()
+          assert(wb:Stats().rx == wbRx0 + 1 and wy:Stats().rx == wyRx0,
+            "#1346 untagged legacy M must ingest on wuber (0 wyft rx), got wb=" .. (wb:Stats().rx - wbRx0) .. " wy=" .. (wy:Stats().rx - wyRx0))
+          assert(wb:Stats().tx == wbTx0 + 1 and wy:Stats().tx == wyTx0 and CntSent("WUBER", "WHISPER", "LegTargetA", "Q~1~") == 1,
+            "#1346 untagged legacy M must whisper LegTargetA via wuber only")
+
+          -- 2) Expired Wyft @tag (pt[6]=="@...") must NOT leak into wuber or wyft
+          OS.ChannelOutbox.Reset(); MockState.sentAddon = {}
+          wy:Ping()
+          local _, wyQm = CntSent("WUBER", "CHANNEL", "WyftRideH", "Q~1~")
+          local wyTag = OS.Split(wyQm.msg, "~")[10]
+          assert(type(wyTag) == "string" and #wyTag == 4)
+          MockState.time = MockState.time + 35 -- >30s expiry
+          MockState.sentAddon = {}
+          local wbRx1, wyRx1, wbTx1, wyTx1 = wb:Stats().rx, wy:Stats().rx, wb:Stats().tx, wy:Stats().tx
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~f~Orgrimmar~@" .. wyTag .. "~01AAExpTagZLeak", "WHISPER", "ExpTagPeer")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "M~1~0~f~Orgrimmar~@" .. wyTag .. "~ExpTagMLeak:o:20000:5:1", "WHISPER", "ExpTagPeer")
+          MockState.time = MockState.time + 1.1; OS.RunTickers()
+          assert(wb:Stats().rx == wbRx1 and wy:Stats().rx == wyRx1 and wb:Stats().tx == wbTx1 and wy:Stats().tx == wyTx1,
+            "#1346 expired Wyft @tag Z/M must NOT leak into wuber or wyft")
+
+          -- 3) Recent Wyft-heard peer untagged M/Z (pt[6]=="") must NOT leak into wuber
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 0, "open", 1, "2.9.31"), "CHANNEL", "WyftOnlyPeer", "", "", 9, "9. WyftRideH")
+          assert(wy._wd("wyftonlypeer", 1) ~= false and wb._wd("wyftonlypeer", 1) == false,
+            "Expected WyftOnlyPeer recently heard on wyft only")
+          MockState.sentAddon = {}
+          local wbRx2, wyRx2, wbTx2, wyTx2 = wb:Stats().rx, wy:Stats().rx, wb:Stats().tx, wy:Stats().tx
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "M~1~0~f~Orgrimmar~~WyftLeakM:o:0:5:1", "WHISPER", "WyftOnlyPeer")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~f~Orgrimmar~~01AAWyftLeakZ", "WHISPER", "WyftOnlyPeer")
+          MockState.time = MockState.time + 1.1; OS.RunTickers()
+          assert(wb:Stats().rx == wbRx2 and wy:Stats().rx == wyRx2 and wb:Stats().tx == wbTx2 and wy:Stats().tx == wyTx2,
+            "#1346 recent Wyft-heard peer untagged M/Z must NOT leak into wuber (got wbRx=" .. (wb:Stats().rx - wbRx2) .. ")")
+          local _, wList = WhisperQTargets()
+          assert(#wList == 0, "#1346 WyftOnlyPeer untagged M/Z must emit 0 whispers, got " .. #wList)
+        `, "17u-16 #1346 untagged legacy M vs expired Wyft @tag & recent Wyft-heard peer untagged M/Z");
+
+        // 17u-17 (#1346 WuberBridge EG whitelist): accepts "O'Brien Vale" while rejecting "Bob'", "DROP TABLE x", SQL/punctuation/tab
+        const L17 = makeForeverState();
+        runLua(L17, helper + `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.AdapterHost.SetEnabled("wyft", false)
+          OS.FireWowEvent("PLAYER_LOGIN")
+          MockState.sentAddon = {}
+
+          -- Valid internal apostrophe & hyphenated names via Z & K
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Z~1~0~f~OG~~01AAO'Brien Vale~01AAJean-Luc Vane~01AABob'~01AA'LeadApos~01AADROP TABLE x~01AABad--Dash", "WHISPER", "EGPeer1")
+          -- Tab, quotes, equals, angle brackets, braces, backslash via K
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~Tab\\tName~Quote\\"Name~Eq=Sign~Ang<Brk>~Curly{Brk}~Back\\\\Slash", "WHISPER", "EGPeer2")
+          -- f[35] SQL injection payload with ';' delimiter ("Bob'; DROP TABLE x;--")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1, "2.9.31", "Bob'; DROP TABLE x;--"), "WHISPER", "EGPeer3")
+          for i = 1, 8 do MockState.time = MockState.time + 1.1; OS.RunTickers() end
+
+          local wSet, wList = WhisperQTargets()
+          assert(#wList == 2 and wSet["o'brien vale"] == 1 and wSet["jean-luc vane"] == 1,
+            "#1346 EnqG must accept 'O'Brien Vale' & 'Jean-Luc Vane' while rejecting all SQL/apos/multi-space/tab/punct payloads, got n=" .. #wList)
+          for _, bad in ipairs({"bob'", "'leadapos", "drop table x", "bad--dash", "tab\\tname", "quote\\"name", "eq=sign", "ang<brk>", "curly{brk}", "back\\\\slash"}) do
+            assert(wSet[bad] == nil, "#1346 EnqG must reject " .. bad)
+          end
+        `, "17u-17 #1346 EnqG whitelist accepts 'O'Brien Vale' & rejects 'Bob'', 'DROP TABLE x', SQL/punct/tab");
+
+        // 17u-18 (#1362 UI/MainWindow.lua): CH modal '?' hover icon on wuber/wyft addonConflict & sumunion tsuConflict, hidden when clean/TestMode/hidden
+        const L18 = makeForeverState();
+        runLua(L18, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.Create()
+
+          -- Clean wuber/wyft/sumunion: helpBtn hidden & status anchored at x=10
+          UI.ToggleChannelsModal("wuber")
+          local m = UI.channelsModal
+          local bdPre = MockState.setBackdropCalls
+          local function statusX(c) local _, _, _, x = c.status:GetPoint(1); return x end
+          assert(m.cards[1].helpBtn ~= nil and m.cards[1].helpBtn:IsShown() == false and statusX(m.cards[1]) == 10,
+            "17u-18 clean wuber must hide helpBtn and anchor status at x=10")
+          assert(m.cards[2].helpBtn:IsShown() == false and m.cards[3].helpBtn:IsShown() == false)
+
+          -- Wuber addonConflict: helpBtn shown with "Both Loaded" + "/reload" tooltip, status shifted to x=30
+          Wuber = { ChannelStatus = function() return { live = "WuberRideH", joined = true } end }
+          m:Hide(); UI.ToggleChannelsModal("wuber")
+          assert(m.cards[1].helpBtn:IsShown() == true and statusX(m.cards[1]) == 30,
+            "17u-18 wuber addonConflict must show helpBtn and shift status to x=30")
+          assert(m.cards[1].helpBtn._osTipTitle:find("Both Loaded", 1, true) and m.cards[1].helpBtn._osTipTitle:find("Wuber", 1, true) and
+            m.cards[1].helpBtn._osTipBody:find("/reload", 1, true),
+            "17u-18 wuber helpBtn tooltip must include 'Both Loaded' and '/reload'")
+          assert(m.cards[1].status:GetText():find("Addon conflict", 1, true), "17u-18 must preserve 'Addon conflict' status substring")
+          assert(m.cards[2].helpBtn:IsShown() == false and m.cards[3].helpBtn:IsShown() == false)
+
+          -- Test Mode hides conflict helpBtn & restores status x=10
+          OS.TestMode.SetEnabled(true)
+          UI.RefreshChannelsModal()
+          assert(m.cards[1].helpBtn:IsShown() == false and statusX(m.cards[1]) == 10,
+            "17u-18 Test Mode must hide conflict helpBtn")
+          OS.TestMode.SetEnabled(false)
+          Wuber = nil
+
+          -- Wyft addonConflict: helpBtn shown with Wyft "Both Loaded" + "/reload"
+          Wyft = { ChannelStatus = function() return { live = "WyftRideH", joined = true } end }
+          m:Hide(); UI.ToggleChannelsModal("wyft")
+          assert(m.cards[1].helpBtn:IsShown() == true and statusX(m.cards[1]) == 30,
+            "17u-18 wyft addonConflict must show helpBtn")
+          assert(m.cards[1].helpBtn._osTipTitle:find("Both Loaded", 1, true) and m.cards[1].helpBtn._osTipTitle:find("Wyft", 1, true) and
+            m.cards[1].helpBtn._osTipBody:find("/reload", 1, true),
+            "17u-18 wyft helpBtn tooltip must include 'Both Loaded' and '/reload'")
+          Wyft = nil
+
+          -- SummonersUnion tsuConflict: helpBtn shown with Summoners Union "Both Loaded" + "/reload", unused cards hidden
+          C_AddOns = { IsAddOnLoaded = function(n) return n == "TheSummonersUnion" end }
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~20000~60~Orgrimmar~TSU", "CHANNEL", "Test Warlock", "", "", 6, "6. SummonersUnion")
+          assert(OS.AdapterHost.Get("sumunion").ReachFacts().tsuConflict == true, "Expected tsuConflict=true")
+          m:Hide(); UI.ToggleChannelsModal("sumunion")
+          assert(m.cards[1].helpBtn:IsShown() == true and statusX(m.cards[1]) == 30,
+            "17u-18 sumunion tsuConflict must show helpBtn")
+          assert(m.cards[1].helpBtn._osTipTitle:find("Both Loaded", 1, true) and m.cards[1].helpBtn._osTipTitle:find("Summoners Union", 1, true) and
+            m.cards[1].helpBtn._osTipBody:find("/reload", 1, true),
+            "17u-18 sumunion helpBtn tooltip must include 'Both Loaded' and '/reload'")
+          assert(not m.cards[2]:IsShown() and not m.cards[2].helpBtn:IsShown() and not m.cards[3]:IsShown() and not m.cards[3].helpBtn:IsShown(),
+            "17u-18 hidden cards must keep helpBtn hidden")
+          C_AddOns = nil
+
+          -- Clean adapter again: helpBtn hidden & 0 post-build SetBackdrop calls
+          m:Hide(); UI.ToggleChannelsModal("wuber")
+          assert(m.cards[1].helpBtn:IsShown() == false and statusX(m.cards[1]) == 10,
+            "17u-18 switching back to clean wuber must hide helpBtn")
+          m:Hide()
+          assert(not m:IsShown() and MockState.setBackdropCalls == bdPre,
+            "17u-18 CH modal helpBtn updates must make 0 post-build SetBackdrop calls")
+        `, "17u-18 #1362 CH modal '?' conflict hover icon (wuber/wyft/sumunion, clean/TestMode/hidden)");
+
+        // 17u-19 (#1363 Core/Init.lua + Adapters/Native.lua): peer version 2-peer quorum, one-shot notice & malformed/blocked/self/secret/WUBER rejection
+        const L19 = makeForeverState();
+        runLua(L19, helper + `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.db.driver.autoInvite = false
+          OS.Driver.Open("Orgrimmar", 25000, 3, "VerNotice")
+
+          local function CntVerPrints()
+            local n, last = 0, nil
+            for i = 1, #MockState.prints do
+              local s = MockState.prints[i]
+              if s:find("CurseForge", 1, true) then n = n + 1; last = s end
+            end
+            return n, last
+          end
+          local function NatD(ver)
+            return "D~1~Orgrimmar~1454~452~638~20000~open~3~0~H~" .. ver .. "~~~EU-PvE~~WL:60~A6939~1"
+          end
+
+          -- (d) Blocked / self / secret / malformed ("9.9.9|H", "999.0.0") & WUBER 2.9.31 NEVER trigger a notice
+          MockState.prints = {}
+          OS.Block.Add("BlkVerDrv", "driver")
+          OS.Block.Add("BlkVerRdr", "rider")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.5"), "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.5", "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~SlfReq~Orgrimmar~25000~~0.4.5", "WHISPER", "Test Warlock")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.5"), "CHANNEL", "BlkVerDrv", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.5", "CHANNEL", "BlkVerRdr", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~BlkReq~Orgrimmar~25000~~0.4.5", "WHISPER", "BlkVerRdr")
+          local secV, secK = "SEC_VER_099", "SEC_KEY_099"
+          MockState.secretSet[secV] = true; MockState.secretSet[secK] = true
+          local err0 = #__OS_TEST_ERRORS
+          assert(OS.NotePeerVersion(secV, "secpeer1") == false and OS.NotePeerVersion(secV, "secpeer2") == false and OS.NotePeerVersion("0.4.5", secK) == false)
+          assert(#__OS_TEST_ERRORS == err0, "17u-19 secret NotePeerVersion args must not error")
+          for _, badV in ipairs({ "9.9.9|H", "999.0.0", "100.0.0", "0.100.0", "0.4.1000", "0.4.4", "0.4.3", "0.4.2", "v0.4.5", "" }) do
+            OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD(badV), "CHANNEL", "BadPeerA", "", "", 7, "7. OpenSummonH")
+            OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~" .. badV, "CHANNEL", "BadPeerB", "", "", 7, "7. OpenSummonH")
+          end
+          -- WUBER 2.9.31 messages from 3 peers never trigger OPENSUM update notice
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1, "2.9.31"), "CHANNEL", "WubVer1", "", "", 8, "8. WuberRideH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", MkD("Orgrimmar", 20000, "open", 1, "2.9.31"), "CHANNEL", "WubVer2", "", "", 8, "8. WuberRideH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Q~1~1~~~~~~2.9.31", "CHANNEL", "WubVer3", "", "", 8, "8. WuberRideH")
+          assert(CntVerPrints() == 0, "17u-19(d) self/blocked/secret/malformed/WUBER 2.9.31 must print 0 notices, got " .. CntVerPrints())
+
+          -- (a) 1 non-self peer sending 0.4.5 across D, Q, and R still prints 0 notices
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.5"), "CHANNEL", "VerPeerOne", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.5", "CHANNEL", "VerPeerOne", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~OneReq~Orgrimmar~25000~~0.4.5", "WHISPER", "VerPeerOne")
+          assert(CntVerPrints() == 0, "17u-19(a) 1 peer on 0.4.5 across D/Q/R must print 0 notices, got " .. CntVerPrints())
+
+          -- (b) 2nd distinct peer on 0.4.5 (via Q) prints CurseForge update notice exactly once
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.5", "CHANNEL", "VerPeerTwo", "", "", 7, "7. OpenSummonH")
+          local n1, msg1 = CntVerPrints()
+          assert(n1 == 1 and msg1:find("v0.4.5", 1, true) and msg1:find("v" .. OS.VERSION, 1, true),
+            "17u-19(b) 2nd distinct peer on 0.4.5 must print CurseForge notice once, got n=" .. n1 .. " msg=" .. tostring(msg1))
+
+          -- (c) 3rd peer on 0.4.5 AND 2 distinct peers on 0.4.6 in the same session print 0 extra notices
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.5"), "CHANNEL", "VerPeerThree", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.6"), "CHANNEL", "VerPeer46A", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~Req46B~Orgrimmar~25000~~0.4.6", "WHISPER", "VerPeer46B")
+          assert(CntVerPrints() == 1, "17u-19(c) 3rd peer on 0.4.5 & 2 peers on 0.4.6 must print 0 extra notices, got " .. CntVerPrints())
+          OS.Driver.Close()
+        `, "17u-19 #1363 peer version 2-peer quorum, one-shot CurseForge notice & spoof/WUBER rejection");
+
+        // Also verify OPENSUM R contributes as 2nd distinct peer in an independent state
+        const L19r = makeForeverState();
+        runLua(L19r, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.db.driver.autoInvite = false
+          OS.Driver.Open("Orgrimmar", 25000, 3, "VerNoticeR")
+          MockState.prints = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "D~1~Orgrimmar~1454~452~638~20000~open~3~0~H~0.4.5~~~EU-PvE~~WL:60~A6939~1", "CHANNEL", "PeerD1", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~VerReq~Orgrimmar~25000~~0.4.5", "WHISPER", "PeerR2")
+          local n = 0
+          for i = 1, #MockState.prints do if MockState.prints[i]:find("CurseForge", 1, true) then n = n + 1 end end
+          assert(n == 1, "OPENSUM R as 2nd distinct peer on 0.4.5 must trigger CurseForge notice once, got " .. n)
+          OS.Driver.Close()
+        `, "OPENSUM R 2nd-peer quorum check");
       });
 
       if (subErrs.length > 0) {

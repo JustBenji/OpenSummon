@@ -10,7 +10,8 @@ local hostRef,repliedAt,whisperSentTimes=nil,{},{}
 local WHISPER_PLAYER_COOLDOWN,WHISPER_GLOBAL_GAP,WHISPER_HOURLY_MAX=3600,8,30
 local function IsFn(f)return type(f)=="function"end
 function Chat:Init(host)hostRef=host end
-function Chat:Stats()return{rx=stats.rx,tx=stats.tx,dropped=stats.dropped,seen=hostRef and hostRef.GetSightingCount(Chat.id)or 0}end
+function Chat.ActiveChannelName()local _,nm=OS.GetChannelIdBySubstr("services");return(type(nm)=="string"and nm~="")and nm or"Services"end
+function Chat:Stats()return{rx=stats.rx,tx=stats.tx,dropped=stats.dropped,seen=hostRef and hostRef.GetSightingCount(Chat.id)or 0,channel=Chat.ActiveChannelName()}end
 local DUR_PATS={"([^%w])%d+%.?%d*%s*sec[a-z]*([^%a])"}
 for _,w in ipairs({"in","within","under","after","every","takes"})do DUR_PATS[#DUR_PATS+1]="([^%w])"..w.."%s+%d+%.?%d*%s*s([^%a])"end
 for _,w in ipairs({"cd","cast","eta","wait"})do DUR_PATS[#DUR_PATS+1]="([^%w])%d+%.?%d*%s*s%s+"..w.."([^%a])"end
@@ -138,16 +139,19 @@ if OS.IsTestMode()or not hostRef or not hostRef.IsEnabled(Chat.id)or Str(event,"
 if IsSec(text)or IsSec(sender)then stats.dropped=stats.dropped+1;return end
 local parsed=Chat.ParseLine(text,sender)
 if not parsed then return end
-if OS.Block and OS.Block.IsBlocked(sender,parsed.kind=="demand"and"rider"or"driver")then return end
+local isBuy=parsed.kind=="demand"
+if OS.Block and OS.Block.IsBlocked(sender,isBuy and"rider"or"driver")then return end
 stats.rx=stats.rx+1
 OS.EnsureDB()
 OS.db.stats.chatAdsSeen=(OS.db.stats.chatAdsSeen or 0)+1
-if parsed.kind=="demand"then
 if Str(event,"")=="CHAT_MSG_CHANNEL"then
 local cr=(not IsSec(channelBaseName)and Str(channelBaseName,"")~="")and channelBaseName or channelName
-if not IsSec(cr)and IsServicesBaseName(cr)then Chat.TryWhisperBack(sender,parsed.destKey)end
+if not IsSec(cr)and IsServicesBaseName(cr)then
+if OS.NoteChanAct and not OS.IsSelf(sender)then OS.NoteChanAct(Chat.id,Chat.ActiveChannelName(),isBuy and"r"or"d",Key(sender))end
+if isBuy then Chat.TryWhisperBack(sender,parsed.destKey)end
 end
-elseif parsed.kind=="driver"then
+end
+if parsed.kind=="driver"then
 hostRef.ReportDriver(Chat.id,{
 name=parsed.sender,rawName=OS.FullName(sender),dest=parsed.dest,price=parsed.price,
 state="open",seats=nil,queue=0,faction=OS.PlayerFaction(),note=parsed.note,readOnly=true,
