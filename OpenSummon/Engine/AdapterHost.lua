@@ -670,6 +670,52 @@ t=false
 if OS.Driver and OS.Driver.IsBroadcasting and OS.Driver.IsBroadcasting()then Host.BroadcastShift(OS.Driver.GetShift())end
 end
 end
+local function CharKey()
+local n=C(OS.PlayerName())
+local r=OS.PlayerRealm()
+r=(b(r)=="string"and r~="")and r:lower()or"unknown"
+return(n==""and"default"or n).."@"..r
+end
+local function SaveDriverCache()
+if not OS.db then return end
+OS.db.driverCache=OS.db.driverCache or{}
+local ns,ne=OS.Now(),OS.Epoch()
+local snap={}
+for j,g in i(d)do
+local bk={}
+for k,v in i(g)do
+local c={}
+for fk,fv in i(v)do c[fk]=fv end
+c.ts=ne-(ns-(v.ts or ns))
+bk[k]=c
+end
+snap[j]=bk
+end
+OS.db.driverCache[CharKey()]={epoch=ne,data=snap}
+end
+local function RestoreDriverCache()
+if not OS.db or not OS.db.driverCache then return end
+local saved=OS.db.driverCache[CharKey()]
+if b(saved)~="table"or b(saved.data)~="table"then return end
+local ns,ne,changed=OS.Now(),OS.Epoch(),false
+for j,bk in i(saved.data)do
+if Host.IsEnabled(j)then
+local g=d[j];if not g then g={};d[j]=g end
+for k,v in i(bk)do
+if g[k]==nil then
+local c={}
+for fk,fv in i(v)do c[fk]=fv end
+c.ts=ns-(ne-(v.ts or ne))
+g[k]=c
+changed=true
+end
+end
+end
+end
+if changed then m();Host.Prune(true)end
+end
+OS.RegisterEvent("PLAYER_LOGOUT",SaveDriverCache)
+OS.On("DB_READY",RestoreDriverCache)
 OS.On("BLOCKLIST_CHANGED",m)
 OS.On("TESTMODE_CHANGED",m)
 OS.On("DB_READY",m)

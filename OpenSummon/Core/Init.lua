@@ -902,7 +902,7 @@ elseif a[k]==nil then a[k]=v end
 end
 end
 OS.DEFAULTS={
-version=OS.VERSION,schemaVersion=2,blocklist={},
+version=OS.VERSION,schemaVersion=2,blocklist={},driverCache={},
 adapters={native=true,wuber=true,wyft=true,chat=true,sumunion=true,demondash=false,oddjobs=false,muber=false},
 driver={
 dest="Orgrimmar",price=100000,seats=3,seatsMode="auto",ruleset="",
