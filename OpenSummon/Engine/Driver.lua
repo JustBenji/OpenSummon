@@ -3,7 +3,7 @@ local T,F,Z,bi=math.floor,math.max,math.min,math.ceil
 local L,bj=table.remove,table.concat
 local G,q,M,ai,aa,aQ,aR=type,pcall,pairs,ipairs,tostring,tonumber,next
 local h,ap,N,z,w,x,A=b.AdapterHost,b.Places,b.Str,b.Num,b.Sanitize,b.FormatMoney,b.TruncUtf8
-local i,C,az,f,p,g=b.Key,b.CleanName,b.FullName,b.IsSecret,b.EnsureDB,b.RegisterEvent
+local i,C,az,f,p,g,bA,bS=b.Key,b.CleanName,b.FullName,b.IsSecret,b.EnsureDB,b.RegisterEvent,b.AltRealmlessKey,b.IsSelf
 local function d(a)return G(a)=="function"end
 local function y(a)return G(a)=="table"end
 local function B(a)return G(a)=="string"end
@@ -12,11 +12,11 @@ local function n()return b.IsRestricted()end
 local function H()return b.InCombat()end
 local function t()return b.IsTestMode()end
 local function l()return b.Now()end
-local aS,aT,aj=60,5,698
+local aS,aT,aj,bu,bv=60,5,698,30,120
 a.state,a.pauseReason,a.manualPause,a.manualPauseReason,a.autoPausedReason="closed",nil,false,nil,nil
-a.queue,a.crewOnline,a.crewStatus,a.rosterKeys,a.pendingInvites={},{},{},{},{}a.pendingSummonReqId,a.pendingSummonAt,a.castingReqId,a.lastSummonCastAt,a.lastSummonCastStage,a.lastSummonFailAt,a.lastRiderAskAt=nil,0,nil,0,nil,0,0
+a.queue,a.crewOnline,a.crewStatus,a.rosterKeys,a.pendingInvites={},{},{},{},{}a.pendingSummonReqId,a.pendingSummonAt,a.castingReqId,a.lastSummonCastAt,a.lastSummonCastStage,a.lastSummonFailAt,a.lastRiderAskAt,a.lastCompleted=nil,0,nil,0,nil,0,0,nil
 local ab,aq,ar,aA,r,U=nil,nil,nil,false,nil,false
-local V,I,o,s,aU
+local V,I,o,s,aU,bE
 local function e()return(b.db and b.db.driver)or{}end
 local function u(a,b)return F(0,T(z(a,b or 0)))end
 local function aV(a)return a and a~="whisper"end
@@ -24,19 +24,20 @@ local function ac(a)return aV(a)and a~="sumunion"end
 local function ak(a)return(a.isQuickRide or a.adapterId=="sumunion"or a.adapterId=="wyft")and"Free"or nil end
 local aW={native="[|cff38bdf8OS|r]",wuber="[|cffa855f7W|r]",wyft="[|cff2dd4bfWY|r]",sumunion="[|cff34d399U|r]",whisper="[|cff94a3b8Whisp|r]"}local function D(a,c)if not a or not c or a==""or c==""then return false end
 if a==c then return true end
-local d=b.AltRealmlessKey(a)if d and d==c then return true end
-local b=b.AltRealmlessKey(c)return b~=nil and b==a end
+local d=bA(a)if d and d==c then return true end
+local b=bA(c)return b~=nil and b==a end
 local function k(c,a)if not c or not a or a==""then return nil end
 local d=c[a]if d~=nil then return d end
-local b=b.AltRealmlessKey(a)return b and c[b]or nil end
+local b=bA(a)return b and c[b]or nil end
 local function as(c)if not c or c==""then return false end
-local b,d=b.AltRealmlessKey(c),false
+local b,d=bA(c),false
 if a.pendingInvites[c]~=nil then a.pendingInvites[c],d=nil,true end
 if b and a.pendingInvites[b]~=nil then a.pendingInvites[b],d=nil,true end
 if r and D(r,c)then r=nil end
 return d end
 local function R(b)local a=h and h.Get("sumunion")return(a and d(a.CancelPendingOk)and a.CancelPendingOk(b))and true or false end
 local function c()b.Emit("DRIVER_CHANGED")end
+local function bw(d,e)if d then a.lastCompleted={id=d.id,rider=d.rider,rawRider=d.rawRider,key=d.key,adapterId=d.adapterId,dest=d.dest,price=d.price,isQuickRide=d.isQuickRide==true,completedAt=e or l(),stage="completed",status="completed"}end end
 local function at()a.tradeState={open=false,reqId=nil,offered=0,closedAt=0,printed=false}end
 at()local function O(a,...)if not d(a)then return false end
 local c,b=q(a,...)return(c and not f(b)and b)and true or false end
@@ -67,7 +68,7 @@ local function aZ()local e,c,d=l(),0,false
 for b,f in M(a.pendingInvites)do if k(a.rosterKeys,b)then a.pendingInvites[b]=nil
 if r and D(r,b)then r=nil end elseif e>=f then a.pendingInvites[b]=nil
 if r and D(r,b)then r=nil end
-for g=1,#a.queue do local a=a.queue[g]if D(a.key,b)and a.stage=="invited"then a.stage="accepted"d=true end end else c=c+1 end end
+for g=1,#a.queue do local a=a.queue[g]if D(a.key,b)and a.stage=="invited"then a.stage,a._acceptedAt="accepted",e d=true end end else c=c+1 end end
 return c,d end
 local function al()if a.state~="closed"then return true end
 local a=b.MainWindow
@@ -83,18 +84,22 @@ for B=1,4 do local l="party"..B
 local m,u=b.UnitFullNameKey(l)if m and m~=""and u then g[m]={unit=l,name=C(u),online=aC(l)}end end end
 a.rosterKeys=g
 local n,_,d=l(),aZ()local p,v=false,false
-for w=#a.queue,1,-1 do local b=a.queue[w]local f,c,j=k(D,b.key),k(g,b.key),b.stage
+for w=#a.queue,1,-1 do local q=a.queue[w]local f,c,j=k(D,q.key),k(g,q.key),q.stage
 if(f and f.unit)~=(c and c.unit)or(f and f.online)~=(c and c.online)then d=true end
-if c and b.status=="accepted"and(j=="invited"or j=="accepted")then b.stage,b.qrExpiresAt="joined",nil elseif not b._testMode and not c and j=="joined"then b.stage="accepted"end
-if b.stage~=j then d=true end
-if not b._testMode and c and not c.online and b.stage~="arrived"and b.stage~="paid"then b.offlineSince=b.offlineSince or n
-if n>=b.offlineSince and(n-b.offlineSince)>=60 then V(b)L(a.queue,w)p,d=true,true else v=true end else b.offlineSince=nil end end
+if c then q._wasInGroup=true
+if bk(c.unit)then q._nearAt=q._nearAt or(q._farAt and n)else q._farAt=q._farAt or n end
+if q.status=="accepted"and(j=="invited"or j=="accepted")then q.stage,q.qrExpiresAt="joined",nil end elseif not q._testMode then local h=j=="paid"or j=="arrived"or j=="portal"or j=="summon_accepted"
+if q._wasInGroup or j=="joined"or h then if h or q.paid==true or(j=="joined"and(q.adapterId=="whisper"or(q._farAt and q._nearAt)))then if(h or q.paid)and b.RecordSummon then b.RecordSummon()end
+V(q)L(a.queue,w)bw(q,n)p,d,q=1,1 elseif j=="joined"then q.stage,q._acceptedAt,q._wasInGroup="accepted",n,nil else q._wasInGroup=nil end end end
+if q then if q.stage~=j then d=true end
+if not q._testMode and c and not c.online and q.stage~="arrived"and q.stage~="paid"then q.offlineSince=q.offlineSince or n
+if n>=q.offlineSince and(n-q.offlineSince)>=60 then V(q)L(a.queue,w)p,d=1,1 else v=true end else q.offlineSince=nil end end end
 if v and not aA then aA=true
 b.After(60,function()aA=false
 if#a.queue>0 then a.ScanRoster()end end)end
 local x,z=a.ComputeSeats(),J(false)if x~=aq or z~=ar then aq,ar,d=x,z,true end
 local C=y(e().crew)and(a.SyncCrewStatuses(false,true,al())and true or false)or false
-if p then I()a.EvaluateAutoPause()o()end
+if p then I()bE()o()end
 if#a.queue>0 and not t()and au then au(true)end
 if not A and(C or(d and(a.state~="closed"or#a.queue>0 or p)))then c()end
 return g end
@@ -143,24 +148,25 @@ local S,aI,aJ,aK=-1,0,0,0
 local function bn()local a=l()if S>=0 and(a-S)<0.5 and a>=S then return aI,aJ,aK end
 local b,c,d=ap.Coords()aI,aJ,aK,S=b or 0,c or 0,d or 0,a
 return aI,aJ,aK end
-local function a0(c)c=c or e()local d=0
+local function a0(c)c=c or e()local d,j,m=0,0,c.crew
 for b=1,#a.queue do local a=a.queue[b].status
 if a=="pending"or a=="accepted"then d=d+1 end end
+if y(m)and#m>0 and aR(a.rosterKeys)then local q={}for r=1,#m do local t=i(m[r])if t~=""then local v=bA(t)local u=not(bS(t)or(v and bS(v)))and k(a.rosterKeys,t)if u and u.online and not(q[u]or q[t])then q[u],q[t],q[v or t],j=1,1,1,j+1 end end end end
 local e,f=a.ComputeSeats(),a.state=="closed"and"offline"or a.state
 local g=(c.acceptQuickRides==true and c.autoInvite~=false and b.IsQuickRideEligible()and a.state=="open"and d==0 and e>0 and not H()and not n()and not b.PlayerIsAFK()and not b.PlayerIsDead()and not b.PlayerInInstance()and not b.PlayerOnTaxi()and J(false))and true or false
-return f,g,d,e end
-local function a1(a,c,d,f,g)a=a or e()local e,h,i=bn()return{name=b.PlayerName(),dest=w(a.dest or"Orgrimmar",40),mapID=e,x=h,y=i,price=u(a.price,0),seats=g,queue=f,state=c,faction=b.PlayerFaction(),note=w(a.note or"",48),realm=b.PlayerRealm(),quickRide=d,}end
-function a.GetShift()local a=e()local b,c,d,e=a0(a)return a1(a,b,c,d,e)end
+return f,g,d,e,j end
+local function a1(a,c,d,f,g,j)a=a or e()local e,h,i=bn()return{name=b.PlayerName(),dest=w(a.dest or"Orgrimmar",40),mapID=e,x=h,y=i,price=u(a.price,0),seats=g,queue=f,state=c,faction=b.PlayerFaction(),note=w(a.note or"",48),realm=b.PlayerRealm(),quickRide=d,onlineCrew=j or 0}end
+function a.GetShift()local a=e()local b,c,d,e,f=a0(a)return a1(a,b,c,d,e,f)end
 function a.IsBroadcasting()return a.state~="closed"end
 local X=nil
-local function a2(a,c,e,b)if h and d(h.IsEnabled)and not h.IsEnabled("native")and not h.IsEnabled("wuber")and not h.IsEnabled("wyft")then return aa(a).."|"..aa((b or 0)>0)end
-return aa(a).."|"..aa(c).."|"..aa(e).."|"..aa(b)end
-local function E(b)local a=b or a.GetShift()X=a2(a.state,a.quickRide,a.queue,a.seats)h.BroadcastShift(a)return a end
+local function a2(a,c,e,b,f)if h and d(h.IsEnabled)and not h.IsEnabled("native")and not h.IsEnabled("wuber")and not h.IsEnabled("wyft")then return aa(a).."|"..aa((b or 0)>0)end
+return aa(a).."|"..aa(c).."|"..aa(e).."|"..aa(b).."|"..aa(f or 0)end
+local function E(b)local a=b or a.GetShift()X=a2(a.state,a.quickRide,a.queue,a.seats,a.onlineCrew)h.BroadcastShift(a)return a end
 o=function()if not a.IsBroadcasting()then X=nil
 return false end
-local a=e()local b,c,d,e=a0(a)local f=a2(b,c,d,e)if f==X then return false end
-X=f
-h.BroadcastShift(a1(a,b,c,d,e))return true end
+local a=e()local b,c,d,e,f=a0(a)local g=a2(b,c,d,e,f)if g==X then return false end
+X=g
+h.BroadcastShift(a1(a,b,c,d,e,f))return true end
 function a.SetAutoInvite(d)p()local b=d and true or false
 e().autoInvite=b
 if not b and e().acceptQuickRides==true then e().acceptQuickRides=false
@@ -214,19 +220,19 @@ if j~=nil then e.note=w(j,48)end
 a.manualPause,a.manualPauseReason,a.autoPausedReason,a.pauseReason=false,nil,nil,nil
 a.lastRiderAskAt,a.lastSummonCastAt,a.lastSummonCastStage,a.lastSummonFailAt,S,ab,aq,ar=0,0,nil,0,-1,nil,nil,nil
 a3()a.state="open"for _,c in ai({"wuber","wyft"})do local a=b.AdapterHost and h.Get(c)if a and d(a.ResetWalk)then a.ResetWalk()end end
-a.ScanRoster(true)if not a.EvaluateAutoPause()then E()end
+a.ScanRoster(true)if not bE()then E()end
 if t()and b.TestMode and d(b.TestMode.OnDriverOpen)then b.TestMode.OnDriverOpen()end
 c()return a.state end
 function a.Pause(b)if a.state=="closed"then return a.state end
 a.state,a.manualPause,a.manualPauseReason="paused",true,b or"manual"a.pauseReason=a.manualPauseReason
 E()c()return a.state end
 function a.Resume()if a.state=="closed"then return a.state end
-a.manualPause,a.manualPauseReason,a.pauseReason,ab,a.state=false,nil,nil,nil,"open"if not a.EvaluateAutoPause()then E()end
+a.manualPause,a.manualPauseReason,a.pauseReason,ab,a.state=false,nil,nil,nil,"open"if not bE()then E()end
 c()return a.state end
-function a.Close()if a.state=="closed"then return a.state end
+function a.Close()if a.state=="closed"then a.DismissCompleted()return a.state end
 local b=a.GetShift()for c=1,#a.queue do local a=a.queue[c]if a then if a.adapterId=="sumunion"then R(a.rawRider or a.rider or a.key)end
 ag(a.adapterId,a.rawRider or a.rider,a.id,"closed")end end
-a.queue,a.pendingInvites={},{}a.pendingSummonReqId,a.pendingSummonAt,a.castingReqId,a.lastSummonCastAt,a.lastSummonCastStage,a.lastRiderAskAt,a.lastSummonFailAt=nil,0,nil,0,nil,0,0
+a.queue,a.pendingInvites,a.lastCompleted={},{},nil a.pendingSummonReqId,a.pendingSummonAt,a.castingReqId,a.lastSummonCastAt,a.lastSummonCastStage,a.lastRiderAskAt,a.lastSummonFailAt=nil,0,nil,0,nil,0,0
 a3()at()a.state,a.pauseReason,a.manualPause,a.manualPauseReason,a.autoPausedReason="closed",nil,false,nil,nil
 X,S,ab,aq,ar,r=nil,-1,nil,nil,nil,nil
 af(Q,ae)h.CloseShift(b)c()return a.state end
@@ -240,7 +246,7 @@ if e~=nil then local h=u(e,0)if a.price~=h then a.price,b=h,true end end
 if f~=nil then local i=w(f,48)if(a.note or"")~=i then a.note,b=i,true end end
 if b then a5()end
 return b end
-function a.EvaluateAutoPause()if a.state=="closed"then return false end
+bE=function()if a.state=="closed"then return false end
 local i,g=n()local e=e()if not e.autoPause then a.autoPausedReason=nil
 if a.manualPause then a.state,a.pauseReason="paused",a.manualPauseReason or"manual"return true end
 if a.state=="paused"then a.state,a.pauseReason="open",nil
@@ -259,26 +265,27 @@ E()c()end
 return true elseif a.state=="paused"then a.state,a.pauseReason="open",nil
 E()c()end
 return false end
+a.EvaluateAutoPause=bE
 function a.CrewList()p()if U then a.ScanRoster(true)end
 local b,c=e().crew,{}for d=1,#b do local e=b[d]local f=i(e)local a=a.crewStatus[f]or(a.crewOnline[f]and"online"or"offline")c[d]={name=e,status=a}end
 return c end
 function a.AddCrew(f)p()local g,e,d=C(f),i(f),e().crew
 if e==""then return false,"empty"end
-if e==i(b.PlayerName())or b.IsSelf(f)then return false,"self"end
+if e==i(b.PlayerName())or bS(f)then return false,"self"end
 for a=1,#d do if D(i(d[a]),e)then return false,"duplicate"end end
 if#d>=3 then return false,"max"end
 d[#d+1]=g
-aw()a.SyncCrewStatuses(false,true,true)c()return true end
+aw()a.SyncCrewStatuses(false,true,true)o()c()return true end
 function a.RemoveCrew(f)p()local b,d=i(f),e().crew
 for e=#d,1,-1 do if D(i(d[e]),b)then L(d,e)a.crewOnline[b],a.crewStatus[b]=nil,nil
-aw()c()return true end end
+aw()o()c()return true end end
 return false end
 function a.InviteCrew()if n()then return 0,"restricted"end
 if not J(false)then j("Only the party/raid leader or assistant can invite crew.")return 0,"not_leader"end
 p()if U then a.ScanRoster(true)end
 local e,h,d=e().crew or{},i(b.PlayerName()),0
 for f=1,#e do if a.ComputeSeats()<=0 then break end
-local g,c=e[f],i(e[f])if c~=""and c~=h and not b.IsSelf(g)and not k(a.rosterKeys,c)and not k(a.pendingInvites,c)and aX(g)then a.pendingInvites[c],r=l()+aS,c
+local g,c=e[f],i(e[f])if c~=""and c~=h and not bS(g)and not k(a.rosterKeys,c)and not k(a.pendingInvites,c)and aX(g)then a.pendingInvites[c],r=l()+aS,c
 d=d+1 end end
 if d>0 then o()c()end
 return d end
@@ -308,26 +315,28 @@ if b.key then as(b.key)end
 if a.pendingSummonReqId==b.id then a.pendingSummonReqId,a.pendingSummonAt=nil,0 end
 if a.castingReqId==b.id then a.castingReqId=nil end
 if a.tradeState and a.tradeState.reqId==b.id then a.tradeState.reqId=nil end end
+local function bx(d,e,f)ag(d.adapterId,d.rawRider or d.rider,d.id,f,false)V(d)L(a.queue,e)end
 function a.EvictAdapterQueue(e)if not B(e)or e==""or#a.queue==0 then return 0 end
 local f,d=e:lower(),0
-for c=#a.queue,1,-1 do local b=a.queue[c]if b and b.adapterId==f and b.stage~="arrived"and b.stage~="paid"then ag(b.adapterId,b.rawRider or b.rider,b.id,"closed",false)V(b)L(a.queue,c)d=d+1 end end
-if d>0 then I()a.EvaluateAutoPause()o()c()end
+for c=#a.queue,1,-1 do local b=a.queue[c]if b and b.adapterId==f and b.stage~="arrived"and b.stage~="paid"then bx(b,c,"closed")d=d+1 end end
+if d>0 then I()bE()o()c()end
 return d end
-local function aL(b,d)V(b)L(a.queue,d)af(Q,ae)I()a.EvaluateAutoPause()o()c()end
+local function aL(b,d,f)V(b)L(a.queue,d)if f then bw(b,f)end
+af(Q,ae)I()bE()o()c()end
 function a.AcceptById(g,d)local b=s(g)if not b then return false,"no_entry"end
 if not t()and(H()or n())then return false,"restricted"end
 if not k(a.rosterKeys,b.key)then if not J(false)then return false,"not_leader"end
 if(a.ComputeSeats()+(k(a.pendingInvites,b.key)and 1 or 0))<=0 then return false,"full"end end
 local i=(b.status=="pending")local e=u(b.isQuickRide and b.price or(e().price or b.price),b.price)if ac(b.adapterId)then local c,h=h.SendAccept(b.adapterId,b.rawRider or b.rider,b.id,e,45)if not c then return false,h or"send_failed"end end
 for a=#m,1,-1 do if m[a][3]==b.id then L(m,a)end end
-b.price,b.qrExpiresAt,b.status,b.stage=e,nil,"accepted","accepted"I()local f=false
+b.price,b.qrExpiresAt,b.status,b.stage,b._acceptedAt=e,nil,"accepted","accepted",l()I()local f=false
 if i and not d and not H()and not n()and(k(a.rosterKeys,b.key)or(J(false)and a.ComputeSeats()>0))then f=a.OnInviteClicked(b.id)and true or false end
 if not f and not d then o()c()end
 return true end
 function a.Decline(b,c)local a,d=s(b)if not a then return false end
 ag(a.adapterId,a.rawRider or a.rider,a.id,c or"busy",false)aL(a,d)return true end
 local function a7()local b=X
-a.EvaluateAutoPause()if a.IsBroadcasting()and X==b then o()end
+bE()if a.IsBroadcasting()and X==b then o()end
 c()return true end
 local function a8(a,b)if a.adapterId=="sumunion"and not a._suOkSent and h.SendAccept(a.adapterId,b,a.id,a.price,45)then a._suOkSent=true end end
 function a.OnInviteClicked(m,p)local f=ah(m)if not f then return false,"no_entry"end
@@ -369,7 +378,7 @@ return true end
 local function aM(b,e)if not b then return false,"no_entry"end
 local d=e or"summoning"local f,g=K(b,d)if not f then return false,g or"send_failed"end
 b.stage,a.castingReqId,a.pendingSummonReqId,a.pendingSummonAt=d,b.id,nil,0
-if d=="portal"then a.EvaluateAutoPause()end
+if d=="portal"then bE()end
 c()return true end
 function a.OnSummonClicked(e)local b=ah(e)if not b then return false,"no_entry"end
 if n()then return false,"restricted"end
@@ -385,7 +394,15 @@ a.paid,a.stage=true,"paid"K(a,"paid")c()return true end
 function a.MarkDone(c)local a,d=s(c)if not a then return false end
 if ac(a.adapterId)then h.SendStage(a.adapterId,a.rawRider or a.rider,a.id,"done")end
 if(a.stage=="arrived"or a.stage=="paid"or a.stage=="summon_accepted")and b.RecordSummon then b.RecordSummon()end
-aL(a,d)return true end
+aL(a,d,l())return true end
+function a.DismissCompleted()if not a.lastCompleted then return false end
+a.lastCompleted=nil c()return true end
+function a.ClearLog()local d,e=0
+if a.lastCompleted then a.lastCompleted,d=nil,1 end
+for f=#a.queue,1,-1 do local b=a.queue[f]if not k(a.rosterKeys,b.key)and b.stage~="arrived"and b.stage~="paid"then bx(b,f,"busy")d,e=d+1,1 end end
+if e then I()bE()o()end
+if d>0 then c()end
+return d end
 function a.OnThanksClicked(c)local b=ah(c)if not b then return false,"no_entry"end
 return a.MarkDone(b.id)end
 function a.ReachabilityStatus()if t()then return{level="ok",summary="Test Mode"}end
@@ -430,11 +447,11 @@ return v("invite","Invite "..A(f.rider,20),"Click to invite rider into group",""
 return v("idle","Available - waiting for riders",x(B,g.acceptQuickRides and"Free"or nil).." to "..u.." - whisper word: "..o)end
 function a.HasPendingQuickRide()for b=1,#a.queue do local a=a.queue[b]if a and a.isQuickRide and a.stage=="queued"and a.qrExpiresAt~=nil then return true end end
 return false end
-local function a9(f)local q=az(f.rawRider or f.rider)local m=i(q)if m==""or m==i(b.PlayerName())or b.IsSelf(q)then return false end
+local function a9(f)local q=az(f.rawRider or f.rider)local m=i(q)if m==""or m==i(b.PlayerName())or bS(q)then return false end
 if b.Block and b.Block.IsBlocked(q,"rider")then return false end
 local function i(a)ag(f.adapterId,q,f.id,a,true)return false end
 if a.state=="closed"then return i("closed")end
-a.EvaluateAutoPause()if a.state=="paused"then return i(a.pauseReason or"busy")end
+bE()if a.state=="paused"then return i(a.pauseReason or"busy")end
 if s(f.id)then return false end
 p()local y=(f.adapterId=="sumunion")local l,z=e(),l()local A=w(l.dest or"",40)local r=y and""or w(f.dest or"",40)if not y and r~=""and not ap.GoesTo(l.dest or"",r)then return i("closed")end
 local t=(not y)and(f.isQuickRide and true or false)or false
@@ -449,7 +466,7 @@ if r~=""then d.dest=r end
 if a.pendingSummonReqId==b then a.pendingSummonReqId=d.id end
 if a.castingReqId==b then a.castingReqId=d.id end
 if a.tradeState and a.tradeState.reqId==b then a.tradeState.reqId=d.id end
-if d.status=="pending"and l.autoInvite~=false then d.status,d.stage="accepted","accepted"end
+if d.status=="pending"and l.autoInvite~=false then d.status,d.stage,d._acceptedAt="accepted","accepted",z end
 local a=d.stage
 if a=="invited"or a=="summoning"or a=="portal"or a=="paid"then K(d,a)elseif a=="joined"then K(d,"ingroup")elseif a=="queued"or a=="accepted"then I()end
 c()return true end
@@ -479,7 +496,7 @@ local d=false
 for e=#a.queue,1,-1 do local c=a.queue[e]if c and c.stage~="arrived"and c.stage~="paid"and b.Block.IsBlocked(c.rawRider or c.rider,"rider")then V(c)L(a.queue,e)d=true end end
 if d then I()o()c()end end)local a_={" thanks "," thx "," thank "," cancel "," how much "," wts "," nvm "}g("CHAT_MSG_WHISPER",function(_,g,h)if t()or a.state~="open"or f(g)or f(h)then return end
 p()local c=e()local d=N(c.whisperKeyword or"summon","summon"):lower():match("^%s*(.-)%s*$")or""if d==""then return end
-local f=d:gsub("[%c%p]"," "):gsub("%s+"," "):match("^%s*(.-)%s*$")or""local a=az(h)if a==""or i(a)==i(b.PlayerName())or b.IsSelf(a)then return end
+local f=d:gsub("[%c%p]"," "):gsub("%s+"," "):match("^%s*(.-)%s*$")or""local a=az(h)if a==""or i(a)==i(b.PlayerName())or bS(a)then return end
 local e=N(g,""):lower()if e:find("?",1,true)then return end
 if f==""then if(e:match("^%s*(.-)%s*$")or"")~=d then return end else local b=e:gsub("[%c%p]"," "):gsub("%s+"," "):match("^%s*(.-)%s*$")or""if b==""then return end
 local i=" "..b.." "if not i:find(" "..f.." ",1,true)then return end
@@ -514,29 +531,37 @@ local f=(a.pendingSummonReqId~=nil or a.castingReqId~=nil)if e=="UNIT_SPELLCAST_
 local d=false
 if a.pendingSummonReqId then a.pendingSummonReqId,a.pendingSummonAt,d=nil,0,true end
 if e=="UNIT_SPELLCAST_INTERRUPTED"and a.castingReqId then local b=s(a.castingReqId)a.castingReqId=nil
-if b and(b.stage=="summoning"or b.stage=="portal")then b.stage=a.FindUnitToken(b.rawRider or b.rider)and"joined"or"accepted"K(b,"failed")j("Summon failed or interrupted for "..b.rider..".")d=true end end
+if b and(b.stage=="summoning"or b.stage=="portal")then local u=a.FindUnitToken(b.rawRider or b.rider)b.stage=u and"joined"or"accepted"if not u then b._acceptedAt=l()end
+K(b,"failed")j("Summon failed or interrupted for "..b.rider..".")d=true end end
 if d then c()end end
 g("UNIT_SPELLCAST_START",bb)g("UNIT_SPELLCAST_CHANNEL_START",bb)g("UNIT_SPELLCAST_FAILED",bc)g("UNIT_SPELLCAST_INTERRUPTED",bc)g("UNIT_SPELLCAST_CHANNEL_STOP",function(_,d,e,g)if not f(d)and d=="player"and a.castingReqId and aN(e,g)then local b=s(a.castingReqId)a.castingReqId=nil
-if b and b.stage=="summoning"then b.stage=a.FindUnitToken(b.rawRider or b.rider)and"joined"or"accepted"c()end end end)local function ao()if H()or n()then for b=1,#a.queue do local a=a.queue[b]if a.isQuickRide and a.qrExpiresAt then a._qrRestricted=true end end end
-a.EvaluateAutoPause()o()end
-function a.OnCombatExit()bo()a.EvaluateAutoPause()o()end
+if b and b.stage=="summoning"then local u=a.FindUnitToken(b.rawRider or b.rider)b.stage=u and"joined"or"accepted"if not u then b._acceptedAt=l()end c()end end end)local function ao()if H()or n()then for b=1,#a.queue do local a=a.queue[b]if a.isQuickRide and a.qrExpiresAt then a._qrRestricted=true end end end
+bE()o()end
+function a.OnCombatExit()bo()bE()o()end
 local function aO(f)local e,d=i(f),false
 if e==""then return false end
 if as(e)then d=true end
 for c=#a.queue,1,-1 do local b=a.queue[c]if D(b.key,e)and not k(a.rosterKeys,b.key)and b.stage~="arrived"and b.stage~="paid"then V(b)L(a.queue,c)d=true end end
-if d then I()a.EvaluateAutoPause()o()c()end
+if d then I()bE()o()c()end
 return d end
 b.On("DRIVER_UNREACHABLE",aO)g("ADDON_RESTRICTION_STATE_CHANGED",function()if n()then ao()else a.OnCombatExit()end end)g("PLAYER_LOGOUT",function()if t()then return end
 for b=1,#a.queue do local a=a.queue[b]if a then if a.adapterId=="sumunion"then R(a.rawRider or a.rider or a.key)end
 ag(a.adapterId,a.rawRider or a.rider,a.id,"closed")end end
 if a.IsBroadcasting()then h.CloseShift(a.GetShift())end
-if b.ChannelOutbox and d(b.ChannelOutbox.FlushCloseNow)then b.ChannelOutbox.FlushCloseNow()end end)b.Every(1,function()if#a.queue>0 and not t()then au()end end)b.Every(30,function()if#a.queue>0 and not n()then I(true)end end)local function bd(e)if a.state=="closed"then return end
+if b.ChannelOutbox and d(b.ChannelOutbox.FlushCloseNow)then b.ChannelOutbox.FlushCloseNow()end end)b.Every(1,function()if#a.queue==0 and not a.lastCompleted then return end
+local g,j,u=l()local e=a.lastCompleted
+if e and g>=(e.completedAt or 0)+bu then a.lastCompleted,j=nil,1 end
+if#a.queue>0 then if not t()and au(true)then j=1 end
+local _,z=aZ()if z then u,j=1,1 end
+for w=#a.queue,1,-1 do local q=a.queue[w]if not q._testMode and q.stage=="accepted"and not k(a.rosterKeys,q.key)and not k(a.pendingInvites,q.key)and q._acceptedAt and(g-q._acceptedAt)>=bv then bx(q,w,"timeout")u,j=1,1 end end end
+if u then I()bE()o()end
+if j then c()end end)b.Every(30,function()if#a.queue>0 and not n()then I(true)end end)local function bd(e)if a.state=="closed"then return end
 local b,d=b.ShardCount(),ab
 if d~=nil and b==d and(e~="BAG_UPDATE_DELAYED"or a.pauseReason~="shards")then return end
 ab=b
 local f,g=a.state,a.pauseReason
-a.EvaluateAutoPause()if d~=b and a.state==f and a.pauseReason==g then c()end end
-g("BAG_UPDATE",bd)g("BAG_UPDATE_DELAYED",bd)for _,bq in ai({"PLAYER_CONTROL_LOST","PLAYER_CONTROL_GAINED"})do g(bq,a.EvaluateAutoPause)end
+bE()if d~=b and a.state==f and a.pauseReason==g then c()end end
+g("BAG_UPDATE",bd)g("BAG_UPDATE_DELAYED",bd)for _,bq in ai({"PLAYER_CONTROL_LOST","PLAYER_CONTROL_GAINED"})do g(bq,bE)end
 for _,br in ai({"PLAYER_REGEN_DISABLED","PLAYER_DEAD","PLAYER_ALIVE","PLAYER_UNGHOST"})do g(br,ao)end
 g("PLAYER_FLAGS_CHANGED",function(_,a)if a==nil or(not f(a)and a=="player")then ao()end end)g("ZONE_CHANGED_NEW_AREA",function()S=-1
 ao()end)g("PLAYER_ENTERING_WORLD",function()S=-1
@@ -554,7 +579,7 @@ Y={a(_G.ERR_GROUP_FULL,"Your party is full."),bf(_G.ERR_ALREADY_IN_GROUP_S,"%s i
 local e=false
 if d==Y[1]then r=nil
 for n=1,#a.queue do local b=a.queue[n]if b.stage=="invited"and not k(a.rosterKeys,b.key)then if b.adapterId=="sumunion"and R(b.rawRider or b.key)then b._suOkSent=nil end
-b.stage="accepted"e=true end end
+b.stage,b._acceptedAt="accepted",l()e=true end end
 for l in M(a.pendingInvites)do R(l)a.pendingInvites[l]=nil
 e=true end elseif d==Y[4]or d==Y[5]then local c,m=(r and k(a.pendingInvites,r)~=nil)and r or nil,-1
 if not c then for o,g in M(a.pendingInvites)do if G(g)=="number"and g>m then c,m=o,g end end end
@@ -565,7 +590,7 @@ local j=d:match(Y[2])local k=not j and d:match(Y[3])or nil
 local i=i(j or k or"")if i~=""then local p=R(j or k)if as(i)then e=true end
 for q=#a.queue,1,-1 do local f=a.queue[q]if D(f.key,i)and f.stage=="invited"then if k then a.Decline(f.id,"declined")return end
 if p then f._suOkSent=nil end
-f.stage="accepted"e=true end end end end
+f.stage,f._acceptedAt="accepted",l()e=true end end end end
 if e then o()c()end end)local function bg()aw()if not al()then return end
 p()local c=e().crew
 if not y(c)or#c==0 or aG then return end

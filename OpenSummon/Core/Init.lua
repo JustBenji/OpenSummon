@@ -10,7 +10,7 @@ local function H(v)return T(v)=="string"end
 local function I(v)return T(v)=="number"end
 local function G(s)return s:match("^%s*(.-)%s*$")or""end
 OS.NAME,OS.DISPLAY_NAME,OS.PROTO,OS.SOUL_SHARD_ID=Bh or"OpenSummon","OpenSummons",1,6265
-OS.VERSION="0.4.5"
+OS.VERSION="0.4.6"
 local function M(v)
 if v==nil then return false end
 local a=issecretvalue
@@ -439,12 +439,12 @@ return true
 end
 local P,U={},0
 function OS.NoteOtherRuleset(f)
-local k=OS.Key(f);if k==""then return end
+local k=OS.Key(f)if k==""then return end
 local b=OS.Now()
-if P[k]==nil then
+if not P[k]then
 if U>=250 then
-local c,d,e=0,nil,nil
-for g,a in O(P)do if(b-a)>=600 or b<a then P[g]=nil else c=c+1;if not e or a<e then e,d=a,g end end end
+local c,d,e=0
+for g,a in O(P)do if b-a>=600 or b<a then P[g]=nil else c=c+1 if not e or a<e then e,d=a,g end end end
 if c>=250 and d then P[d],c=nil,c-1 end
 U=c
 end
@@ -455,14 +455,14 @@ local h=OS.AdapterHost
 if h and B(h.RemoveDriver)then for _,a in ipairs({"native","wuber","wyft","sumunion"})do h.RemoveDriver(a,f)end end
 end
 function OS.IsOtherRuleset(c)
-local k=OS.Key(c);local a=k~=""and P[k]or nil
-if not a then return false end
-local b=OS.Now();if b<a or(b-a)>=600 then P[k],U=nil,L(0,U-1);return false end
-return true
+local k=OS.Key(c)local e=OS.AltRealmlessKey(k)
+while k do local a=P[k]if a then local b=OS.Now()if b<a or b-a>=600 then U,P[k]=L(0,U-1)else return true end end k,e=e end
+return false
 end
 function OS.ClearOtherRuleset(a)
-if a==nil then P,U={},0;return end
-local k=OS.Key(a);if k~=""and P[k]~=nil then P[k],U=nil,L(0,U-1)end
+if a==nil then P,U={},0 return end
+local k=OS.Key(a)local e=OS.AltRealmlessKey(k)
+while k do if P[k]then U,P[k]=L(0,U-1)end k,e=e end
 end
 function OS.PlayerIsDead()return Ac(UnitIsDeadOrGhost,"player")end
 function OS.PlayerInInstance()
@@ -473,15 +473,7 @@ function OS.PlayerOnTaxi()return Ac(UnitOnTaxi,"player")end
 function OS.PlayerIsAFK()return Ac(UnitIsAFK,"player")end
 local function AQ(a)if B(a)then local b,n=D(a,OS.SOUL_SHARD_ID);if b and E(n)then return N(n,0)end end end
 function OS.ShardCount()return AQ(GetItemCount)or(A(C_Item)and AQ(C_Item.GetItemCount))or 0 end
-local AR={request={"TELL_MESSAGE",3081},invite={"IG_PLAYER_INVITE",880},summon={"READY_CHECK",8960},arrived={"IG_QUEST_LIST_COMPLETE",878},cancel={"IG_QUEST_LIST_CLOSE",876}}
-function OS.PlayAlert(a)
-if not(OS.db and OS.db.driver and OS.db.driver.sounds)then return false end
-local e=AR[C(a,""):lower()]or AR.request
-local b=(A(SOUNDKIT)and I(SOUNDKIT[e[1]]))and SOUNDKIT[e[1]]or e[2]
-if B(PlaySound)then D(PlaySound,b,"Master")end
-if B(FlashClientIcon)then D(FlashClientIcon)end
-return true
-end
+local SA
 function OS.RegisterPrefix(b)
 local a=(A(C_ChatInfo)and B(C_ChatInfo.RegisterAddonMessagePrefix)and C_ChatInfo.RegisterAddonMessagePrefix)or(B(RegisterAddonMessagePrefix)and RegisterAddonMessagePrefix)
 if a then D(a,b);return true end
@@ -909,7 +901,7 @@ dest="Orgrimmar",price=100000,seats=3,seatsMode="auto",ruleset="",
 minShards=1,note="",autoPause=true,holdInCombat=false,
 adText="WTS Summon to {dest} - {price} (OpenSummons)",adCooldown=900,
 partyCallout=true,partyText="Summoning {rider} to {dest} - click the portal!",
-sounds=true,crew={},autoInvite=true,acceptQuickRides=false,
+sounds=true,soundFlash=true,soundChannel="Master",soundPreset="default",soundArrived="default",soundCancel="default",focusSound=false,focusSoundVolume=1,focusSoundMuteOther=true,crew={},autoInvite=true,acceptQuickRides=false,
 whisperKeyword="summon",whisperBack=false,
 whisperBackText="{dest} summon ({price}) - whisper \"{kw}\" for an invite!",inviteText="",
 thanksText="Thanks for riding with OpenSummons! Safe travels.",autoKickAfterThanks=true,
@@ -965,6 +957,7 @@ local d=a.driver;if A(d)then
 if d.price~=nil then d.price=L(0,K(N(d.price,100000)))end
 if d.minShards~=nil then d.minShards=L(0,K(N(d.minShards,1)))end
 if d.adCooldown~=nil then d.adCooldown=L(300,Af(1800,K(N(d.adCooldown,900))))end
+SA(d)
 end
 cU(a.ui)
 if A(a.blocklist)then for k,v in O(a.blocklist)do if not A(v)then a.blocklist[k]=nil end end end
@@ -980,6 +973,7 @@ and A(a.blocklist)and A(a.adapters)and A(a.history)then return a end
 if K(N(a.schemaVersion,1))<2 and AE(a)~=nil then Be(a)end
 AC(a,OS.DEFAULTS)
 cU(a.ui)
+SA(a.driver)
 a._osDefaultsApplied,OS.db=true,a
 return a
 end
@@ -1186,16 +1180,95 @@ if OS.Driver and B(OS.Driver.OnCombatExit)then OS.Driver.OnCombatExit()end
 if OS.AdapterHost and B(OS.AdapterHost.FlushCombatDeferred)then OS.AdapterHost.FlushCombatDeferred()end
 J.Drain();Bp()
 if OS.TestMode and B(OS.TestMode.FlushPendingRejoin)then OS.TestMode.FlushPendingRejoin()end
+if OS._focusSoundPending then OS.SyncFocusSound()end
 end
 OS.Every(1,function()
 local a=AE(Q)~=nil or(OS.AdapterHost and B(OS.AdapterHost.HasCombatDeferred)and OS.AdapterHost.HasCombatDeferred())
-or(OS.TestMode and B(OS.TestMode.HasPendingRejoin)and OS.TestMode.HasPendingRejoin())
+or(OS.TestMode and B(OS.TestMode.HasPendingRejoin)and OS.TestMode.HasPendingRejoin())or OS._focusSoundPending
 if(#F>0 or a)and not OS.IsRestricted()then AD()end
 end)
 OS.RegisterEvent("CHAT_MSG_CHANNEL_NOTICE",Ai)
 OS.RegisterEvent("CHANNEL_UI_UPDATE",Ai)
 OS.RegisterEvent("PLAYER_REGEN_ENABLED",AD)
 OS.RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED",function()if not OS.IsRestricted()then AD()end end)
+;(function()
+local o,S,P,W,F,G,J,Q,M=OS,{{key="default",label="Default"}},{},{},"_focusAudioBackup","_focusSoundActive","_focusSoundPending","_focusAudioBusy",{"soundPreset",arrived="soundArrived",cancel="soundCancel"}
+P.default,o.SOUND_PRESETS=S[1],S
+for k,l,c,i in("peon:Peon:FILE:558147;whisper:Whisper:TELL_MESSAGE:3081;ready:Ready Check:READY_CHECK:8960;raidwarn:Raid Warning:RAID_WARNING:8959;ping:Map Ping:MAP_PING:3175;angry:Angry Goblin:GOBLIN_PISSED:5960;auction:Auction Bell:AUCTION_WINDOW_OPEN:5274;levelup:Level Up:LEVELUP:888;goblin:Goblin:FILE:550709;gem:Gem:FILE:567574;none:None:NONE:0"):gmatch("(%w+):([^:]+):([%w_]+):(%d+)")do
+S[#S+1]={key=k,label=l,kit=c,id=An(i)};P[k]=S[#S]
+end
+local R,n={invite={kit="IG_PLAYER_INVITE",id=880},summon=P.ready,arrived=P.gem,cancel=P.angry},0
+for s in("SoundWhenGameIsInBG,AllSound,SFX,Dialog,Ambience,PetSounds,Music,Master,Dialog,SFX"):gmatch("%w+")do
+n=n+1;W["Sound_"..(n<7 and"Enable"..s or s.."Volume")]=n
+end
+local function N(k)return E(k)and H(k)and P[k:lower()]and k:lower()or"default"end
+local function V(v,m)v=Y(v);return v and K(L(m or 0,Af(1,v))*100+.5)/100 end
+local function U(v)if T(v)=="boolean"then return v end;v=Y(v);if v then return v~=0 end end
+local function Z(m,f)local c=A(C_CVar)and C_CVar[m];return B(c)and c or B(f)and f end
+local function q(c)c=E(c)and H(c)and c:lower();return c=="dialog"and"Dialog"or c=="sfx"and"SFX"or"Master"end
+local function h(p,c,k)
+local d,a=o.db and o.db.driver,C(k,""):lower();d=A(d)and d
+local e=P[N(p==nil and d and d[M[a]or M[1]]or p)]
+e=e.kit and e or R[a]or P.peon
+if e.kit=="NONE"then return false end
+local g=q(c==nil and d and d.soundChannel or c)
+if e.kit=="FILE"then if B(PlaySoundFile)then D(PlaySoundFile,e.id,g)end
+elseif B(PlaySound)then local v=A(SOUNDKIT)and SOUNDKIT[e.kit];D(PlaySound,E(v)and I(v)and v or e.id,g)end
+return true
+end
+SA=function(d)if A(d)then d.soundChannel,d.focusSoundVolume=q(d.soundChannel),V(d.focusSoundVolume,.1)or 1;for _,x in O(M)do d[x]=N(d[x])end end end
+o.NormalizeSoundChannel,o.PreviewSound=q,h
+function o.PlayAlert(a,t)
+local d=o.db and o.db.driver
+if not t and not(A(d)and d.sounds)then return false end
+local r=h(nil,nil,a)
+if r and not t and d.soundFlash~=false and B(FlashClientIcon)then D(FlashClientIcon)end
+return r
+end
+function o.GetAudioCVar(n)
+local k=E(n)and H(n)and W[n];local g=k and Z("GetCVar",GetCVar)
+if g then local u,v=D(g,n);if u and E(v)then if k<7 then return U(v)end;return V(v)end end
+end
+local function j(n,v,t)
+local k=E(n)and H(n)and E(v)and v~=nil and W[n]
+if k then
+if not t and(o.InCombat()or o.IsRestricted())then return false,"combat"end
+if k<7 then v=U(v);v=v~=nil and(v and"1"or"0")else v=V(v);v=v and("%.2f"):format(v)end
+local s=v and Z("SetCVar",SetCVar)
+if s then local u,r=D(s,n,v);if u and E(r)and r~=false then return true end end
+end
+return false,"err"
+end
+o.SetAudioCVar=j
+function o.IsFocusSoundActive()return o[G]==true end
+local function f(t)
+t=t==true
+local z=o.db;local d,s=z and z.driver,z and z.stats
+local w=not t and A(d)and d.focusSound==true and(o.Driver and o.Driver.state=="open"or o.Rider and o.Rider.active~=nil)or false
+local b=A(s)and s[F]
+if not(w or o[G]or A(b))then o[J]=false;return false end
+if(w or not t)and(o.InCombat()or o.IsRestricted())then o[J]=true;return false,"combat"end
+o[Q]=true
+if w then
+if not A(s)then s={};z.stats=s end
+if not A(b)then
+b={};local g=Z("GetCVar",GetCVar)
+if g then for k in O(W)do local u,v=D(g,k);if u and E(v)then v=v==true and"1"or v==false and"0"or C(v,"");if v~=""then b[k]=v end end end end
+s[F]=b
+end
+local v,m=V(d.focusSoundVolume,.1)or 1,d.focusSoundMuteOther~=false
+for k,i in O(W)do local x=i<5 and 1 or i>7 and v or m and 0 or b[k];if x~=nil then j(k,x)end end
+else
+if A(b)then for k,v in O(b)do j(k,v,t)end end
+if A(s)then s[F]=nil end
+end
+o[Q],o[G],o[J]=false,w,false
+return true
+end
+o.SyncFocusSound=f
+o.On("DRIVER_CHANGED",f);o.On("RIDER_CHANGED",f);o.On("DB_READY",f)
+o.RegisterEvent("PLAYER_LOGOUT",function()f(true)end)
+end)()
 OS.db={}
 AC(OS.db,OS.DEFAULTS)
 OS.RegisterEvent("ADDON_LOADED",function(_,a)

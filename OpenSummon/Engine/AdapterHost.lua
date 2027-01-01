@@ -49,6 +49,13 @@ OS.After(0,function()H=false;q()end)
 end
 local function S(a)M=(a or OS.Now())+ai+math.random(-W,W)end
 local function ae(v)local n=Z(v);return n~=nil and x(39,j(0,k(n)))or nil end
+local function aN()OS.Emit("NETWORKS_CHANGED")end
+local function dI(v,z)return x(z,j(0,k(c(v,0))))end
+local function dC(s)
+local m0,x0,y0=k(c(s.mapID,0)),c(s.x,0),c(s.y,0)
+if m0<=0 or m0>1e5 or x0<0 or x0>1 or y0<0 or y0>1 or(x0==0 and y0==0)then return 0,0,0 end
+return m0,x0,y0
+end
 local function ac(c,d)
 if b(c)~="table"then return nil end
 local a=nil
@@ -95,7 +102,7 @@ end
 if OS.db and OS.db.adapters then OS.db.adapters[b.id]=c end
 if not c then d[b.id],h[b.id]={},0 end
 if a(b.SetEnabled)then e(b.SetEnabled,b,c)end
-m();OS.Emit("NETWORKS_CHANGED");q();return true
+m();aN();q();return true
 end
 function Host.ReportDriver(W,s)
 local e=Host.Get(W);if not e or not Host.IsEnabled(e.id)or b(s)~="table"then return false end
@@ -116,13 +123,12 @@ if n~="open"and n~="busy"and n~="paused"and n~="offline"then n="open"end
 local g=d[e.id];if not g then g={};d[e.id],h[e.id]=g,0 end
 if n=="offline"then V(e.id,f);return true end
 local T=OS.Now();local w=x(c(s.ts,T),T)
-local D,y,z=k(c(s.mapID,0)),c(s.x,0),c(s.y,0)
-if not(D>0 and D<=100000 and y>=0 and y<=1 and z>=0 and z<=1 and not(y==0 and z==0))then D,y,z=0,0,0 end
-local O,P,Q,F=x(999999999,j(0,k(c(s.price,0)))),ae(s.seats),x(99,j(0,k(c(s.queue,0)))),G(s.note,64)
+local D,y,z=dC(s)
+local O,P,Q,F=dI(s.price,1e9-1),ae(s.seats),dI(s.queue,99),G(s.note,64)
 if e.id=="sumunion"and s.driverLevel~=nil and k(c(s.driverLevel,0))<20 then return false end
 local S=(e.id=="native"and p(s.driverClass,"")=="WARLOCK")
-local H=S and x(80,j(0,k(c(s.driverLevel,0))))or 0
-local U,J,E,a=(S and s.quickRide==true and H>=20)and true or false,(s.readOnly or e.readOnly)and true or false,OS.AltRealmlessKey(f),g[f]
+local H=S and dI(s.driverLevel,80)or 0
+local U,J,E,a=S and s.quickRide==true and H>=20,(s.readOnly or e.readOnly)and true or false,OS.AltRealmlessKey(f),g[f]
 if a and a.name==R and a.rawName==l and a.dest==r and a.destKey==N
 and a.destWire==K and a.mapID==D and a.x==y and a.y==z and a.price==O
 and a.state==n and a.seats==P and a.queue==Q and a.faction==A
@@ -353,7 +359,9 @@ local ab=OS.Driver and a(OS.Driver.IsBroadcasting)and OS.Driver.IsBroadcasting()
 local S=false
 local v={}
 local function b(l,d,b,c,a)v[#v+1]={label=l,value=d,level=b,fix=c,adapterId=a}end
-if not C then b("Networks","All OFF","error",g("Enable","enable_nets","all"))
+local function Jf(s0)return g("Join","join",s0)end
+local function Ef(s0)return g("Enable","enable_nets",s0)end
+if not C then b("Networks","All OFF","error",Ef("all"))
 else
 local a={}
 if n then a[#a+1]="OPENSUM"end
@@ -369,45 +377,45 @@ if not i and ag then
 b("Channels full",(t and t.count and t.cap)and(t.count.."/"..t.cap.." (leave a channel)")or"Limit reached (leave a channel)","error")
 end
 local y,x,z="OpenSummons ch","Union channel","Peers & drivers"
-if not n then b(y,"Disabled",C and"ok"or"error",g("Enable","enable_nets","native"),"native")
+if not n then b(y,"Disabled",C and"ok"or"error",Ef("native"),"native")
 elseif i then b(y,s.." (test)","ok",nil,"native")
 elseif f.joined then b(y,s..(f.locked and" (live)"or""),"ok",nil,"native")
-elseif f.loginDeferred then b(y,"Joining "..s.."...","loading",g("Join","join",s),"native")
-elseif f.needsManualJoin then b(y,"Join "..s,"error",g("Join","join",s),"native")
-else b(y,f.refusedReason and OS.RefusalText(f.refusedReason)or("Not on "..s),"error",g("Join","join",s),"native")end
+elseif f.loginDeferred then b(y,"Joining "..s.."...","loading",Jf(s),"native")
+elseif f.needsManualJoin then b(y,"Join "..s,"error",Jf(s),"native")
+else b(y,f.refusedReason and OS.RefusalText(f.refusedReason)or("Not on "..s),"error",Jf(s),"native")end
 local function Q(c,a,h,d,e,f)
-if not h then b(c,"Disabled",C and"ok"or"error",g("Enable","enable_nets",a),a)
+if not h then b(c,"Disabled",C and"ok"or"error",Ef(a),a)
 elseif i then b(c,d.." (test)","ok",nil,a)
 elseif e.joined and e.locked then b(c,d.." (live)","ok",nil,a)
 elseif e.addonConflict or e.wuberConflict or e.wyftConflict then b(c,f,"error",nil,a)
-elseif e.needsManualJoin then b(c,"Join "..d,"error",g("Join","join",d),a)
+elseif e.needsManualJoin then b(c,"Join "..d,"error",Jf(d),a)
 elseif e.joined then b(c,d.." (checking)","loading",nil,a)
-else b(c,"Joining "..d.."...","loading",g("Join","join",d),a)end
+else b(c,"Joining "..d.."...","loading",Jf(d),a)end
 end
 Q("Wuber channel","wuber",e,H,l,"Disable Wuber addon & /reload")
 if ae then Q("Wyft channel","wyft",h,I,m,"Disable Wyft addon & /reload")end
 if af then
-if not o then b(x,"Disabled",C and"ok"or"error",g("Enable","enable_nets","sumunion"),"sumunion")
+if not o then b(x,"Disabled",C and"ok"or"error",Ef("sumunion"),"sumunion")
 elseif i then b(x,q.." (test)","ok",nil,"sumunion")
 elseif d.tsuConflict then b(x,"TSU active (/su summons off)","loading",nil,"sumunion")
 elseif d.joined then b(x,q,"ok",nil,"sumunion")
-elseif d.loginDeferred then b(x,"Joining "..q.."...","loading",g("Join","join",q),"sumunion")
-elseif d.needsManualJoin then b(x,"Join "..q,d.tsuLoaded and"loading"or"error",g("Join","join",q),"sumunion")
-else b(x,d.refusedReason and OS.RefusalText(d.refusedReason)or("Not on "..q),d.tsuLoaded and"loading"or"error",g("Join","join",q),"sumunion")end
+elseif d.loginDeferred then b(x,"Joining "..q.."...","loading",Jf(q),"sumunion")
+elseif d.needsManualJoin then b(x,"Join "..q,d.tsuLoaded and"loading"or"error",Jf(q),"sumunion")
+else b(x,d.refusedReason and OS.RefusalText(d.refusedReason)or("Not on "..q),d.tsuLoaded and"loading"or"error",Jf(q),"sumunion")end
 end
-local ac=j(n and c(f.lastOwnEchoAt,0)or 0,e and c(l.lastOwnEchoAt,0)or 0,h and c(m.lastOwnEchoAt,0)or 0,o and c(d.lastOwnEchoAt,0)or 0)
-local M=j(n and c(f.lastOtherHeardAt,0)or 0,e and c(l.lastOtherHeardAt,0)or 0,h and c(m.lastOtherHeardAt,0)or 0,o and c(d.lastOtherHeardAt,0)or 0)
+local function mx(k0)return j(n and c(f[k0],0)or 0,e and c(l[k0],0)or 0,h and c(m[k0],0)or 0,o and c(d[k0],0)or 0)end
+local ac,M=mx("lastOwnEchoAt"),mx("lastOtherHeardAt")
 local N,O=ac>0 and(r-ac)<=600,M>0 and(r-M)<=300
 local ad=ab and OS.Driver and c(OS.Driver.lastRiderAskAt,0)>0 and(r-c(OS.Driver.lastRiderAskAt,0))<=900
 if i then b(z,w..(w==1 and" test driver"or" test drivers"),"ok")
-elseif not C then b(z,"Networks off","error",g("Enable","enable_nets","all"))
+elseif not C then b(z,"Networks off","error",Ef("all"))
 elseif w>0 or O or ad then
 b(z,w>0 and(w..(w==1 and" driver seen"or" drivers seen"))or(O and("Peers "..k(r-M).."s ago")or"Rider heard"),"ok")
 elseif(e and l.needsManualJoin)or(h and m.needsManualJoin)or(o and d.needsManualJoin and not d.tsuLoaded)then
 local c,a=(n and f.joined)or(e and l.joined)or(h and m.joined)or(o and d.joined)
 if not c then
 a=(e and l.needsManualJoin and H)or(h and m.needsManualJoin and I)or q
-b(z,"Manual join needed","error",g("Join","join",a))
+b(z,"Manual join needed","error",Jf(a))
 else b(z,N and"Echo ok, listening..."or"Waiting for peers...","loading")end
 else b(z,N and"Echo ok, listening..."or"Waiting for peers...","loading")end
 if ab then
@@ -432,8 +440,7 @@ local t=i and(e and H or(h and I or(n and s or q)))or x("lastOwnEchoAt",600)
 b("Your messages",i and("on "..t.." (test)")or(t and("on "..t)or"no answer"),t and"ok"or"loading")
 local u,z=nil,0
 if not i then u,z=x("lastOtherHeardAt",300)end
-local A=j(e and c(l.lastOtherHeardAt,0)or 0,h and c(m.lastOtherHeardAt,0)or 0,n and c(f.lastOtherHeardAt,0)or 0,o and c(d.lastOtherHeardAt,0)or 0)
-b("Other peers on ch",i and"active (test)"or(u and(R(r-z).." ago, "..u)or(A>0 and(R(r-A).." ago")or"not yet this shift")),(i or u)and"ok"or"loading")
+b("Other peers on ch",i and"active (test)"or(u and(R(r-z).." ago, "..u)or(M>0 and(R(r-M).." ago")or"not yet this shift")),(i or u)and"ok"or"loading")
 local w=OS.Driver and c(OS.Driver.lastRiderAskAt,0)or 0
 if i then b("A rider asked you","active (test)","ok")
 elseif w>0 then b("A rider asked you",R(r-w).." ago",(r-w)<=900 and"ok"or"loading")
@@ -464,103 +471,86 @@ return{level=K,summary=J,rows=v,primaryFix=E}
 end
 function Host.RunFix(f)
 if b(f)~="table"or b(f.kind)~="string"then return false,"invalid_fix"end
-local c,r,d=f.kind:lower(),p(f.target,""),OS.IsTestMode()
+local c,r,d,pr=f.kind:lower(),p(f.target,""),OS.IsTestMode(),OS.Print
 if c=="join"then
 local b=G(r,48)
 if b==""then return false,"invalid_target"end
 local u,o=false,nil
 if a(OS.PlayerInInstance)then u,o=OS.PlayerInInstance()end
-if OS.InCombat()or OS.IsRestricted()then OS.Print("Cannot join channel during combat. Type /join "..b.." after combat.");return false,"combat"end
-if d then OS.Print("[Test Mode] Simulated /join "..b..".");return true,"test_mode"end
-if u and(o=="pvp"or o=="arena")then OS.Print("Cannot join channel in PvP or Arena. Type /join "..b.." after leaving.");OS.Emit("NETWORKS_CHANGED");return false,"restricted"end
+if OS.InCombat()or OS.IsRestricted()then pr("Cannot join channel during combat. Type /join "..b.." after combat.");return false,"combat"end
+if d then pr("[Test Mode] Simulated /join "..b..".");return true,"test_mode"end
+if u and(o=="pvp"or o=="arena")then pr("Cannot join channel in PvP or Arena. Type /join "..b.." after leaving.");aN();return false,"restricted"end
 local f,h,i,j=Host.Get("native"),Host.Get("wuber"),Host.Get("wyft"),Host.Get("sumunion")
-local l=(f and a(f.ReachFacts))and f.ReachFacts()or nil
-local m=(h and a(h.ReachFacts))and h.ReachFacts()or nil
-local n=(i and a(i.ReachFacts))and i.ReachFacts()or nil
-local k=(j and a(j.ReachFacts))and j.ReachFacts()or nil
+local function rf(x0)return x0 and a(x0.ReachFacts)and x0.ReachFacts()or nil end
+local l,m,n,k=rf(f),rf(h),rf(i),rf(j)
 local w=(l and l.loginSettled)or(m and m.loginSettled)or(n and n.loginSettled)or(k and k.loginSettled)
 if(l and l.loginDeferred)or(m and m.loginDeferred)or(n and n.loginDeferred)or(k and k.loginDeferred)
 or(not w and not(X(1)and X(2)))then
-OS.Print("Waiting for default chat channels to load before joining "..b..".");return false,"login_deferred"
+pr("Waiting for default chat channels to load before joining "..b..".");return false,"login_deferred"
 end
-if OS.GetChannelIdByName(b)>0 then
-OS.HideAddonChannel(b)
-OS.Print("Already on channel "..b..".");OS.Emit("NETWORKS_CHANGED");Host.PingAll(true);return true
-end
-local c=b:lower()
-local s=OS.IsChannelDisabled(b)
+local function jn(m0)OS.HideAddonChannel(b);pr(m0..b..".");aN();Host.PingAll(true);return true end
+if OS.GetChannelIdByName(b)>0 then return jn("Already on channel ")end
+local c,s=b:lower(),OS.IsChannelDisabled(b)
 local function q()
 if c:sub(1,10)=="opensummon"and f and a(f.ClearRefusal)then e(f.ClearRefusal)end
 if c=="summonersunion"and j and a(j.ClearRefusal)then e(j.ClearRefusal)end
 end
 local function p()
-if OS.GetChannelIdByName(b)>0 then
-OS.HideAddonChannel(b)
-OS.Print("Joined channel "..b..".");OS.Emit("NETWORKS_CHANGED");Host.PingAll(true);return
-end
+if OS.GetChannelIdByName(b)>0 then jn("Joined channel ");return end
 if not OS.InCombat()and not OS.IsRestricted()then
-local k=(c=="summonersunion"and j)or(c:sub(1,10)=="opensummon"and f)or(c:sub(1,5)=="wuber"and h)or(c:sub(1,4)=="wyft"and i)or nil
-local d=(k and a(k.ReachFacts))and k.ReachFacts()or nil
-local g=OS.GetChannelSlotStats()or nil
-local l=OS.IsChannelDisabled(b)
+local d=rf((c=="summonersunion"and j)or(c:sub(1,10)=="opensummon"and f)or(c:sub(1,5)=="wuber"and h)or(c:sub(1,4)=="wyft"and i)or nil)
+local g,l,cj=OS.GetChannelSlotStats()or nil,OS.IsChannelDisabled(b),"Cannot join "..b..": "
 if(d and d.channelCapHit)or(g and g.full)then
-OS.Print("Cannot join "..b..": chat channel limit reached ("..(g and g.count or"?").."/"..(g and g.cap or"?").."). Leave an unused channel (/leave <name>) and click Fix again.")
+pr(cj.."chat channel limit reached ("..(g and g.count or"?").."/"..(g and g.cap or"?").."). Leave an unused channel (/leave <name>) and click Fix again.")
 elseif d and(d.refusedReason=="WRONG_PASSWORD"or d.refusedReason=="CHANNEL_PASSWORD_REQUEST")then
-OS.Print("Cannot join "..b..": channel is password-protected on this realm.")
+pr(cj.."channel is password-protected on this realm.")
 elseif d and d.refusedReason=="NOT_ALLOWED_IN_CHANNEL"then
-OS.Print("Cannot join "..b..": blocked by server (busy/full right now — try again later).")
+pr(cj.."blocked by server (busy/full right now — try again later).")
 elseif d and d.refusedReason then
-OS.Print("Cannot join "..b..": "..OS.RefusalText(d.refusedReason)..".")
+pr(cj..OS.RefusalText(d.refusedReason)..".")
 elseif l then
-OS.Print("Channel "..b.." is disabled in your chat list ("..(g and g.count or"?").." channels active). Type /leave "..b..", wait a moment, then /join "..b..".")
+pr("Channel "..b.." is disabled in your chat list ("..(g and g.count or"?").." channels active). Type /leave "..b..", wait a moment, then /join "..b..".")
 else
-OS.Print("Could not auto-join "..b.." ("..(g and g.count or"?").." channels active). Type /join "..b.." in chat (check /chatlist if at WoW's channel limit).")
+pr("Could not auto-join "..b.." ("..(g and g.count or"?").." channels active). Type /join "..b.." in chat (check /chatlist if at WoW's channel limit).")
 if a(ChatFrame_OpenChat)then e(ChatFrame_OpenChat,"/join "..b)end
 end
-OS.Emit("NETWORKS_CHANGED")
+aN()
 end
 end
 if s and not(c=="summonersunion"and k and k.tsuLoaded)and a(OS.LeaveChan)then
 q();OS.LeaveChan(b)
-OS.Print("Clearing disabled slot for "..b.." and retrying...")
+pr("Clearing disabled slot for "..b.." and retrying...")
 OS.After(0.6,function()if not OS.InCombat()and not OS.IsRestricted()then OS.JoinChan(b)end end)
-OS.After(2.1,p);OS.Emit("NETWORKS_CHANGED");return false,"manual_join"
+OS.After(2.1,p);aN();return false,"manual_join"
 end
+local function cf()pr("Chat channel slots are full. Leave an unused channel (/leave <name>) first.");aN();return false,"channel_cap"end
 local v=OS.GetChannelSlotStats()or nil
-if not s and v and v.full then
-OS.Print("Chat channel slots are full. Leave an unused channel (/leave <name>) first.");OS.Emit("NETWORKS_CHANGED");return false,"channel_cap"
-end
+if not s and v and v.full then return cf()end
 q()
 local g,t=OS.JoinChan(b)
-if t=="channel_cap"then OS.Print("Chat channel slots are full. Leave an unused channel (/leave <name>) first.");OS.Emit("NETWORKS_CHANGED");return false,"channel_cap"end
-if t=="restricted"then OS.Print("Cannot join channel while restricted. Type /join "..b.." later.");OS.Emit("NETWORKS_CHANGED");return false,"restricted"end
-if c:sub(1,10)=="opensummon"and f and a(f.ResetWalk)and(g and g>0 or c==(OS.PlayerFaction()=="A"and"opensummona"or"opensummonh"))then e(f.ResetWalk,false)end
-if c:sub(1,5)=="wuber"and h and a(h.ResetWalk)and(g and g>0 or c==(OS.PlayerFaction()=="A"and"wuberridea"or"wuberrideh"))then e(h.ResetWalk,false)end
-if c:sub(1,4)=="wyft"and i and a(i.ResetWalk)and(g and g>0 or c==(OS.PlayerFaction()=="A"and"wyftridea"or"wyftrideh"))then e(i.ResetWalk,false)end
-if g and g>0 then
-OS.HideAddonChannel(b)
-OS.Print("Joined channel "..b..".");OS.Emit("NETWORKS_CHANGED");Host.PingAll(true);return true
-end
-OS.After(1.5,p)
-OS.Emit("NETWORKS_CHANGED")
-return false,"manual_join"
+if t=="channel_cap"then return cf()end
+if t=="restricted"then pr("Cannot join channel while restricted. Type /join "..b.." later.");aN();return false,"restricted"end
+local function rw(x0,pf,ca)if c:sub(1,#pf)==pf and x0 and a(x0.ResetWalk)and(g and g>0 or c==ca..(OS.PlayerFaction()=="A"and"a"or"h"))then e(x0.ResetWalk,false)end end
+rw(f,"opensummon","opensummon");rw(h,"wuber","wuberride");rw(i,"wyft","wyftride")
+if g and g>0 then return jn("Joined channel ")end
+OS.After(1.5,p);aN();return false,"manual_join"
 elseif c=="enable_nets"then
-if not d and(OS.InCombat()or OS.IsRestricted())then OS.Print("Cannot enable networks during combat.");return false,"combat"end
+if not d and(OS.InCombat()or OS.IsRestricted())then pr("Cannot enable networks during combat.");return false,"combat"end
 local b=r:lower()
 if b==""or b=="all"then
 Host.SetEnabled("native",true);Host.SetEnabled("wuber",true);Host.SetEnabled("wyft",true);Host.SetEnabled("sumunion",true)
-OS.Print(d and"[Test Mode] Enabled network adapters."or"Enabled OPENSUM, Wuber, Wyft, and Summoners Union networks.")
+pr(d and"[Test Mode] Enabled network adapters."or"Enabled OPENSUM, Wuber, Wyft, and Summoners Union networks.")
 return true,d and"test_mode"or nil
 end
 local a=Host.Get(b)
 if not a or a.isStub then return false,"invalid_target"end
 Host.SetEnabled(a.id,true)
-OS.Print((d and"[Test Mode] Enabled "or"Enabled ")..p(a.label,a.id)..".")
+pr((d and"[Test Mode] Enabled "or"Enabled ")..p(a.label,a.id)..".")
 return true,d and"test_mode"or nil
 elseif c=="price1g"then
 if OS.Driver and a(OS.Driver.SetPrice)then
 OS.Driver.SetPrice(T)
-OS.Print(d and"[Test Mode] Set shift price to 1g (Wuber minimum)."or"Shift price set to 1g (minimum for Wuber visibility).")
+pr(d and"[Test Mode] Set shift price to 1g (Wuber minimum)."or"Shift price set to 1g (minimum for Wuber visibility).")
 return true,d and"test_mode"or nil
 end
 return false,"unavailable"
@@ -570,10 +560,10 @@ return false,"unavailable"
 elseif c=="open_settings"then
 if OS.MainWindow and a(OS.MainWindow.ShowTab)then
 OS.MainWindow.ShowTab("settings")
-if d then OS.Print("[Test Mode] Opened settings tab.");return true,"test_mode"end
+if d then pr("[Test Mode] Opened settings tab.");return true,"test_mode"end
 return true
 end
-if d then OS.Print("[Test Mode] Simulated opening settings tab.");return true,"test_mode"end
+if d then pr("[Test Mode] Simulated opening settings tab.");return true,"test_mode"end
 return false,"unavailable"
 end
 return false,"unknown_fix"
@@ -673,6 +663,99 @@ end
 OS.On("BLOCKLIST_CHANGED",m)
 OS.On("TESTMODE_CHANGED",m)
 OS.On("DB_READY",m)
+local tT,tS,tN,tB,dr="table","string","number","boolean",false
+local function dS(v)return b(v)==tS and not B(v)and v or nil end
+local function dR()return a(OS.DetectRuleset)and p(OS.DetectRuleset(),"")or""end
+local function dc()
+if OS.IsTestMode()or b(OS.db)~=tT or b(OS.db.stats)~=tT then return end
+local e0=OS.Epoch()
+if b(e0)~=tN or not Z(e0)or e0<1e9 then return end
+if a(time)then local o0,t0=e(time);if not o0 or b(t0)~=tN or not Z(t0)or t0<1e9 then return end end
+local n,g=OS.PlayerName(),OS.PlayerFaction()
+if B(n)or B(g)or(g~="H"and g~="A")then return end
+local o,rl=C(n),p(OS.PlayerRealm(),""):lower():gsub("[%s'%-]+","")
+if o==""or o=="unknown"or rl=="unknown"then return end
+return o.."@"..rl.."@"..g,g,OS.db.stats,e0,rl
+end
+local dW,dF={open=1,busy=1,paused=1},{key=tS,name=tS,rawName=tS,dest=tS,destKey=tS,destWire=tS,faction=tS,note=tS,state=tS,price=tN,seats=tN,queue=tN,mapID=tN,x=tN,y=tN,driverLevel=tN,ts=tN,quickRide=tB,readOnly=tB}
+local function dE(s,g,o,w,l0,n0,e0,q0)
+if b(s)~=tT or B(s)or B(s._testMode)or s._testMode then return end
+for z,y0 in i(dF)do local v=s[z];if v~=nil and(B(v)or b(v)~=y0 or(y0==tN and not Z(v)))then return end end
+local sk,sd,t=s.key or q0,s.dest,s.ts
+if s.faction~=g or not sk or not sd or not t then return end
+local ag=w and(e0-t)or(n0-t)
+if(w and ag<-5)or ag>l0 then return end
+local nm,rw,sw=s.name or"",s.rawName or"",s.state==nil and"open"or s.state:lower()
+local r0=OS.FullName(rw~=""and rw or nm)
+local ek,sk0,dn,dk=C(r0),C(sk),OS.Places.Normalize(sd)
+if r0==""or sk0==""or ek==""or dn==""or not dW[sw]then return end
+if OS.IsSelf(r0)or OS.IsSelf(sk0)or OS.IsOtherRuleset(r0)or OS.IsOtherRuleset(sk0)or u(ek)or u(sk0)then return end
+local n1=OS.CleanName(nm);if n1==""then n1=OS.CleanName(r0)end
+local m0,x0,y0=dC(s)
+local dw,ro=s.destWire,s.readOnly==true or o.readOnly==true
+local dl=o.id=="native"and dI(s.driverLevel,80)or 0
+local qr=o.id=="native"and not ro and s.quickRide==true and dl>=20
+return ek,{adapterId=w,key=ek,name=n1,rawName=r0,dest=dn,destKey=dk,destWire=G(dw and dw~=""and dw or dn,32),mapID=m0,x=x0,y=y0,price=dI(s.price,1e9-1),state=sw,seats=ae(s.seats),queue=dI(s.queue,99),faction=g,note=G(s.note,64),quickRide=qr,driverLevel=dl,readOnly=ro,ts=w and(n0-j(0,ag))or(e0-j(0,ag))}
+end
+function Host.SaveDriverCache()
+local K0,g,S0,e0=dc();if not K0 then return 0 end
+Host.Prune(true)
+local n0,A0=OS.Now(),S0.driverCache
+if B(A0)or b(A0)~=tT then A0={}end
+for k0,v0 in i(A0)do
+local z=b(v0)==tT and not B(v0)and Z(v0.savedAt)or nil
+if not dS(k0)or not z or e0-z>1800 or z>e0+60 then A0[k0]=nil end
+end
+local P0,n1={},0
+for w,tb in i(d)do
+local o=f[w]
+if o and Host.IsEnabled(w)and b(tb)==tT then
+local l0,r0=F(w,o),{}
+for k0,s in i(tb)do
+if dS(k0)then local _,en=dE(s,g,o,nil,l0,n0,e0,k0);if en then r0[#r0+1]=en end end
+end
+if#r0>1 then table.sort(r0,function(a1,a2)return a1.ts>a2.ts end)end
+for z=151,#r0 do r0[z]=nil end
+if#r0>0 then P0[w]=r0;n1=n1+#r0 end
+end
+end
+if n1>0 then A0[K0]={savedAt=e0,faction=g,ruleset=dR(),data=P0};S0.driverCache=A0
+else A0[K0]=nil;S0.driverCache=next(A0)~=nil and A0 or nil end
+return n1
+end
+function Host.RestoreDriverCache()
+local K0,g,S0,e0=dc();if not K0 then return 0 end
+dr=false
+local A0=S0.driverCache;if B(A0)or b(A0)~=tT then return 0 end
+local v0=A0[K0];if B(v0)or b(v0)~=tT or B(v0.data)or b(v0.data)~=tT or dS(v0.faction)~=g or(v0.ruleset~=nil and not dS(v0.ruleset))then return 0 end
+local sr,cr=v0.ruleset or"",dR()
+if sr~=""and cr~=""and sr~=cr then return 0 end
+local n0,n1=OS.Now(),0
+for w,bk in i(v0.data)do
+local o=dS(w)and f[w]or nil
+if o and Host.IsEnabled(w)and b(bk)==tT and not B(bk)then
+local tb=d[w];if not tb then tb={};d[w],h[w]=tb,0 end
+local l0,cn=F(w,o),h[w]or 0
+for z=1,#bk do
+if cn>=af then break end
+local ek,en=dE(bk[z],g,o,w,l0,n0,e0)
+if ek then
+local al=OS.AltRealmlessKey(ek)
+if tb[ek]==nil and(not al or tb[al]==nil)then tb[ek]=en;cn=cn+1;h[w]=cn;n1=n1+1 end
+end
+end
+end
+end
+if n1>0 then m();q()end
+return n1
+end
+OS.On("DB_READY",function()
+local K0,_,_,_,rl=dc()
+local c0=not OS.IsTestMode()and b(OS.db)==tT and b(OS.db.stats)==tT and b(OS.db.stats.driverCache)==tT and not B(OS.db.stats.driverCache)
+if K0 then if Host.RestoreDriverCache()==0 and rl==""and c0 then dr=true end elseif c0 then dr=true end
+end)
+OS.RegisterEvent("PLAYER_LOGIN",function()if dr then dr=false;Host.RestoreDriverCache()end end)
+OS.RegisterEvent("PLAYER_LOGOUT",Host.SaveDriverCache)
 OS.On("DRIVERS_CHANGED",function()if not y then m()end end)
 OS.Every(5,function()
 Host.Prune()

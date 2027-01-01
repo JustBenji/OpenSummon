@@ -88,6 +88,19 @@ function createLuaState(initOverridesLua = "") {
       chatOpened = {},
       tellsOpened = {},
       soundsPlayed = {},
+      soundCalls = {},
+      cvars = {
+        Sound_EnableSoundWhenGameIsInBG = "1",
+        Sound_EnableAllSound = "1",
+        Sound_EnableSFX = "1",
+        Sound_EnableDialog = "1",
+        Sound_EnableAmbience = "1",
+        Sound_EnablePetSounds = "1",
+        Sound_MasterVolume = "0.80",
+        Sound_DialogVolume = "0.60",
+        Sound_SFXVolume = "0.70",
+        Sound_MusicVolume = "0.50",
+      },
       flashedIcon = 0,
       popups = {},
       hiddenPopups = {},
@@ -151,8 +164,12 @@ function createLuaState(initOverridesLua = "") {
       TELL_MESSAGE = 3081,
       IG_PLAYER_INVITE = 880,
       READY_CHECK = 8960,
+      RAID_WARNING = 8959,
+      MAP_PING = 3175,
       IG_QUEST_LIST_COMPLETE = 878,
       IG_QUEST_LIST_CLOSE = 876,
+      AUCTION_WINDOW_OPEN = 5274,
+      LEVELUP = 888,
     }
 
     ERR_TRADE_COMPLETE = "Trade complete."
@@ -265,7 +282,42 @@ function createLuaState(initOverridesLua = "") {
     function InitiateTrade(unit) MockState.initiatedTrade[#MockState.initiatedTrade + 1] = unit end
     function GetPlayerTradeMoney() return MockState.playerTradeMoney end
     function GetTargetTradeMoney() return MockState.targetTradeMoney end
-    function PlaySound(id, ch) MockState.soundsPlayed[#MockState.soundsPlayed + 1] = id end
+    function PlaySound(id, ch)
+      MockState.soundsPlayed[#MockState.soundsPlayed + 1] = id
+      MockState.soundCalls[#MockState.soundCalls + 1] = { id = id, channel = ch }
+    end
+    function PlaySoundFile(id, ch)
+      MockState.soundsPlayed[#MockState.soundsPlayed + 1] = id
+      MockState.soundCalls[#MockState.soundCalls + 1] = { id = id, channel = ch, file = true }
+    end
+    function GetCVar(name)
+      if type(name) ~= "string" then return nil end
+      return MockState.cvars[name]
+    end
+    function SetCVar(name, val)
+      if type(name) ~= "string" then return false end
+      if val == nil then
+        MockState.cvars[name] = nil
+      else
+        MockState.cvars[name] = tostring(val)
+      end
+      return true
+    end
+    C_CVar = {
+      GetCVar = function(name)
+        if type(name) ~= "string" then return nil end
+        return MockState.cvars[name]
+      end,
+      SetCVar = function(name, val)
+        if type(name) ~= "string" then return false end
+        if val == nil then
+          MockState.cvars[name] = nil
+        else
+          MockState.cvars[name] = tostring(val)
+        end
+        return true
+      end,
+    }
     function FlashClientIcon() MockState.flashedIcon = MockState.flashedIcon + 1 end
     function GetCursorPosition() return MockState.cursorX or 100, MockState.cursorY or 100 end
     function IsMouseButtonDown(btn)
@@ -3920,7 +3972,7 @@ const suites = [
         OS.MainWindow.Create()
 
         -- 1. Version bump & default ruleset == ""
-        assert(OS.VERSION == "0.4.5", "v0.4.5 OS.VERSION must be 0.4.5, got " .. tostring(OS.VERSION))
+        assert(OS.VERSION == "0.4.6", "v0.4.6 OS.VERSION must be 0.4.6, got " .. tostring(OS.VERSION))
         assert(OS.DEFAULTS.driver.ruleset == "", "OS.DEFAULTS.driver.ruleset must default to empty string, got " .. tostring(OS.DEFAULTS.driver.ruleset))
 
         -- 2. ERR_DECLINE_GROUP_S sends N~declined and removes queue entry
@@ -8246,7 +8298,7 @@ const suites = [
           OS.MainWindow.Create()
           OS.MainWindow.frame:Hide()
 
-          -- B:Ping() sends f[7]="2.6.5" + 4-char f[8]; D f[11] & R f[6] stay OS.VERSION ("0.4.5")
+          -- B:Ping() sends f[7]="2.6.5" + 4-char f[8]; D f[11] & R f[6] stay OS.VERSION ("0.4.6")
           OS.ChannelOutbox.Reset(); MockState.sentAddon = {}
           wb:Ping()
           local qn, qm = CntSent("WUBER", "CHANNEL", "WuberRideH", "Q~1~")
@@ -8258,15 +8310,15 @@ const suites = [
           MockState.sentAddon = {}
           OS.Driver.Open("Orgrimmar", 25000, 3, "VerCheck")
           local dn, dm = CntSent("WUBER", "CHANNEL", "WuberRideH", "D~1~")
-          assert(dn >= 1 and OS.Split(dm.msg, "~")[13] == "0.4.5" and OS.Split(dm.msg, "~")[13] == OS.VERSION,
-            "Outbound D f[11] must stay OS.VERSION ('0.4.5'), got " .. tostring(dm and OS.Split(dm.msg, "~")[13]))
+          assert(dn >= 1 and OS.Split(dm.msg, "~")[13] == "0.4.6" and OS.Split(dm.msg, "~")[13] == OS.VERSION,
+            "Outbound D f[11] must stay OS.VERSION ('0.4.6'), got " .. tostring(dm and OS.Split(dm.msg, "~")[13]))
           OS.Driver.Close()
 
           MockState.sentAddon = {}
           wb:SendRequest("SomeReqDrv", { id = "AbCdEf", dest = "Orgrimmar", price = 25000 })
           local rn, rm = CntSent("WUBER", "WHISPER", "SomeReqDrv", "R~1~")
-          assert(rn == 1 and OS.Split(rm.msg, "~")[8] == "0.4.5" and OS.Split(rm.msg, "~")[8] == OS.VERSION,
-            "Outbound R f[6] must stay OS.VERSION ('0.4.5')")
+          assert(rn == 1 and OS.Split(rm.msg, "~")[8] == "0.4.6" and OS.Split(rm.msg, "~")[8] == OS.VERSION,
+            "Outbound R f[6] must stay OS.VERSION ('0.4.6')")
 
           MockState.sentAddon = {}
           OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~PlainWhisTarget", "WHISPER", "KPeer")
@@ -9589,6 +9641,7 @@ const suites = [
             { "adCooldownBox", sp.adCooldownBox, 52, 20 },
             { "kwBox", sp.kwBox, 134, 20 },
             { "customMsgsBtn", sp.customMsgsBtn, 134, 22 },
+            { "soundsModalBtn", sp.soundsModalBtn, 134, 22 },
             { "resizeHudsBtn", sp.resizeHudsBtn, 134, 22 },
             { "saveBtn", sp.saveBtn, 112, 24 },
             { "testModeBtn", sp.testModeBtn, 78, 20 },
@@ -9599,7 +9652,7 @@ const suites = [
               "Settings widget " .. c[1] .. " must be " .. c[3] .. "x" .. c[4] .. ", got " .. tostring(c[2] and c[2]:GetWidth()) .. "x" .. tostring(c[2] and c[2]:GetHeight()))
           end
 
-          -- Full geometry check across ALL 41 direct children of card 'a' (incl. Resize HUDs & Keybindings)
+          -- Full geometry check across ALL 43 direct children of card 'a' (incl. Alert Sounds, Resize HUDs & Keybindings)
           local aL, aT = card:GetLeft(), card:GetTop()
           local rects, foundKeybindings, maxY = {}, false, 0
           for i = 1, #card._children do
@@ -9623,7 +9676,7 @@ const suites = [
             if y2 > maxY then maxY = y2 end
             rects[#rects + 1] = { idx = i, kind = ch._type, txt = ch:GetText(), x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
           end
-          assert(#rects == 41, "Settings card 'a' must contain all 41 widgets, got " .. #rects)
+          assert(#rects == 43, "Settings card 'a' must contain all 43 widgets, got " .. #rects)
           assert(foundKeybindings, "Keybindings FontString must be present inside Settings card 'a'")
           assert(maxY <= 436, "Settings card maxY must be <= 436, got " .. tostring(maxY))
           for i = 1, #rects do
@@ -9827,7 +9880,7 @@ const suites = [
           end
           OS.Driver.Close()
         `,
-          "17t-3 Settings 464x436 45-widget zero-overlap geometry, editable thank-you boxes, sanitization, interpolation & fallback"
+          "17t-3 Settings 464x436 43-widget zero-overlap geometry, editable thank-you boxes, sanitization, interpolation & fallback"
         );
       });
 
@@ -10964,18 +11017,18 @@ const suites = [
           MockState.prints = {}
           OS.Block.Add("BlkVerDrv", "driver")
           OS.Block.Add("BlkVerRdr", "rider")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.6"), "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.6", "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~SlfReq~Orgrimmar~25000~~0.4.6", "WHISPER", "Test Warlock")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.6"), "CHANNEL", "BlkVerDrv", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.6", "CHANNEL", "BlkVerRdr", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~BlkReq~Orgrimmar~25000~~0.4.6", "WHISPER", "BlkVerRdr")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.7"), "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.7", "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~SlfReq~Orgrimmar~25000~~0.4.7", "WHISPER", "Test Warlock")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.7"), "CHANNEL", "BlkVerDrv", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.7", "CHANNEL", "BlkVerRdr", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~BlkReq~Orgrimmar~25000~~0.4.7", "WHISPER", "BlkVerRdr")
           local secV, secK = "SEC_VER_099", "SEC_KEY_099"
           MockState.secretSet[secV] = true; MockState.secretSet[secK] = true
           local err0 = #__OS_TEST_ERRORS
-          assert(OS.NotePeerVersion(secV, "secpeer1") == false and OS.NotePeerVersion(secV, "secpeer2") == false and OS.NotePeerVersion("0.4.6", secK) == false)
+          assert(OS.NotePeerVersion(secV, "secpeer1") == false and OS.NotePeerVersion(secV, "secpeer2") == false and OS.NotePeerVersion("0.4.7", secK) == false)
           assert(#__OS_TEST_ERRORS == err0, "17u-19 secret NotePeerVersion args must not error")
-          for _, badV in ipairs({ "9.9.9|H", "999.0.0", "100.0.0", "0.100.0", "0.4.1000", "0.4.5", "0.4.4", "0.4.3", "v0.4.6", "" }) do
+          for _, badV in ipairs({ "9.9.9|H", "999.0.0", "100.0.0", "0.100.0", "0.4.1000", "0.4.6", "0.4.5", "0.4.4", "0.4.3", "v0.4.7", "" }) do
             OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD(badV), "CHANNEL", "BadPeerA", "", "", 7, "7. OpenSummonH")
             OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~" .. badV, "CHANNEL", "BadPeerB", "", "", 7, "7. OpenSummonH")
           end
@@ -10985,23 +11038,23 @@ const suites = [
           OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Q~1~1~~~~~~2.9.31", "CHANNEL", "WubVer3", "", "", 8, "8. WuberRideH")
           assert(CntVerPrints() == 0, "17u-19(d) self/blocked/secret/malformed/WUBER 2.9.31 must print 0 notices, got " .. CntVerPrints())
 
-          -- (a) 1 non-self peer sending 0.4.6 across D, Q, and R still prints 0 notices
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.6"), "CHANNEL", "VerPeerOne", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.6", "CHANNEL", "VerPeerOne", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~OneReq~Orgrimmar~25000~~0.4.6", "WHISPER", "VerPeerOne")
-          assert(CntVerPrints() == 0, "17u-19(a) 1 peer on 0.4.6 across D/Q/R must print 0 notices, got " .. CntVerPrints())
+          -- (a) 1 non-self peer sending 0.4.7 across D, Q, and R still prints 0 notices
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.7"), "CHANNEL", "VerPeerOne", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.7", "CHANNEL", "VerPeerOne", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~OneReq~Orgrimmar~25000~~0.4.7", "WHISPER", "VerPeerOne")
+          assert(CntVerPrints() == 0, "17u-19(a) 1 peer on 0.4.7 across D/Q/R must print 0 notices, got " .. CntVerPrints())
 
-          -- (b) 2nd distinct peer on 0.4.6 (via Q) prints CurseForge update notice exactly once
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.6", "CHANNEL", "VerPeerTwo", "", "", 7, "7. OpenSummonH")
+          -- (b) 2nd distinct peer on 0.4.7 (via Q) prints CurseForge update notice exactly once
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.7", "CHANNEL", "VerPeerTwo", "", "", 7, "7. OpenSummonH")
           local n1, msg1 = CntVerPrints()
-          assert(n1 == 1 and msg1:find("v0.4.6", 1, true) and msg1:find("v" .. OS.VERSION, 1, true),
-            "17u-19(b) 2nd distinct peer on 0.4.6 must print CurseForge notice once, got n=" .. n1 .. " msg=" .. tostring(msg1))
+          assert(n1 == 1 and msg1:find("v0.4.7", 1, true) and msg1:find("v" .. OS.VERSION, 1, true),
+            "17u-19(b) 2nd distinct peer on 0.4.7 must print CurseForge notice once, got n=" .. n1 .. " msg=" .. tostring(msg1))
 
-          -- (c) 3rd peer on 0.4.6 AND 2 distinct peers on 0.4.7 in the same session print 0 extra notices
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.6"), "CHANNEL", "VerPeerThree", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.7"), "CHANNEL", "VerPeer47A", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~Req47B~Orgrimmar~25000~~0.4.7", "WHISPER", "VerPeer47B")
-          assert(CntVerPrints() == 1, "17u-19(c) 3rd peer on 0.4.6 & 2 peers on 0.4.7 must print 0 extra notices, got " .. CntVerPrints())
+          -- (c) 3rd peer on 0.4.7 AND 2 distinct peers on 0.4.8 in the same session print 0 extra notices
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.7"), "CHANNEL", "VerPeerThree", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.8"), "CHANNEL", "VerPeer48A", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~Req48B~Orgrimmar~25000~~0.4.8", "WHISPER", "VerPeer48B")
+          assert(CntVerPrints() == 1, "17u-19(c) 3rd peer on 0.4.7 & 2 peers on 0.4.8 must print 0 extra notices, got " .. CntVerPrints())
           OS.Driver.Close()
         `, "17u-19 #1363 peer version 2-peer quorum, one-shot CurseForge notice & spoof/WUBER rejection");
 
@@ -11014,11 +11067,11 @@ const suites = [
           OS.db.driver.autoInvite = false
           OS.Driver.Open("Orgrimmar", 25000, 3, "VerNoticeR")
           MockState.prints = {}
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "D~1~Orgrimmar~1454~452~638~20000~open~3~0~H~0.4.6~~~EU-PvE~~WL:60~A6939~1", "CHANNEL", "PeerD1", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~VerReq~Orgrimmar~25000~~0.4.6", "WHISPER", "PeerR2")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "D~1~Orgrimmar~1454~452~638~20000~open~3~0~H~0.4.7~~~EU-PvE~~WL:60~A6939~1", "CHANNEL", "PeerD1", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~VerReq~Orgrimmar~25000~~0.4.7", "WHISPER", "PeerR2")
           local n = 0
           for i = 1, #MockState.prints do if MockState.prints[i]:find("CurseForge", 1, true) then n = n + 1 end end
-          assert(n == 1, "OPENSUM R as 2nd distinct peer on 0.4.6 must trigger CurseForge notice once, got " .. n)
+          assert(n == 1, "OPENSUM R as 2nd distinct peer on 0.4.7 must trigger CurseForge notice once, got " .. n)
           OS.Driver.Close()
         `, "OPENSUM R 2nd-peer quorum check");
       });
@@ -11487,7 +11540,7 @@ const suites = [
           assert(sp.resizeHudsBtn ~= nil and sp.resizeHudsBtn:GetWidth() == 134 and sp.resizeHudsBtn:GetHeight() == 22,
             "17w-2 Settings p.resizeHudsBtn must exist (134x22)")
 
-          -- Verify Settings card has 41 widgets with 0 overlaps & all within 464x436
+          -- Verify Settings card has 43 widgets with 0 overlaps & all within 464x436
           local aL, aT = card:GetLeft(), card:GetTop()
           local rects = {}
           for i = 1, #card._children do
@@ -11506,7 +11559,7 @@ const suites = [
               string.format("17w-2 Settings child #%d out of 464x436 bounds", i))
             rects[#rects + 1] = { idx = i, x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
           end
-          assert(#rects == 41, "17w-2 Settings card must have 41 widgets, got " .. #rects)
+          assert(#rects == 43, "17w-2 Settings card must have 43 widgets, got " .. #rects)
           for i = 1, #rects do
             for j = i + 1, #rects do
               local r1, r2 = rects[i], rects[j]
@@ -12058,6 +12111,2311 @@ const suites = [
           assert(innerHelp and not innerHelp:find("|", 1, true),
             "17w-6 /os help list must contain 0 '|' chars, got: " .. tostring(innerHelp))
         `, "17w-6 Issue #5 per-target addon-whisper suppression, dual ChatFrameUtil filters & /os help regression");
+      });
+
+      // 17x. v0.4.6: Issue #9 human Post Ad copy, Issue #10 Driver log lifecycle & QueueDrawer, Issue #1 Sounds catalog / Focus Sound / OpenSummonSoundsModal, Issue #11 reload driver cache
+      runSub("17x", () => {
+        // 17x-1 (Issue #9): Human Post Ad copy (disabled /Services, missing /Services, combat, cooldown; PostServicesAd() contract preserved)
+        const L1 = createLuaState();
+        runLua(L1, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.Create()
+          OS.Driver.Open("Orgrimmar", 20000, 3, "AdCopy")
+          local chat = OS.AdapterHost.Get("chat")
+          assert(chat ~= nil and UI.miniHud ~= nil and UI.miniHud.postAdBtn ~= nil,
+            "17x-1 MiniHud postAdBtn and PublicChat adapter must exist")
+
+          local function clickPostAd()
+            MockState.prints = {}
+            UI.miniHud.postAdBtn._scripts["OnClick"](UI.miniHud.postAdBtn)
+          end
+
+          -- 1) Disabled /Services channel -> human capital-cities copy, PostServicesAd() still returns "services_only"
+          MockState.disabledChannels["Services"] = true
+          MockState.time = MockState.time + 5
+          OS.FireWowEvent("CHANNEL_UI_UPDATE")
+          assert(OS.IsChannelDisabled("Services") == true, "17x-1 Services must be detected as disabled")
+          local okDis, errDis = chat.PostServicesAd()
+          assert(okDis == false and errDis == "services_only",
+            "17x-1 PostServicesAd() with disabled /Services must still return false, 'services_only', got " .. tostring(errDis))
+          clickPostAd()
+          assert(#MockState.prints == 1 and
+            MockState.prints[1]:find("capital cities where the /Services channel is active", 1, true) and
+            not MockState.prints[1]:find("/join Services", 1, true),
+            "17x-1 disabled /Services Post Ad copy mismatch: " .. tostring(MockState.prints[1]))
+
+          -- 2) Missing /Services channel -> human /join Services copy, PostServicesAd() still returns "services_only"
+          MockState.disabledChannels["Services"] = nil
+          MockState.channels["Services"] = nil
+          MockState.channelById[4] = nil
+          MockState.time = MockState.time + 5
+          OS.FireWowEvent("CHANNEL_UI_UPDATE")
+          assert(OS.IsChannelDisabled("Services") == false, "17x-1 missing Services must not report disabled")
+          local okMiss, errMiss = chat.PostServicesAd()
+          assert(okMiss == false and errMiss == "services_only",
+            "17x-1 PostServicesAd() with missing /Services must still return false, 'services_only', got " .. tostring(errMiss))
+          clickPostAd()
+          assert(#MockState.prints == 1 and
+            MockState.prints[1]:find("/join Services", 1, true) and
+            MockState.prints[1]:find("capital cities", 1, true),
+            "17x-1 missing /Services Post Ad copy mismatch: " .. tostring(MockState.prints[1]))
+
+          -- 3) Combat -> "Finish combat" copy
+          MockState.channels["Services"] = 4
+          MockState.channelById[4] = "Services"
+          MockState.time = MockState.time + 5
+          OS.FireWowEvent("CHANNEL_UI_UPDATE")
+          MockState.combat = true
+          local okCbt, errCbt = chat.PostServicesAd()
+          assert(okCbt == false and errCbt == "combat",
+            "17x-1 PostServicesAd() in combat must return false, 'combat', got " .. tostring(errCbt))
+          clickPostAd()
+          assert(#MockState.prints == 1 and MockState.prints[1]:find("Finish combat", 1, true),
+            "17x-1 combat Post Ad copy must include 'Finish combat', got: " .. tostring(MockState.prints[1]))
+          MockState.combat = false
+
+          -- 4) Active /Services post succeeds, immediate retry prints cooldown copy
+          MockState.sentChat = {}
+          clickPostAd()
+          assert(#MockState.sentChat == 1 and MockState.sentChat[1].chatType == "CHANNEL" and MockState.sentChat[1].chanId == 4,
+            "17x-1 valid Post Ad click must post to /Services channel #4")
+          assert(#MockState.prints == 1 and MockState.prints[1]:find("Posted ad to /Services", 1, true),
+            "17x-1 successful Post Ad must print confirmation, got: " .. tostring(MockState.prints[1]))
+
+          local okCd, errCd, remCd = chat.PostServicesAd()
+          assert(okCd == false and errCd == "cooldown" and type(remCd) == "number" and remCd > 0,
+            "17x-1 immediate PostServicesAd() retry must return false, 'cooldown', rem>0")
+          clickPostAd()
+          assert(#MockState.prints == 1 and
+            MockState.prints[1]:lower():find("cooldown", 1, true) and
+            MockState.prints[1]:find("Wait ", 1, true),
+            "17x-1 cooldown Post Ad click must print cooldown message, got: " .. tostring(MockState.prints[1]))
+          assert(UI.miniHud.postAdBtn.text:GetText():find("Wait ", 1, true),
+            "17x-1 postAdBtn label must show Wait countdown during cooldown")
+          OS.Driver.Close()
+        `, "17x-1 Issue #9 human Post Ad copy (disabled/missing /Services, combat, cooldown & services_only contract)");
+
+        // 17x-2 (Issue #10): Driver log lifecycle (MarkDone, [Whisp] join+leave, _farAt+_nearAt leave, max 1 completed, 30s auto-clear, 120s stale accepted auto-prune, ClearLog, DismissCompleted & OpenSummonQueueDrawer geometry + 0 post-build SetBackdrop)
+        const L2 = createLuaState(`
+          MockState.visibleUnits = {}
+          function UnitIsVisible(u) return MockState.visibleUnits[u] == true end
+        `);
+        runLua(L2, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.Create()
+          OS.db.driver.autoInvite = false
+          OS.Driver.Open("Orgrimmar", 25000, 3, "LogLife")
+          UI.SyncCastButton()
+
+          local qd = UI.miniHud and UI.miniHud.queueDrawer
+          assert(qd ~= nil and qd == MockState.frames["OpenSummonQueueDrawer"],
+            "17x-2 OpenSummonQueueDrawer must exist")
+          local bdAfterBuild = MockState.setBackdropCalls
+
+          local function checkZeroOverlap(container, maxW, maxH, ctx)
+            local cL, cT = container:GetLeft(), container:GetTop()
+            local rects = {}
+            for i = 1, #container._children do
+              local ch = container._children[i]
+              if ch:IsShown() then
+                local x1, y1 = ch:GetLeft() - cL, cT - ch:GetTop()
+                local x2, y2
+                if ch._type == "FontString" then
+                  local txt = ch:GetText() or ""
+                  local rx2 = ch:GetRight() - cL
+                  x2 = (rx2 > x1) and rx2 or (x1 + math.max(1, #txt) * 6)
+                  y2 = y1 + ((ch._fontObj == "GameFontNormalLarge") and 16 or ((ch._fontObj == "GameFontNormal") and 13 or 11))
+                else
+                  x2, y2 = ch:GetRight() - cL, cT - ch:GetBottom()
+                end
+                assert(x1 >= -0.01 and y1 >= -0.01 and x2 <= maxW + 0.01 and y2 <= maxH + 0.01,
+                  string.format("17x-2 %s child #%d (%s) out of %dx%d bounds: [%.1f,%.1f]-[%.1f,%.1f]",
+                    ctx, i, tostring(ch._type), maxW, maxH, x1, y1, x2, y2))
+                rects[#rects + 1] = { idx = i, kind = ch._type, x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+              end
+            end
+            for i = 1, #rects do
+              for j = i + 1, #rects do
+                local r1, r2 = rects[i], rects[j]
+                assert(not (r1.x1 < r2.x2 and r2.x1 < r1.x2 and r1.y1 < r2.y2 and r2.y1 < r1.y2),
+                  string.format("17x-2 %s overlap between child #%d (%s) and #%d (%s)", ctx, r1.idx, r1.kind, r2.idx, r2.kind))
+              end
+            end
+            return #rects
+          end
+
+          -- 1) MarkDone -> #queue==0 + lastCompleted + QueueDrawer shows completed row, Dismiss & Clear footer
+          OS.Emit("RIDE_REQUEST", { id = "LogMd1", rider = "DoneRider", rawRider = "DoneRider", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          assert(OS.Driver.AcceptById("LogMd1") == true)
+          assert(OS.Driver.MarkDone("LogMd1") == true)
+          assert(#OS.Driver.queue == 0, "17x-2 MarkDone must clear active queue")
+          assert(OS.Driver.lastCompleted ~= nil and
+            OS.Driver.lastCompleted.rider == "DoneRider" and
+            OS.Driver.lastCompleted.stage == "completed" and
+            OS.Driver.lastCompleted.status == "completed",
+            "17x-2 MarkDone must populate lastCompleted with stage/status='completed'")
+
+          assert(qd:IsShown() == true, "17x-2 QueueDrawer must stay shown for lastCompleted")
+          assert(qd.rows[1]:IsShown() and not qd.rows[2]:IsShown() and not qd.rows[3]:IsShown())
+          assert(qd.rows[1].text:GetText():find("DoneRider", 1, true) and qd.rows[1].text:GetText():find("completed", 1, true),
+            "17x-2 completed drawer row must show rider and 'completed', got: " .. tostring(qd.rows[1].text:GetText()))
+          assert(qd.rows[1].btn1:IsShown() and qd.rows[1].btn1.text:GetText() == "Dismiss" and
+            not qd.rows[1].btn2:IsShown() and not qd.rows[1].btn3:IsShown(),
+            "17x-2 completed drawer row must show only Dismiss button")
+          assert(qd.clearBtn ~= nil and qd.clearBtn:IsShown() and qd.clearBtn.text:GetText() == "Clear",
+            "17x-2 QueueDrawer footer must show Clear button")
+          checkZeroOverlap(qd, qd:GetWidth(), qd:GetHeight(), "drawer-1-completed")
+          checkZeroOverlap(qd.rows[1], qd.rows[1]:GetWidth(), qd.rows[1]:GetHeight(), "row1-completed")
+
+          -- Clicking Dismiss on row 1 invokes DismissCompleted() & hides empty drawer
+          qd.rows[1].btn1._scripts["OnClick"](qd.rows[1].btn1)
+          assert(OS.Driver.lastCompleted == nil and not qd:IsShown(),
+            "17x-2 Dismiss button must clear lastCompleted and hide empty drawer")
+          assert(OS.Driver.DismissCompleted() == false, "17x-2 DismissCompleted() when nil must return false")
+
+          -- 2) [Whisp] rider joining & leaving -> completed (NOT reverted to accepted)
+          OS.FireWowEvent("CHAT_MSG_WHISPER", "summon", "WhispRider")
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].adapterId == "whisper")
+          assert(OS.Driver.AcceptById(OS.Driver.queue[1].id, true) == true)
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "WhispRider", connected = true } }
+          MockState.visibleUnits = {}
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.Driver.queue[1].stage == "joined", "17x-2 [Whisp] rider must enter 'joined' on party join")
+          MockState.inGroup = false
+          MockState.groupMembers = {}
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(#OS.Driver.queue == 0 and OS.Driver.lastCompleted ~= nil and
+            OS.Driver.lastCompleted.rider == "WhispRider" and
+            OS.Driver.lastCompleted.adapterId == "whisper" and
+            OS.Driver.lastCompleted.stage == "completed",
+            "17x-2 [Whisp] rider leaving after join must move to completed (NOT accepted)")
+          assert(OS.Driver.DismissCompleted() == true and OS.Driver.lastCompleted == nil)
+
+          -- 3) Structured rider: far-only leave reverts to accepted, whereas _farAt + _nearAt leave -> completed
+          OS.Emit("RIDE_REQUEST", { id = "FarOnly1", rider = "FarOnlyRider", rawRider = "FarOnlyRider", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          assert(OS.Driver.AcceptById("FarOnly1", true) == true)
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "FarOnlyRider", connected = true } }
+          MockState.visibleUnits = { party1 = false }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.Driver.queue[1].stage == "joined" and OS.Driver.queue[1]._farAt ~= nil and OS.Driver.queue[1]._nearAt == nil)
+          MockState.inGroup = false
+          MockState.groupMembers = {}
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].stage == "accepted" and OS.Driver.lastCompleted == nil,
+            "17x-2 structured rider who was never near must revert to accepted on leave")
+          OS.Driver.Decline("FarOnly1", "busy")
+
+          OS.Emit("RIDE_REQUEST", { id = "FarNear1", rider = "FarNearRider", rawRider = "FarNearRider", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          assert(OS.Driver.AcceptById("FarNear1", true) == true)
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "FarNearRider", connected = true } }
+          MockState.visibleUnits = { party1 = false }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.Driver.queue[1]._farAt ~= nil and OS.Driver.queue[1]._nearAt == nil)
+          MockState.time = MockState.time + 2
+          MockState.visibleUnits = { party1 = true }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.Driver.queue[1]._farAt ~= nil and OS.Driver.queue[1]._nearAt ~= nil,
+            "17x-2 becoming visible on same map must stamp _nearAt")
+          MockState.inGroup = false
+          MockState.groupMembers = {}
+          MockState.visibleUnits = {}
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(#OS.Driver.queue == 0 and OS.Driver.lastCompleted ~= nil and
+            OS.Driver.lastCompleted.rider == "FarNearRider" and OS.Driver.lastCompleted.stage == "completed",
+            "17x-2 _farAt + _nearAt rider leaving must move to completed")
+
+          -- 4) Max 1 completed kept + 30s auto-clear
+          OS.Emit("RIDE_REQUEST", { id = "MaxOne1", rider = "LatestDone", rawRider = "LatestDone", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          assert(OS.Driver.AcceptById("MaxOne1", true) == true and OS.Driver.MarkDone("MaxOne1") == true)
+          assert(#OS.Driver.queue == 0 and OS.Driver.lastCompleted ~= nil and OS.Driver.lastCompleted.rider == "LatestDone",
+            "17x-2 max 1 completed must replace previous lastCompleted with LatestDone")
+          assert(qd.rows[1]:IsShown() and not qd.rows[2]:IsShown() and not qd.rows[3]:IsShown(),
+            "17x-2 drawer must render at most 1 completed entry")
+
+          MockState.time = MockState.time + 29
+          OS.RunTickers()
+          assert(OS.Driver.lastCompleted ~= nil and OS.Driver.lastCompleted.rider == "LatestDone",
+            "17x-2 lastCompleted must still exist at +29s")
+          MockState.time = MockState.time + 2
+          OS.RunTickers()
+          assert(OS.Driver.lastCompleted == nil and not qd:IsShown(),
+            "17x-2 lastCompleted must auto-clear after 30s")
+
+          -- 5) 120s stale accepted auto-prune (direct accepted + expired invite -> accepted -> pruned)
+          OS.Emit("RIDE_REQUEST", { id = "StaleAcc1", rider = "StaleAccepted", rawRider = "StaleAccepted", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          assert(OS.Driver.AcceptById("StaleAcc1", true) == true)
+          assert(OS.Driver.queue[1].stage == "accepted" and OS.Driver.queue[1]._acceptedAt ~= nil)
+          MockState.time = MockState.time + 119
+          OS.RunTickers()
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].id == "StaleAcc1",
+            "17x-2 accepted rider must still remain at +119s")
+          MockState.sentAddon = {}
+          MockState.time = MockState.time + 2
+          OS.RunTickers()
+          assert(#OS.Driver.queue == 0, "17x-2 stale accepted rider must auto-prune at >=120s")
+          local sentTimeout = false
+          for i = 1, #MockState.sentAddon do
+            local m = MockState.sentAddon[i]
+            if m.target == "StaleAccepted" and type(m.msg) == "string" and m.msg:find("timeout", 1, true) then
+              sentTimeout = true
+            end
+          end
+          assert(sentTimeout, "17x-2 stale accepted auto-prune must send timeout decline")
+
+          -- Invited rider -> 60s invite timeout -> accepted -> 120s auto-prune
+          OS.Emit("RIDE_REQUEST", { id = "StaleInv1", rider = "InvTimeoutRider", rawRider = "InvTimeoutRider", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          assert(OS.Driver.OnInviteClicked("StaleInv1", true) == true and OS.Driver.queue[1].stage == "invited")
+          MockState.time = MockState.time + 61
+          OS.RunTickers()
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].stage == "accepted" and OS.Driver.queue[1]._acceptedAt ~= nil,
+            "17x-2 expired pending invite must fall back to accepted with _acceptedAt")
+          MockState.time = MockState.time + 121
+          OS.RunTickers()
+          assert(#OS.Driver.queue == 0, "17x-2 expired-invite accepted rider must auto-prune after 120s")
+
+          -- 6) ClearLog() clears completed + stale ungrouped without touching active party riders; drawer geometry with moreLabel + Clear + completed row has 0 overlaps & 0 post-build SetBackdrop
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "PartyActive", connected = true } }
+          OS.Emit("RIDE_REQUEST", { id = "ActParty1", rider = "PartyActive", rawRider = "PartyActive", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          assert(OS.Driver.AcceptById("ActParty1", true) == true)
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.Driver.queue[1].stage == "joined")
+
+          OS.Emit("RIDE_REQUEST", { id = "StaleA", rider = "StaleOne", rawRider = "StaleOne", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          OS.Emit("RIDE_REQUEST", { id = "StaleB", rider = "StaleTwo", rawRider = "StaleTwo", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          assert(OS.Driver.AcceptById("StaleA", true) == true and OS.Driver.AcceptById("StaleB", true) == true)
+
+          OS.Emit("RIDE_REQUEST", { id = "DoneClr1", rider = "DoneClearRider", rawRider = "DoneClearRider", adapterId = "native", dest = "Orgrimmar", price = 25000 })
+          assert(OS.Driver.AcceptById("DoneClr1", true) == true and OS.Driver.MarkDone("DoneClr1") == true)
+
+          -- 3 queued + 1 completed = 4 total -> shows rows[1..3], moreLabel AND clearBtn
+          assert(#OS.Driver.queue == 3 and OS.Driver.lastCompleted ~= nil and qd:IsShown())
+          assert(qd.moreLabel:IsShown() and qd.clearBtn:IsShown(),
+            "17x-2 4-entry drawer must show both moreLabel and Clear footer button")
+          checkZeroOverlap(qd, qd:GetWidth(), qd:GetHeight(), "drawer-4-entries-top")
+          for i = 1, 3 do
+            checkZeroOverlap(qd.rows[i], qd.rows[i]:GetWidth(), qd.rows[i]:GetHeight(), "drawer-top-row" .. i)
+          end
+
+          -- Scroll down 1 to bring completed row + Dismiss button onto row 3
+          qd:GetScript("OnMouseWheel")(qd, -1)
+          assert(qd.rows[3]:IsShown() and qd.rows[3].text:GetText():find("DoneClearRider", 1, true) and
+            qd.rows[3].btn1:IsShown() and qd.rows[3].btn1.text:GetText() == "Dismiss",
+            "17x-2 scrolled drawer must display completed row with Dismiss on row 3")
+          checkZeroOverlap(qd, qd:GetWidth(), qd:GetHeight(), "drawer-4-entries-scrolled")
+          for i = 1, 3 do
+            checkZeroOverlap(qd.rows[i], qd.rows[i]:GetWidth(), qd.rows[i]:GetHeight(), "drawer-scrolled-row" .. i)
+          end
+
+          -- Click Clear footer button -> calls ClearLog(), clears completed + 2 stale ungrouped, keeps PartyActive
+          MockState.prints = {}
+          qd.clearBtn._scripts["OnClick"](qd.clearBtn)
+          assert(OS.Driver.lastCompleted == nil, "17x-2 ClearLog must clear lastCompleted")
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].rider == "PartyActive",
+            "17x-2 ClearLog must keep active party rider untouched, got n=" .. #OS.Driver.queue)
+          assert(#MockState.prints == 1 and MockState.prints[1]:find("Cleared 3 finished/stale driver log entries.", 1, true),
+            "17x-2 Clear button print mismatch: " .. tostring(MockState.prints[1]))
+          assert(OS.Driver.ClearLog() == 0, "17x-2 ClearLog() with only active party rider must return 0")
+
+          assert(MockState.setBackdropCalls == bdAfterBuild,
+            "17x-2 OpenSummonQueueDrawer updates must make 0 post-build SetBackdrop calls, delta=" ..
+            tostring(MockState.setBackdropCalls - bdAfterBuild))
+          OS.Driver.Close()
+        `, "17x-2 Issue #10 Driver log lifecycle, auto-clear/prune, ClearLog/DismissCompleted & QueueDrawer geometry");
+
+        // 17x-3 (Issue #1): Sounds catalog (default + 11 presets incl. PlaySoundFile Peon/Goblin/Gem & None mute, SOUNDKIT.LEVELUP nil fallback 888), per-event routing (soundPreset/soundArrived/soundCancel), channel allowlist, PlayAlert/PreviewSound + soundFlash, safe GetAudioCVar/SetAudioCVar 10-CVar allowlist + combat/secret refusal
+        const L3 = createLuaState();
+        runLua(L3, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- 1) Sounds catalog: default + 11 presets (PlaySound + PlaySoundFile + None)
+          assert(type(OS.SOUND_PRESETS) == "table" and #OS.SOUND_PRESETS == 12,
+            "17x-3 OS.SOUND_PRESETS must have 12 entries (default + 11 presets), got " .. tostring(OS.SOUND_PRESETS and #OS.SOUND_PRESETS))
+          assert(OS.SOUND_PRESETS[1].key == "default" and OS.SOUND_PRESETS[1].label == "Default")
+          assert(OS.DEFAULTS.driver.soundArrived == "default" and OS.DEFAULTS.driver.soundCancel == "default",
+            "17x-3 OS.DEFAULTS.driver must default soundArrived & soundCancel to 'default'")
+          local expectedPresets = {
+            { "peon", "Peon", "FILE", 558147 },
+            { "whisper", "Whisper", "TELL_MESSAGE", 3081 },
+            { "ready", "Ready Check", "READY_CHECK", 8960 },
+            { "raidwarn", "Raid Warning", "RAID_WARNING", 8959 },
+            { "ping", "Map Ping", "MAP_PING", 3175 },
+            { "angry", "Angry Goblin", "GOBLIN_PISSED", 5960 },
+            { "auction", "Auction Bell", "AUCTION_WINDOW_OPEN", 5274 },
+            { "levelup", "Level Up", "LEVELUP", 888 },
+            { "goblin", "Goblin", "FILE", 550709 },
+            { "gem", "Gem", "FILE", 567574 },
+            { "none", "None", "NONE", 0 },
+          }
+          for i = 1, #expectedPresets do
+            local p, exp = OS.SOUND_PRESETS[i + 1], expectedPresets[i]
+            assert(p.key == exp[1] and p.label == exp[2] and p.kit == exp[3] and p.id == exp[4],
+              "17x-3 preset #" .. (i + 1) .. " mismatch: got " .. tostring(p.key) .. "/" .. tostring(p.id))
+            MockState.soundCalls = {}
+            MockState.soundsPlayed = {}
+            if exp[3] == "NONE" then
+              assert(OS.PreviewSound(exp[1], "SFX") == false, "17x-3 PreviewSound('none') must return false")
+              assert(#MockState.soundCalls == 0 and #MockState.soundsPlayed == 0,
+                "17x-3 PreviewSound('none') must make 0 PlaySound/PlaySoundFile calls")
+            else
+              assert(OS.PreviewSound(exp[1], "SFX") == true)
+              assert(#MockState.soundCalls == 1 and MockState.soundCalls[1].id == exp[4] and
+                MockState.soundCalls[1].channel == "SFX" and
+                MockState.soundCalls[1].file == (exp[3] == "FILE" or nil),
+                "17x-3 PreviewSound('" .. exp[1] .. "', 'SFX') mismatch")
+              assert(#MockState.soundsPlayed == 1 and MockState.soundsPlayed[1] == exp[4],
+                "17x-3 MockState.soundsPlayed must remain populated for backward compatibility")
+            end
+          end
+
+          -- SOUNDKIT.LEVELUP = nil (and secret) must fall back to numeric ID 888
+          local origLvl = SOUNDKIT.LEVELUP
+          SOUNDKIT.LEVELUP = nil
+          MockState.soundCalls = {}; MockState.soundsPlayed = {}
+          assert(OS.PreviewSound("levelup", "Dialog") == true)
+          assert(#MockState.soundCalls == 1 and MockState.soundCalls[1].id == 888 and MockState.soundCalls[1].channel == "Dialog" and
+            MockState.soundsPlayed[1] == 888,
+            "17x-3 SOUNDKIT.LEVELUP=nil must fall back to 888, got " .. tostring(MockState.soundCalls[1] and MockState.soundCalls[1].id))
+
+          local secLvl = 77777
+          MockState.secretSet[secLvl] = true
+          SOUNDKIT.LEVELUP = secLvl
+          local err0 = #__OS_TEST_ERRORS
+          MockState.soundCalls = {}
+          assert(OS.PreviewSound("levelup", "Master") == true)
+          assert(#MockState.soundCalls == 1 and MockState.soundCalls[1].id == 888 and #__OS_TEST_ERRORS == err0,
+            "17x-3 secret SOUNDKIT.LEVELUP must safely fall back to 888")
+          SOUNDKIT.LEVELUP = origLvl
+
+          -- Default preset resolves per-kind alerts (request -> Peon 558147 FILE, arrived -> Gem 567574 FILE, cancel -> Angry Goblin 5960)
+          local kindIds = { { "request", 558147, true }, { "invite", 880 }, { "summon", 8960 }, { "arrived", 567574, true }, { "cancel", 5960 } }
+          for i = 1, #kindIds do
+            MockState.soundCalls = {}
+            OS.PreviewSound("default", "Master", kindIds[i][1])
+            assert(#MockState.soundCalls == 1 and MockState.soundCalls[1].id == kindIds[i][2] and
+              MockState.soundCalls[1].channel == "Master" and MockState.soundCalls[1].file == (kindIds[i][3] or nil),
+              "17x-3 default kind '" .. kindIds[i][1] .. "' must play " .. kindIds[i][2])
+          end
+
+          -- 2) Channel allowlist: Master/Dialog/SFX; unknown/secret -> Master
+          assert(OS.NormalizeSoundChannel("Master") == "Master" and OS.NormalizeSoundChannel("master") == "Master")
+          assert(OS.NormalizeSoundChannel("Dialog") == "Dialog" and OS.NormalizeSoundChannel("dialog") == "Dialog")
+          assert(OS.NormalizeSoundChannel("SFX") == "SFX" and OS.NormalizeSoundChannel("sfx") == "SFX")
+          local secCh = "SEC_AUDIO_CH"
+          MockState.secretSet[secCh] = true
+          for _, badCh in ipairs({ "Ambience", "Music", "Voice", "", nil, 123, true, {}, secCh }) do
+            assert(OS.NormalizeSoundChannel(badCh) == "Master",
+              "17x-3 unknown/secret channel must normalize to 'Master', got " .. tostring(OS.NormalizeSoundChannel(badCh)))
+          end
+          assert(#__OS_TEST_ERRORS == err0, "17x-3 secret channel normalize must emit 0 errors")
+
+          -- 3) PlayAlert / PreviewSound + per-event routing (soundPreset/soundArrived/soundCancel) + None mute + soundFlash
+          OS.db.driver.sounds = true
+          OS.db.driver.soundFlash = true
+          OS.db.driver.soundPreset = "default"
+          OS.db.driver.soundArrived = "default"
+          OS.db.driver.soundCancel = "default"
+          OS.db.driver.soundChannel = "Master"
+          MockState.soundCalls = {}; MockState.flashedIcon = 0
+          assert(OS.PlayAlert("invite") == true)
+          assert(#MockState.soundCalls == 1 and MockState.soundCalls[1].id == 880 and MockState.soundCalls[1].channel == "Master" and MockState.flashedIcon == 1,
+            "17x-3 PlayAlert('invite') must play 880 on Master & flash icon")
+
+          -- Per-event isolation: soundPreset='peon' (558147) must NOT override arrived (Gem 567574 FILE) or cancel (Angry Goblin 5960)
+          OS.db.driver.soundPreset = "peon"
+          MockState.soundCalls = {}; MockState.flashedIcon = 0
+          assert(OS.PlayAlert("request") == true and #MockState.soundCalls == 1 and
+            MockState.soundCalls[1].id == 558147 and MockState.soundCalls[1].file == true and MockState.flashedIcon == 1,
+            "17x-3 soundPreset='peon' must play Peon 558147 on request")
+          MockState.soundCalls = {}; MockState.flashedIcon = 0
+          assert(OS.PlayAlert("arrived") == true and #MockState.soundCalls == 1 and
+            MockState.soundCalls[1].id == 567574 and MockState.soundCalls[1].file == true and MockState.flashedIcon == 1,
+            "17x-3 soundPreset='peon' must NOT override arrived (must stay default Gem 567574)")
+          MockState.soundCalls = {}; MockState.flashedIcon = 0
+          assert(OS.PlayAlert("cancel") == true and #MockState.soundCalls == 1 and
+            MockState.soundCalls[1].id == 5960 and MockState.soundCalls[1].file == nil and MockState.flashedIcon == 1,
+            "17x-3 soundPreset='peon' must NOT override cancel (must stay default Angry Goblin 5960)")
+
+          -- soundArrived='none' plays 0 sounds (PlaySound & PlaySoundFile) AND skips FlashClientIcon
+          OS.db.driver.soundArrived = "none"
+          MockState.soundCalls = {}; MockState.soundsPlayed = {}; MockState.flashedIcon = 0
+          assert(OS.PlayAlert("arrived") == false and #MockState.soundCalls == 0 and #MockState.soundsPlayed == 0 and MockState.flashedIcon == 0,
+            "17x-3 soundArrived='none' must play 0 sounds and skip FlashClientIcon")
+          assert(OS.PlayAlert("arrived", true) == false and #MockState.soundCalls == 0 and MockState.flashedIcon == 0,
+            "17x-3 PlayAlert('arrived', true) with soundArrived='none' must stay silent")
+
+          -- Custom per-event soundCancel='angry' (5960) and soundArrived='gem' (FILE 567574)
+          OS.db.driver.soundCancel = "angry"
+          MockState.soundCalls = {}; MockState.flashedIcon = 0
+          assert(OS.PlayAlert("cancel") == true and #MockState.soundCalls == 1 and
+            MockState.soundCalls[1].id == 5960 and MockState.soundCalls[1].file == nil and MockState.flashedIcon == 1,
+            "17x-3 soundCancel='angry' must play Angry Goblin 5960")
+          OS.db.driver.soundArrived = "gem"
+          MockState.soundCalls = {}; MockState.flashedIcon = 0
+          assert(OS.PlayAlert("arrived") == true and #MockState.soundCalls == 1 and
+            MockState.soundCalls[1].id == 567574 and MockState.soundCalls[1].file == true and MockState.flashedIcon == 1,
+            "17x-3 soundArrived='gem' must play Gem 567574 via PlaySoundFile")
+          OS.db.driver.soundArrived = "default"
+          OS.db.driver.soundCancel = "default"
+
+          OS.db.driver.soundPreset = "raidwarn"
+          OS.db.driver.soundChannel = "Dialog"
+          MockState.soundCalls = {}; MockState.flashedIcon = 0
+          assert(OS.PlayAlert("invite") == true)
+          assert(#MockState.soundCalls == 1 and MockState.soundCalls[1].id == 8959 and MockState.soundCalls[1].channel == "Dialog" and MockState.flashedIcon == 1,
+            "17x-3 custom soundPreset + soundChannel must override PlayAlert cue & channel")
+
+          OS.db.driver.soundFlash = false
+          MockState.soundCalls = {}; MockState.flashedIcon = 0
+          assert(OS.PlayAlert("request") == true)
+          assert(#MockState.soundCalls == 1 and MockState.flashedIcon == 0,
+            "17x-3 soundFlash=false must play sound without flashing taskbar")
+
+          OS.db.driver.sounds = false
+          OS.db.driver.soundFlash = true
+          MockState.soundCalls = {}; MockState.flashedIcon = 0
+          assert(OS.PlayAlert("request") == false and #MockState.soundCalls == 0 and MockState.flashedIcon == 0,
+            "17x-3 sounds=false must mute PlayAlert and skip flash")
+          assert(OS.PlayAlert("request", true) == true and #MockState.soundCalls == 1 and MockState.flashedIcon == 0,
+            "17x-3 PlayAlert(kind, true) test flag must play sound even with sounds=false and skip flash")
+          MockState.soundCalls = {}
+          assert(OS.PreviewSound("ping", "SFX") == true and #MockState.soundCalls == 1 and
+            MockState.soundCalls[1].id == 3175 and MockState.soundCalls[1].channel == "SFX" and MockState.flashedIcon == 0,
+            "17x-3 PreviewSound must play even when sounds=false and never flash")
+
+          -- 4) Safe GetAudioCVar / SetAudioCVar: 10-CVar allowlist + combat/restricted/secret refusal + global fallback
+          assert(OS.GetAudioCVar("Sound_EnableSoundWhenGameIsInBG") == true)
+          assert(OS.GetAudioCVar("Sound_EnableAllSound") == true)
+          assert(OS.GetAudioCVar("Sound_EnableSFX") == true)
+          assert(OS.GetAudioCVar("Sound_EnableDialog") == true)
+          assert(OS.GetAudioCVar("Sound_EnableAmbience") == true)
+          assert(OS.GetAudioCVar("Sound_EnablePetSounds") == true)
+          assert(OS.GetAudioCVar("Sound_MasterVolume") == 0.80)
+          assert(OS.GetAudioCVar("Sound_DialogVolume") == 0.60)
+          assert(OS.GetAudioCVar("Sound_SFXVolume") == 0.70)
+          assert(OS.GetAudioCVar("Sound_MusicVolume") == 0.50)
+
+          -- Non-allowlisted & secret CVars refused
+          local secName, secVal = "SEC_CVAR_NAME", "0.99"
+          MockState.secretSet[secName] = true
+          MockState.secretSet[secVal] = true
+          for _, badKey in ipairs({ "scriptErrors", "Sound_OutputDriverIndex", "autoLootDefault", "", nil, 42, secName }) do
+            assert(OS.GetAudioCVar(badKey) == nil, "17x-3 GetAudioCVar must refuse non-allowlisted/secret key")
+            local okS, errS = OS.SetAudioCVar(badKey, 1)
+            assert(okS == false and errS == "err", "17x-3 SetAudioCVar must refuse non-allowlisted/secret key")
+          end
+          assert(MockState.cvars["scriptErrors"] == nil and MockState.cvars["Sound_OutputDriverIndex"] == nil)
+          local okSv, errSv = OS.SetAudioCVar("Sound_MasterVolume", secVal)
+          assert(okSv == false and errSv == "err" and MockState.cvars.Sound_MasterVolume == "0.80",
+            "17x-3 SetAudioCVar must refuse secret value without mutating CVar")
+          assert(#__OS_TEST_ERRORS == err0, "17x-3 secret CVar calls must emit 0 errors")
+
+          -- Valid out-of-combat updates + clamping
+          assert(OS.SetAudioCVar("Sound_EnableSoundWhenGameIsInBG", false) == true and MockState.cvars.Sound_EnableSoundWhenGameIsInBG == "0" and OS.GetAudioCVar("Sound_EnableSoundWhenGameIsInBG") == false)
+          assert(OS.SetAudioCVar("Sound_EnableDialog", false) == true and MockState.cvars.Sound_EnableDialog == "0" and OS.GetAudioCVar("Sound_EnableDialog") == false)
+          assert(OS.SetAudioCVar("Sound_MasterVolume", 0.35) == true and MockState.cvars.Sound_MasterVolume == "0.35" and OS.GetAudioCVar("Sound_MasterVolume") == 0.35)
+          assert(OS.SetAudioCVar("Sound_MasterVolume", 1.75) == true and MockState.cvars.Sound_MasterVolume == "1.00")
+          assert(OS.SetAudioCVar("Sound_MasterVolume", -0.5) == true and MockState.cvars.Sound_MasterVolume == "0.00")
+
+          -- Combat & restriction refusal
+          MockState.combat = true
+          local okCb, errCb = OS.SetAudioCVar("Sound_MasterVolume", 0.50)
+          assert(okCb == false and errCb == "combat" and MockState.cvars.Sound_MasterVolume == "0.00",
+            "17x-3 SetAudioCVar in combat must return false, 'combat' without changing CVar")
+          MockState.combat = false
+          MockState.restricted[Enum.AddOnRestrictionType.Encounter] = true
+          local okRs, errRs = OS.SetAudioCVar("Sound_MasterVolume", 0.50)
+          assert(okRs == false and errRs == "combat" and MockState.cvars.Sound_MasterVolume == "0.00",
+            "17x-3 SetAudioCVar under restriction must refuse without changing CVar")
+          MockState.restricted[Enum.AddOnRestrictionType.Encounter] = nil
+
+          -- Fallback to global GetCVar/SetCVar when C_CVar is absent
+          local savedCCVar = C_CVar
+          C_CVar = nil
+          assert(OS.SetAudioCVar("Sound_DialogVolume", 0.45) == true and MockState.cvars.Sound_DialogVolume == "0.45" and OS.GetAudioCVar("Sound_DialogVolume") == 0.45,
+            "17x-3 GetAudioCVar/SetAudioCVar must fall back to global GetCVar/SetCVar when C_CVar is nil")
+          C_CVar = savedCCVar
+
+          -- EnsureDB sanitizes corrupt saved sound fields (incl. soundArrived & soundCancel)
+          OpenSummonDB = {
+            schemaVersion = 2,
+            driver = { soundChannel = "Ambience", soundPreset = "nonexistent", soundArrived = "bogus_arr", soundCancel = 999, focusSoundVolume = 0.02 },
+          }
+          OS.db = nil
+          OS.EnsureDB()
+          assert(OS.db.driver.soundChannel == "Master" and OS.db.driver.soundPreset == "default" and
+            OS.db.driver.soundArrived == "default" and OS.db.driver.soundCancel == "default" and
+            OS.db.driver.focusSoundVolume == 0.1,
+            "17x-3 EnsureDB must sanitize corrupt soundChannel/soundPreset/soundArrived/soundCancel/focusSoundVolume")
+        `, "17x-3 Issue #1 sounds catalog (12 presets incl. None), per-event routing, LEVELUP nil->888 fallback, channel allowlist, PlayAlert/soundFlash & 10-CVar guard");
+
+        // 17x-4 (Issue #1): BetterFishing-style Focus Sound (OFF default, Driver Open / Rider active, muteOther toggle, Close/Rider clear/PLAYER_LOGOUT restore, combat defer/flush, crash reload restore on DB_READY)
+        const L4 = createLuaState(`
+          MockState.cvars = {
+            Sound_EnableSoundWhenGameIsInBG = "0",
+            Sound_EnableAllSound = "0",
+            Sound_EnableSFX = "0",
+            Sound_EnableDialog = "0",
+            Sound_EnableAmbience = "1",
+            Sound_EnablePetSounds = "1",
+            Sound_MasterVolume = "0.42",
+            Sound_DialogVolume = "0.33",
+            Sound_SFXVolume = "0.55",
+            Sound_MusicVolume = "0.64",
+          }
+        `);
+        runLua(L4, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          local orig = {
+            Sound_EnableSoundWhenGameIsInBG = "0",
+            Sound_EnableAllSound = "0",
+            Sound_EnableSFX = "0",
+            Sound_EnableDialog = "0",
+            Sound_EnableAmbience = "1",
+            Sound_EnablePetSounds = "1",
+            Sound_MasterVolume = "0.42",
+            Sound_DialogVolume = "0.33",
+            Sound_SFXVolume = "0.55",
+            Sound_MusicVolume = "0.64",
+          }
+          local function assertOrig(ctx)
+            for k, v in pairs(orig) do
+              assert(MockState.cvars[k] == v,
+                "17x-4 [" .. ctx .. "] CVar " .. k .. " expected '" .. v .. "', got '" .. tostring(MockState.cvars[k]) .. "'")
+            end
+          end
+
+          -- 1) OFF by default -> 0 CVar changes & _focusAudioBackup == nil
+          assert(OS.DEFAULTS.driver.focusSound == false and OS.db.driver.focusSound == false)
+          OS.Driver.Open("Orgrimmar", 20000, 3, "NoFocus")
+          assert(OS.IsFocusSoundActive() == false and OS.db.stats._focusAudioBackup == nil,
+            "17x-4 focusSound OFF by default must keep Focus Sound inactive and _focusAudioBackup nil")
+          assertOrig("off-default")
+          OS.Driver.Close()
+
+          -- 2) Driver Open() enables Focus Sound, snapshots all 9 CVars, mutes music/ambience/pets, forces BG/All/SFX ON + chosen volume
+          OS.db.driver.focusSound = true
+          OS.db.driver.focusSoundVolume = 0.85
+          OS.db.driver.focusSoundMuteOther = true
+          OS.Driver.Open("Orgrimmar", 20000, 3, "FocusOn")
+          assert(OS.IsFocusSoundActive() == true, "17x-4 Driver Open() must activate Focus Sound")
+          local bk = OS.db.stats._focusAudioBackup
+          assert(type(bk) == "table", "17x-4 Driver Open() must snapshot _focusAudioBackup")
+          for k, v in pairs(orig) do
+            assert(bk[k] == v, "17x-4 backup mismatch for " .. k .. ": expected " .. v .. ", got " .. tostring(bk[k]))
+          end
+          assert(MockState.cvars.Sound_EnableSoundWhenGameIsInBG == "1" and
+            MockState.cvars.Sound_EnableAllSound == "1" and
+            MockState.cvars.Sound_EnableSFX == "1" and
+            MockState.cvars.Sound_EnableDialog == "1" and
+            MockState.cvars.Sound_EnableAmbience == "0" and
+            MockState.cvars.Sound_EnablePetSounds == "0" and
+            MockState.cvars.Sound_MusicVolume == "0.00" and
+            MockState.cvars.Sound_MasterVolume == "0.85" and
+            MockState.cvars.Sound_DialogVolume == "0.85" and
+            MockState.cvars.Sound_SFXVolume == "0.85",
+            "17x-4 Focus Sound must force BG/All/SFX/Dialog ON, mute Amb/Pet/Music & set volumes to 0.85")
+
+          -- 3) focusSoundMuteOther=false restores those 3 from backup while keeping Focus Sound active
+          OS.db.driver.focusSoundMuteOther = false
+          OS.SyncFocusSound()
+          assert(OS.IsFocusSoundActive() == true)
+          assert(MockState.cvars.Sound_EnableAmbience == "1" and
+            MockState.cvars.Sound_EnablePetSounds == "1" and
+            MockState.cvars.Sound_MusicVolume == "0.64",
+            "17x-4 focusSoundMuteOther=false must restore Ambience/PetSounds/MusicVolume from backup")
+          assert(MockState.cvars.Sound_EnableSoundWhenGameIsInBG == "1" and MockState.cvars.Sound_MasterVolume == "0.85",
+            "17x-4 focusSoundMuteOther=false must keep BG sound ON and focus volume active")
+          OS.db.driver.focusSoundMuteOther = true
+          OS.SyncFocusSound()
+          assert(MockState.cvars.Sound_EnableAmbience == "0" and MockState.cvars.Sound_EnablePetSounds == "0" and MockState.cvars.Sound_MusicVolume == "0.00")
+
+          -- 4) Driver Close() restores ALL 9 CVars & clears _focusAudioBackup = nil
+          OS.Driver.Close()
+          assert(OS.IsFocusSoundActive() == false and OS.db.stats._focusAudioBackup == nil,
+            "17x-4 Driver Close() must deactivate Focus Sound and clear _focusAudioBackup")
+          assertOrig("driver-close")
+
+          -- 5) Rider active enables Focus Sound & Rider clear restores ALL 9 CVars & clears _focusAudioBackup
+          OS.db.driver.focusSoundVolume = 0.90
+          OS.AdapterHost.ReportDriver("native", {
+            name = "FocusLock", rawName = "FocusLock", dest = "Orgrimmar",
+            price = 20000, state = "open", seats = 3, queue = 0, faction = "H",
+          })
+          local drvs = OS.AdapterHost.GetDrivers("Orgrimmar", false)
+          assert(#drvs >= 1 and OS.Rider.BookDriver(drvs[1]) == true)
+          assert(OS.Rider.active ~= nil and OS.IsFocusSoundActive() == true and type(OS.db.stats._focusAudioBackup) == "table",
+            "17x-4 active Rider must activate Focus Sound & snapshot 9 CVars")
+          assert(MockState.cvars.Sound_EnableSoundWhenGameIsInBG == "1" and MockState.cvars.Sound_MasterVolume == "0.90" and MockState.cvars.Sound_MusicVolume == "0.00")
+          OS.Rider.Cancel()
+          assert(OS.Rider.active == nil and OS.IsFocusSoundActive() == false and OS.db.stats._focusAudioBackup == nil,
+            "17x-4 Rider Cancel() must deactivate Focus Sound and clear _focusAudioBackup")
+          assertOrig("rider-cancel")
+
+          -- 6) PLAYER_LOGOUT restores ALL 9 CVars & clears _focusAudioBackup = nil
+          OS.Driver.Open("Orgrimmar", 20000, 3, "LogoutRestore")
+          assert(OS.IsFocusSoundActive() == true and OS.db.stats._focusAudioBackup ~= nil)
+          OS.FireWowEvent("PLAYER_LOGOUT")
+          assert(OS.IsFocusSoundActive() == false and OS.db.stats._focusAudioBackup == nil,
+            "17x-4 PLAYER_LOGOUT must restore CVars and clear _focusAudioBackup")
+          assertOrig("player-logout")
+          OS.Driver.Close()
+
+          -- 7) Combat defers both enable & restore and flushes on PLAYER_REGEN_ENABLED
+          OS.db.driver.holdInCombat = true
+          MockState.combat = true
+          OS.Driver.Open("Orgrimmar", 20000, 3, "CombatDefer")
+          assert(OS.Driver.state == "open" and OS.IsFocusSoundActive() == false and OS._focusSoundPending == true and OS.db.stats._focusAudioBackup == nil,
+            "17x-4 combat must defer Focus Sound activation with _focusSoundPending=true and 0 CVar writes")
+          assertOrig("combat-open-deferred")
+
+          MockState.combat = false
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+          assert(OS._focusSoundPending == false and OS.IsFocusSoundActive() == true and type(OS.db.stats._focusAudioBackup) == "table",
+            "17x-4 PLAYER_REGEN_ENABLED must flush deferred Focus Sound activation")
+          assert(MockState.cvars.Sound_EnableSoundWhenGameIsInBG == "1" and MockState.cvars.Sound_MasterVolume == "0.90" and MockState.cvars.Sound_MusicVolume == "0.00")
+
+          MockState.combat = true
+          OS.Driver.Close()
+          assert(OS._focusSoundPending == true and type(OS.db.stats._focusAudioBackup) == "table",
+            "17x-4 combat must defer Focus Sound restore on Driver.Close()")
+          assert(MockState.cvars.Sound_EnableSoundWhenGameIsInBG == "1" and MockState.cvars.Sound_MasterVolume == "0.90")
+
+          MockState.combat = false
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+          assert(OS._focusSoundPending == false and OS.IsFocusSoundActive() == false and OS.db.stats._focusAudioBackup == nil,
+            "17x-4 PLAYER_REGEN_ENABLED must flush deferred Focus Sound restore")
+          assertOrig("combat-close-flushed")
+        `, "17x-4 Issue #1 BetterFishing-style Focus Sound lifecycle & combat defer/flush");
+
+        // 17x-4b: Simulated crash reload restores saved _focusAudioBackup on DB_READY
+        const L4crash = createLuaState(`
+          MockState.cvars = {
+            Sound_EnableSoundWhenGameIsInBG = "1",
+            Sound_EnableAllSound = "1",
+            Sound_EnableSFX = "1",
+            Sound_EnableDialog = "1",
+            Sound_EnableAmbience = "0",
+            Sound_EnablePetSounds = "0",
+            Sound_MasterVolume = "1.00",
+            Sound_DialogVolume = "1.00",
+            Sound_SFXVolume = "1.00",
+            Sound_MusicVolume = "0.00",
+          }
+          OpenSummonDB = {
+            schemaVersion = 2,
+            driver = { focusSound = true, focusSoundVolume = 1, focusSoundMuteOther = true },
+            stats = {
+              _focusAudioBackup = {
+                Sound_EnableSoundWhenGameIsInBG = "0",
+                Sound_EnableAllSound = "1",
+                Sound_EnableSFX = "1",
+                Sound_EnableDialog = "0",
+                Sound_EnableAmbience = "1",
+                Sound_EnablePetSounds = "1",
+                Sound_MasterVolume = "0.42",
+                Sound_DialogVolume = "0.33",
+                Sound_SFXVolume = "0.55",
+                Sound_MusicVolume = "0.64",
+              },
+            },
+          }
+        `);
+        runLua(L4crash, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(OS.IsFocusSoundActive() == false and OS.db.stats._focusAudioBackup == nil,
+            "17x-4 crash reload DB_READY must restore _focusAudioBackup and clear it")
+          assert(MockState.cvars.Sound_EnableSoundWhenGameIsInBG == "0" and
+            MockState.cvars.Sound_EnableAllSound == "1" and
+            MockState.cvars.Sound_EnableSFX == "1" and
+            MockState.cvars.Sound_EnableDialog == "0" and
+            MockState.cvars.Sound_EnableAmbience == "1" and
+            MockState.cvars.Sound_EnablePetSounds == "1" and
+            MockState.cvars.Sound_MasterVolume == "0.42" and
+            MockState.cvars.Sound_DialogVolume == "0.33" and
+            MockState.cvars.Sound_SFXVolume == "0.55" and
+            MockState.cvars.Sound_MusicVolume == "0.64",
+            "17x-4 crash reload DB_READY must restore all 10 backed-up CVars")
+        `, "17x-4 simulated crash reload restores saved _focusAudioBackup on DB_READY");
+
+        // 17x-5 (Issue #1): OpenSummonSoundsModal lazy UI (Settings -> Sounds..., /os sounds, 0 overlaps across 4 cards + bottom buttons, 0 post-build SetBackdrop, Test/Reset/Close, Reset preserves global CVars, secret CVAR_UPDATE safe, /os help includes sounds with 0 raw '|')
+        const L5 = createLuaState();
+        runLua(L5, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.ShowTab("settings")
+          local sp = UI.panels.settings
+
+          -- 1) Lazy build: modal does not exist before first open
+          assert(UI.soundsModal == nil and MockState.frames["OpenSummonSoundsModal"] == nil,
+            "17x-5 OpenSummonSoundsModal must be lazily created")
+          assert(sp.soundsModalBtn ~= nil and sp.soundsModalBtn:GetWidth() == 134 and sp.soundsModalBtn:GetHeight() == 22 and
+            sp.soundsModalBtn.text:GetText() == "Sounds...",
+            "17x-5 Settings -> Sounds... button must exist (134x22)")
+
+          -- Open via Settings -> Sounds...
+          sp.soundsModalBtn._scripts["OnClick"](sp.soundsModalBtn)
+          local m = UI.soundsModal
+          assert(m ~= nil and m == MockState.frames["OpenSummonSoundsModal"] and m:IsShown(),
+            "17x-5 Settings -> Sounds... must build and show OpenSummonSoundsModal")
+          assert(m:GetWidth() == 448 and m:GetHeight() == 532,
+            "17x-5 OpenSummonSoundsModal must be 448x532, got " .. m:GetWidth() .. "x" .. m:GetHeight())
+          local bdAfterBuild = MockState.setBackdropCalls
+
+          -- Toggle via /os sounds
+          SlashCmdList.OPENSUMMON("sounds")
+          assert(not m:IsShown(), "17x-5 /os sounds while open must hide modal")
+          SlashCmdList.OPENSUMMON("sounds")
+          assert(m:IsShown(), "17x-5 /os sounds while closed must show modal")
+
+          -- 2) Full geometry check: 0 overlaps across modal (title, sub, 4 cards, 3 bottom buttons) AND inside all 4 cards
+          assert(#m.cards == 4 and #m.chanBtns == 3 and #m.eventBtns == 3 and #m.presetBtns == 12 and #m.cvarRows == 3,
+            "17x-5 modal must have 4 cards, 3 channel buttons, 3 event buttons, 12 preset buttons, 3 CVar rows")
+          assert(m.activeEvent == 1 and m.eventBtns[1].text:GetText() == "Request" and
+            m.eventBtns[2].text:GetText() == "Arrived" and m.eventBtns[3].text:GetText() == "Cancel" and
+            m.eventBtns[1]._osVariant == "primary" and m.eventBtns[2]._osVariant == "subtle" and m.eventBtns[3]._osVariant == "subtle",
+            "17x-5 initial event selector must highlight Request 'primary' and Arrived/Cancel 'subtle'")
+          local function checkZeroOverlap(container, maxW, maxH, ctx)
+            local cL, cT = container:GetLeft(), container:GetTop()
+            local rects = {}
+            for i = 1, #container._children do
+              local ch = container._children[i]
+              if ch:IsShown() then
+                local x1, y1 = ch:GetLeft() - cL, cT - ch:GetTop()
+                local x2, y2
+                if ch._type == "FontString" then
+                  local txt = ch:GetText() or ""
+                  local rx2 = ch:GetRight() - cL
+                  x2 = (rx2 > x1) and rx2 or (x1 + math.max(1, #txt) * 6)
+                  y2 = y1 + ((ch._fontObj == "GameFontNormalLarge") and 16 or ((ch._fontObj == "GameFontNormal") and 13 or 11))
+                else
+                  x2, y2 = ch:GetRight() - cL, cT - ch:GetBottom()
+                end
+                assert(x1 >= -0.01 and y1 >= -0.01 and x2 <= maxW + 0.01 and y2 <= maxH + 0.01,
+                  string.format("17x-5 %s child #%d (%s) out of %dx%d bounds: [%.1f,%.1f]-[%.1f,%.1f]",
+                    ctx, i, tostring(ch._type), maxW, maxH, x1, y1, x2, y2))
+                rects[#rects + 1] = { idx = i, kind = ch._type, x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+              end
+            end
+            for i = 1, #rects do
+              for j = i + 1, #rects do
+                local r1, r2 = rects[i], rects[j]
+                assert(not (r1.x1 < r2.x2 and r2.x1 < r1.x2 and r1.y1 < r2.y2 and r2.y1 < r1.y2),
+                  string.format("17x-5 %s overlap between child #%d (%s) and #%d (%s)", ctx, r1.idx, r1.kind, r2.idx, r2.kind))
+              end
+            end
+            return #rects
+          end
+          checkZeroOverlap(m, 448, 532, "soundsModal-root")
+          for i = 1, 4 do
+            local c = m.cards[i]
+            checkZeroOverlap(c, c:GetWidth(), c:GetHeight(), "soundsModal-card" .. i)
+          end
+
+          -- 3) Test button, per-event tabs, preset/channel/toggle controls (incl. FILE presets Peon/Goblin/Gem & None mute + gold/subtle highlighting), global CVar rows & Reset (preserves global CVars!)
+          m.chanBtns[2]._scripts["OnClick"](m.chanBtns[2]) -- Dialog
+          assert(m.chanBtns[1]._osVariant == "subtle" and m.chanBtns[2]._osVariant == "gold" and m.chanBtns[3]._osVariant == "subtle",
+            "17x-5 active channel button must use 'gold' and inactive channels must use 'subtle'")
+
+          MockState.soundCalls = {}
+          m.presetBtns[5]._scripts["OnClick"](m.presetBtns[5]) -- raidwarn (8959)
+          assert(OS.db.driver.soundChannel == "Dialog" and OS.db.driver.soundPreset == "raidwarn")
+          assert(#MockState.soundCalls == 1 and MockState.soundCalls[1].id == 8959 and MockState.soundCalls[1].channel == "Dialog" and MockState.soundCalls[1].file == nil,
+            "17x-5 preset click must select & preview sound on chosen channel")
+
+          MockState.soundCalls = {}
+          m.testBtn._scripts["OnClick"](m.testBtn)
+          assert(#MockState.soundCalls == 1 and MockState.soundCalls[1].id == 8959 and MockState.soundCalls[1].channel == "Dialog" and MockState.soundCalls[1].file == nil,
+            "17x-5 Test button must preview active soundPreset on active soundChannel")
+
+          MockState.soundCalls = {}
+          m.presetBtns[10]._scripts["OnClick"](m.presetBtns[10]) -- goblin (FILE 550709)
+          assert(OS.db.driver.soundPreset == "goblin" and m.presetBtns[10].text:GetText() == "Goblin")
+          assert(#MockState.soundCalls == 1 and MockState.soundCalls[1].id == 550709 and MockState.soundCalls[1].channel == "Dialog" and MockState.soundCalls[1].file == true,
+            "17x-5 Goblin preset click must select & play PlaySoundFile 550709 on chosen channel")
+
+          MockState.soundCalls = {}
+          m.presetBtns[11]._scripts["OnClick"](m.presetBtns[11]) -- gem (FILE 567574)
+          assert(OS.db.driver.soundPreset == "gem" and m.presetBtns[11].text:GetText() == "Gem")
+          assert(#MockState.soundCalls == 1 and MockState.soundCalls[1].id == 567574 and MockState.soundCalls[1].channel == "Dialog" and MockState.soundCalls[1].file == true,
+            "17x-5 Gem preset click must select & play PlaySoundFile 567574 on chosen channel")
+          for i = 1, 12 do
+            assert(m.presetBtns[i]._osVariant == (i == 11 and "gold" or "subtle"),
+              "17x-5 preset #" .. i .. " variant mismatch after selecting Gem")
+          end
+
+          -- Select Peon on Request (event 1), then switch silently to Arrived -> None, Cancel -> Angry Goblin, and back to Request -> Peon
+          MockState.soundCalls = {}
+          m.presetBtns[2]._scripts["OnClick"](m.presetBtns[2]) -- peon (FILE 558147)
+          assert(OS.db.driver.soundPreset == "peon" and m.presetBtns[2].text:GetText() == "Peon")
+          assert(m.presetBtns[2]._osVariant == "gold" and m.presetBtns[1]._osVariant == "subtle")
+          assert(#MockState.soundCalls == 1 and MockState.soundCalls[1].id == 558147 and MockState.soundCalls[1].channel == "Dialog" and MockState.soundCalls[1].file == true,
+            "17x-5 Peon preset click must select & play PlaySoundFile 558147 on chosen channel")
+
+          -- Switch to Arrived (event 2): silent, primary highlight on eventBtns[2], default preset highlighted (Test plays default Gem 567574 FILE)
+          MockState.soundCalls = {}
+          m.eventBtns[2]._scripts["OnClick"](m.eventBtns[2])
+          assert(m.activeEvent == 2 and #MockState.soundCalls == 0,
+            "17x-5 clicking Arrived event button must switch activeEvent=2 with 0 preview sounds")
+          assert(m.eventBtns[1]._osVariant == "subtle" and m.eventBtns[2]._osVariant == "primary" and m.eventBtns[3]._osVariant == "subtle",
+            "17x-5 Arrived event button must highlight 'primary' while Request/Cancel are 'subtle'")
+          assert(m.presetBtns[1]._osVariant == "gold" and m.presetBtns[2]._osVariant == "subtle",
+            "17x-5 switching to Arrived must reflect its own saved preset ('default')")
+          m.testBtn._scripts["OnClick"](m.testBtn)
+          assert(#MockState.soundCalls == 1 and MockState.soundCalls[1].id == 567574 and MockState.soundCalls[1].channel == "Dialog" and MockState.soundCalls[1].file == true,
+            "17x-5 Test button on default Arrived must play Gem 567574 via PlaySoundFile")
+
+          -- Set Arrived -> None (presetBtns[12]): silent on click & silent on Test, Request stays Peon
+          MockState.soundCalls = {}
+          m.presetBtns[12]._scripts["OnClick"](m.presetBtns[12])
+          assert(OS.db.driver.soundArrived == "none" and OS.db.driver.soundPreset == "peon" and
+            m.presetBtns[12].text:GetText() == "None" and m.presetBtns[12]._osVariant == "gold" and #MockState.soundCalls == 0,
+            "17x-5 setting Arrived -> None must save soundArrived='none' silently without changing Request")
+          m.testBtn._scripts["OnClick"](m.testBtn)
+          assert(#MockState.soundCalls == 0, "17x-5 Test button on Arrived='none' must play 0 sounds")
+
+          -- Switch to Cancel (event 3): silent (Test plays default Angry Goblin 5960), then set Cancel -> Angry Goblin (presetBtns[7], 5960)
+          MockState.soundCalls = {}
+          m.eventBtns[3]._scripts["OnClick"](m.eventBtns[3])
+          assert(m.activeEvent == 3 and #MockState.soundCalls == 0 and
+            m.eventBtns[1]._osVariant == "subtle" and m.eventBtns[2]._osVariant == "subtle" and m.eventBtns[3]._osVariant == "primary",
+            "17x-5 clicking Cancel event button must switch activeEvent=3 silently with 'primary' highlight")
+          m.testBtn._scripts["OnClick"](m.testBtn)
+          assert(#MockState.soundCalls == 1 and MockState.soundCalls[1].id == 5960 and MockState.soundCalls[1].channel == "Dialog" and MockState.soundCalls[1].file == nil,
+            "17x-5 Test button on default Cancel must play Angry Goblin 5960 via PlaySound")
+          MockState.soundCalls = {}
+          m.presetBtns[7]._scripts["OnClick"](m.presetBtns[7]) -- angry (5960)
+          assert(OS.db.driver.soundCancel == "angry" and m.presetBtns[7].text:GetText() == "Angry Goblin" and
+            m.presetBtns[7]._osVariant == "gold" and
+            #MockState.soundCalls == 1 and MockState.soundCalls[1].id == 5960 and MockState.soundCalls[1].channel == "Dialog" and MockState.soundCalls[1].file == nil,
+            "17x-5 setting Cancel -> Angry Goblin must save soundCancel='angry' and preview 5960")
+          MockState.soundCalls = {}
+          m.testBtn._scripts["OnClick"](m.testBtn)
+          assert(#MockState.soundCalls == 1 and MockState.soundCalls[1].id == 5960 and MockState.soundCalls[1].channel == "Dialog",
+            "17x-5 Test button on Cancel must preview Angry Goblin 5960")
+
+          -- Switch back to Request (event 1): silent, keeps Peon, Test plays Peon 558147
+          MockState.soundCalls = {}
+          m.eventBtns[1]._scripts["OnClick"](m.eventBtns[1])
+          assert(m.activeEvent == 1 and #MockState.soundCalls == 0 and
+            m.eventBtns[1]._osVariant == "primary" and m.presetBtns[2]._osVariant == "gold" and OS.db.driver.soundPreset == "peon",
+            "17x-5 switching back to Request must stay silent and keep Peon selected")
+          m.testBtn._scripts["OnClick"](m.testBtn)
+          assert(#MockState.soundCalls == 1 and MockState.soundCalls[1].id == 558147 and MockState.soundCalls[1].channel == "Dialog" and MockState.soundCalls[1].file == true,
+            "17x-5 Test button on Request must preview saved Peon 558147 via PlaySoundFile")
+          -- Move to Cancel before Reset so we also verify Reset sets activeEvent back to 1
+          m.eventBtns[3]._scripts["OnClick"](m.eventBtns[3])
+          assert(m.activeEvent == 3)
+
+          -- Mutate addon sound settings + mutate user's global WoW CVars via card 4
+          m.soundsBtn._scripts["OnClick"](m.soundsBtn) -- OFF
+          m.flashBtn._scripts["OnClick"](m.flashBtn) -- OFF
+          m.focusBtn._scripts["OnClick"](m.focusBtn) -- ON (Driver closed & Rider nil -> inactive)
+          m.muteOtherBtn._scripts["OnClick"](m.muteOtherBtn) -- OFF
+          m.focusVolDown._scripts["OnClick"](m.focusVolDown) -- 90%
+          assert(OS.db.driver.sounds == false and OS.db.driver.soundFlash == false and
+            OS.db.driver.focusSound == true and OS.db.driver.focusSoundMuteOther == false and
+            OS.db.driver.focusSoundVolume == 0.9 and sp.soundsBtn.text:GetText() == "OFF")
+
+          m.bgSoundBtn._scripts["OnClick"](m.bgSoundBtn) -- "1" -> "0"
+          m.cvarRows[1].enBtn._scripts["OnClick"](m.cvarRows[1].enBtn) -- AllSound "1" -> "0"
+          m.cvarRows[2].enBtn._scripts["OnClick"](m.cvarRows[2].enBtn) -- Dialog "1" -> "0"
+          m.cvarRows[3].enBtn._scripts["OnClick"](m.cvarRows[3].enBtn) -- SFX "1" -> "0"
+          m.cvarRows[1].downBtn._scripts["OnClick"](m.cvarRows[1].downBtn) -- Master 0.80 -> 0.70
+          m.cvarRows[2].upBtn._scripts["OnClick"](m.cvarRows[2].upBtn) -- Dialog 0.60 -> 0.70
+          m.cvarRows[3].valBtn._scripts["OnClick"](m.cvarRows[3].valBtn) -- SFX 0.70 -> 0.75
+          assert(MockState.cvars.Sound_EnableSoundWhenGameIsInBG == "0" and
+            MockState.cvars.Sound_EnableAllSound == "0" and m.cvarRows[1].enBtn.text:GetText() == "OFF" and
+            MockState.cvars.Sound_EnableDialog == "0" and m.cvarRows[2].enBtn.text:GetText() == "OFF" and
+            MockState.cvars.Sound_EnableSFX == "0" and m.cvarRows[3].enBtn.text:GetText() == "OFF" and
+            MockState.cvars.Sound_MasterVolume == "0.70" and
+            MockState.cvars.Sound_DialogVolume == "0.70" and
+            MockState.cvars.Sound_SFXVolume == "0.75",
+            "17x-5 card 4 controls must update global WoW CVars and row ON/OFF toggles")
+
+          -- Combat blocks card 4 CVar edits (both BG and row ON/OFF toggles) with human warning
+          MockState.combat = true
+          MockState.prints = {}
+          m.bgSoundBtn._scripts["OnClick"](m.bgSoundBtn)
+          m.cvarRows[2].enBtn._scripts["OnClick"](m.cvarRows[2].enBtn)
+          assert(MockState.cvars.Sound_EnableSoundWhenGameIsInBG == "0" and
+            MockState.cvars.Sound_EnableDialog == "0" and
+            #MockState.prints == 2 and MockState.prints[1]:find("Finish combat", 1, true) and
+            MockState.prints[2]:find("Finish combat", 1, true),
+            "17x-5 combat must refuse card 4 CVar edit with combat warning")
+          MockState.combat = false
+
+          -- Toggle row back ON out of combat
+          m.cvarRows[3].enBtn._scripts["OnClick"](m.cvarRows[3].enBtn) -- SFX "0" -> "1"
+          assert(MockState.cvars.Sound_EnableSFX == "1" and m.cvarRows[3].enBtn.text:GetText() == "ON",
+            "17x-5 clicking OFF row toggle must turn CVar back ON")
+
+          -- Reset restores ONLY addon settings (incl. all 3 per-event sounds & activeEvent=1) and preserves user's global CVars
+          m.resetBtn._scripts["OnClick"](m.resetBtn)
+          assert(OS.db.driver.sounds == true and OS.db.driver.soundFlash == true and
+            OS.db.driver.soundChannel == "Master" and OS.db.driver.soundPreset == "default" and
+            OS.db.driver.soundArrived == "default" and OS.db.driver.soundCancel == "default" and
+            m.activeEvent == 1 and
+            OS.db.driver.focusSound == false and OS.db.driver.focusSoundVolume == 1 and
+            OS.db.driver.focusSoundMuteOther == true,
+            "17x-5 Reset must restore all addon sound settings (incl. soundPreset/soundArrived/soundCancel & activeEvent=1) to defaults")
+          assert(sp.soundsBtn.text:GetText() == "ON", "17x-5 Reset must sync Settings soundsBtn back to ON")
+          assert(m.chanBtns[1]._osVariant == "gold" and m.chanBtns[2]._osVariant == "subtle" and m.chanBtns[3]._osVariant == "subtle",
+            "17x-5 Reset must highlight Master channel 'gold' and others 'subtle'")
+          assert(m.eventBtns[1]._osVariant == "primary" and m.eventBtns[2]._osVariant == "subtle" and m.eventBtns[3]._osVariant == "subtle",
+            "17x-5 Reset must highlight Request event 'primary' and Arrived/Cancel 'subtle'")
+          for i = 1, 12 do
+            assert(m.presetBtns[i]._osVariant == (i == 1 and "gold" or "subtle"),
+              "17x-5 Reset must highlight Default preset 'gold' and others 'subtle'")
+          end
+          assert(MockState.cvars.Sound_EnableSoundWhenGameIsInBG == "0" and
+            MockState.cvars.Sound_EnableAllSound == "0" and
+            MockState.cvars.Sound_EnableDialog == "0" and
+            MockState.cvars.Sound_EnableSFX == "1" and
+            MockState.cvars.Sound_MasterVolume == "0.70" and
+            MockState.cvars.Sound_DialogVolume == "0.70" and
+            MockState.cvars.Sound_SFXVolume == "0.75",
+            "17x-5 Reset must preserve user's global WoW CVars")
+
+          -- 4) Live CVAR_UPDATE refresh & secret CVAR_UPDATE safety
+          MockState.cvars.Sound_MasterVolume = "0.40"
+          OS.FireWowEvent("CVAR_UPDATE", "Sound_MasterVolume", "0.40")
+          assert(m.cvarRows[1].valBtn.text:GetText() == "40%",
+            "17x-5 CVAR_UPDATE for Sound_MasterVolume must refresh modal label to '40%', got " .. tostring(m.cvarRows[1].valBtn.text:GetText()))
+          MockState.cvars.Sound_EnableDialog = "1"
+          OS.FireWowEvent("CVAR_UPDATE", "Sound_EnableDialog", "1")
+          assert(m.cvarRows[2].enBtn.text:GetText() == "ON",
+            "17x-5 CVAR_UPDATE for Sound_EnableDialog must refresh Dialog toggle to 'ON'")
+          local err0 = #__OS_TEST_ERRORS
+          local secCk, secCv = "SEC_CVAR_UPD_K", "SEC_CVAR_UPD_V"
+          MockState.secretSet[secCk] = true
+          MockState.secretSet[secCv] = true
+          OS.FireWowEvent("CVAR_UPDATE", secCk, "0.50")
+          OS.FireWowEvent("CVAR_UPDATE", "Sound_MasterVolume", secCv)
+          OS.FireWowEvent("CVAR_UPDATE", nil, nil)
+          OS.FireWowEvent("CVAR_UPDATE", "autoLootDefault", "1")
+          assert(#__OS_TEST_ERRORS == err0, "17x-5 secret/nil/unrelated CVAR_UPDATE must emit 0 errors")
+
+          -- Close button hides modal & 0 post-build SetBackdrop calls across entire interaction
+          m.closeBtn._scripts["OnClick"](m.closeBtn)
+          assert(not m:IsShown(), "17x-5 Close button must hide OpenSummonSoundsModal")
+          assert(MockState.setBackdropCalls == bdAfterBuild,
+            "17x-5 OpenSummonSoundsModal interactions must make 0 post-build SetBackdrop calls, delta=" ..
+            tostring(MockState.setBackdropCalls - bdAfterBuild))
+
+          -- 5) /os help string includes 'sounds' with 0 raw '|'
+          MockState.prints = {}
+          SlashCmdList.OPENSUMMON("help")
+          assert(#MockState.prints == 1, "17x-5 /os help must print 1 line")
+          local innerHelp = MockState.prints[1]:match("%[(.-)%]")
+          assert(innerHelp ~= nil and innerHelp:find("sounds", 1, true) and not innerHelp:find("|", 1, true),
+            "17x-5 /os help list must include 'sounds' with 0 raw '|', got: " .. tostring(MockState.prints[1]))
+        `, "17x-5 Issue #1 OpenSummonSoundsModal lazy UI, 0 overlaps, 0 post-build SetBackdrop, Reset/CVAR_UPDATE & /os help");
+
+        // 17x-6 (Issue #11): Reload driver cache (SaveDriverCache / RestoreDriverCache across all 5 adapters, alt-bucket prune, empty wipe, Test Mode, /reload negative ts, h[aid] + 250/150 caps, TTL drops, all rejection guards, live-wins, AltRealmlessKey, seats nil vs 0, immediate GetDrivers + WorldMapPins)
+        const L6a = createLuaState();
+        runLua(L6a, `
+          local OS = OpenSummon
+          local H = OS.AdapterHost
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          local e0 = MockState.epoch -- 1735500000, MockState.time = 1000
+          local K0 = "test warlock@eupve@H"
+          for _, aid in ipairs({ "native", "wuber", "wyft", "sumunion", "chat" }) do
+            assert(H.Get(aid) ~= nil and H.IsEnabled(aid) == true, "17x-6 adapter must be registered & enabled: " .. aid)
+          end
+
+          -- Pre-seed alt buckets: >1800s stale, ==1800s ok, >+60s future, ==+60s ok, corrupt/non-string
+          OS.db.stats.driverCache = {
+            ["oldalt@eupve@H"] = { savedAt = e0 - 1801, faction = "H", ruleset = "EU-PvE", data = {} },
+            ["boundaryok@eupve@H"] = { savedAt = e0 - 1800, faction = "H", ruleset = "EU-PvE", data = {} },
+            ["futurebad@eupve@H"] = { savedAt = e0 + 61, faction = "H", ruleset = "EU-PvE", data = {} },
+            ["futureok@eupve@H"] = { savedAt = e0 + 60, faction = "H", ruleset = "EU-PvE", data = {} },
+            ["corruptalt@eupve@H"] = "bad_bucket",
+            ["notimestamp@eupve@H"] = { faction = "H", data = {} },
+            [999] = { savedAt = e0, faction = "H", data = {} },
+          }
+
+          -- Report fresh, borderline-TTL (saved now, expired after +45s reload), and already-expired sightings across all 5 adapters
+          -- native (TTL 180s)
+          assert(H.ReportDriver("native", { name = "NatOne", dest = "Orgrimmar", mapID = 1454, x = 0.452, y = 0.638, price = 20000, state = "open", seats = 3, queue = 0, quickRide = true, driverClass = "WARLOCK", driverLevel = 60, note = "Nat quick", faction = "H", ts = 990 }) == true)
+          assert(H.ReportDriver("native", { name = "NatZeroSeats", dest = "Orgrimmar", mapID = 1454, x = 0.454, y = 0.640, price = 25000, state = "open", seats = 0, queue = 0, faction = "H", ts = 980 }) == true)
+          assert(H.ReportDriver("native", { name = "NatNilSeats", dest = "Orgrimmar", mapID = 1454, x = 0.720, y = 0.300, price = 25000, state = "open", seats = nil, queue = 0, faction = "H", ts = 970 }) == true)
+          assert(H.ReportDriver("native", { name = "NatBorderTTL", dest = "Kargath", mapID = 1418, x = 0.250, y = 0.450, price = 30000, state = "open", seats = 2, faction = "H", ts = 860 }) == true)
+          assert(H.ReportDriver("native", { name = "NatExpired", dest = "Kargath", price = 30000, state = "open", seats = 2, faction = "H", ts = 819 }) == true)
+          -- wuber (TTL 660s)
+          assert(H.ReportDriver("wuber", { name = "WubOne", dest = "Everlook", mapID = 1452, x = 0.610, y = 0.380, price = 40000, state = "open", seats = 2, queue = 1, note = "Wub ok", faction = "H", ts = 800 }) == true)
+          assert(H.ReportDriver("wuber", { name = "WubBorderTTL", dest = "Everlook", price = 40000, state = "open", seats = 2, faction = "H", ts = 370 }) == true)
+          assert(H.ReportDriver("wuber", { name = "WubExpired", dest = "Everlook", price = 40000, state = "open", seats = 2, faction = "H", ts = 339 }) == true)
+          -- wyft (TTL 660s)
+          assert(H.ReportDriver("wyft", { name = "WyfOne", dest = "Booty Bay", mapID = 1434, x = 0.270, y = 0.770, price = 35000, state = "paused", seats = 1, queue = 0, faction = "H", ts = 700 }) == true)
+          assert(H.ReportDriver("wyft", { name = "WyfBorderTTL", dest = "Booty Bay", price = 35000, state = "open", seats = 1, faction = "H", ts = 365 }) == true)
+          assert(H.ReportDriver("wyft", { name = "WyfExpired", dest = "Booty Bay", price = 35000, state = "open", seats = 1, faction = "H", ts = 339 }) == true)
+          -- sumunion (TTL 720s)
+          assert(H.ReportDriver("sumunion", { name = "SumOne", dest = "Gadgetzan", mapID = 0, x = 0, y = 0, price = 15000, state = "open", seats = nil, queue = 0, driverLevel = 60, faction = "H", ts = 350 }) == true)
+          assert(H.ReportDriver("sumunion", { name = "SumBorderTTL", dest = "Gadgetzan", price = 15000, state = "open", seats = nil, driverLevel = 60, faction = "H", ts = 310 }) == true)
+          assert(H.ReportDriver("sumunion", { name = "SumExpired", dest = "Gadgetzan", price = 15000, state = "open", seats = nil, driverLevel = 60, faction = "H", ts = 279 }) == true)
+          -- chat (readOnly, TTL 120s)
+          assert(H.ReportDriver("chat", { name = "ChatOne", dest = "Orgrimmar", mapID = 0, x = 0, y = 0, price = 10000, state = "open", seats = nil, queue = 0, readOnly = true, faction = "H", ts = 950 }) == true)
+          assert(H.ReportDriver("chat", { name = "ChatBorderTTL", dest = "Orgrimmar", price = 10000, state = "open", seats = nil, readOnly = true, faction = "H", ts = 910 }) == true)
+          assert(H.ReportDriver("chat", { name = "ChatExpired", dest = "Orgrimmar", price = 10000, state = "open", seats = nil, readOnly = true, faction = "H", ts = 879 }) == true)
+
+          -- 1) PLAYER_LOGOUT saves all 5 adapters, skips expired, prunes alt buckets >1800s / >+60s / corrupt
+          OS.FireWowEvent("PLAYER_LOGOUT")
+          local dc = OS.db.stats.driverCache
+          assert(type(dc) == "table", "17x-6 PLAYER_LOGOUT must populate OS.db.stats.driverCache")
+          assert(dc["oldalt@eupve@H"] == nil, "17x-6 alt bucket >1800s must be pruned")
+          assert(dc["futurebad@eupve@H"] == nil, "17x-6 alt bucket >+60s must be pruned")
+          assert(dc["corruptalt@eupve@H"] == nil and dc["notimestamp@eupve@H"] == nil and dc[999] == nil,
+            "17x-6 corrupt & non-string alt buckets must be pruned")
+          assert(dc["boundaryok@eupve@H"] ~= nil and dc["futureok@eupve@H"] ~= nil,
+            "17x-6 boundary alt buckets (==1800s and ==+60s) must be preserved")
+
+          local bk = dc[K0]
+          assert(type(bk) == "table" and bk.savedAt == e0 and bk.faction == "H" and bk.ruleset == "EU-PvE" and type(bk.data) == "table",
+            "17x-6 current character bucket metadata mismatch")
+          assert(#bk.data.native == 4 and #bk.data.wuber == 2 and #bk.data.wyft == 2 and #bk.data.sumunion == 2 and #bk.data.chat == 2,
+            string.format("17x-6 saved counts expected 4/2/2/2/2 (12 non-expired, 5 expired skipped), got %d/%d/%d/%d/%d",
+              #(bk.data.native or {}), #(bk.data.wuber or {}), #(bk.data.wyft or {}), #(bk.data.sumunion or {}), #(bk.data.chat or {})))
+          -- Saved adapter arrays must be sorted newest-first
+          for i = 2, #bk.data.native do
+            assert(bk.data.native[i - 1].ts >= bk.data.native[i].ts, "17x-6 saved native array must be sorted newest-first")
+          end
+
+          local savedByKey = {}
+          for _, aid in ipairs({ "native", "wuber", "wyft", "sumunion", "chat" }) do
+            for _, row in ipairs(bk.data[aid]) do
+              assert(row.adapterId == nil, "17x-6 saved cache row must omit adapterId")
+              savedByKey[row.key] = row
+            end
+          end
+          assert(savedByKey["natone"] and savedByKey["natone"].ts == e0 - 10 and savedByKey["natone"].seats == 3 and savedByKey["natone"].quickRide == true)
+          assert(savedByKey["natzeroseats"] and savedByKey["natzeroseats"].ts == e0 - 20 and savedByKey["natzeroseats"].seats == 0)
+          assert(savedByKey["natnilseats"] and savedByKey["natnilseats"].ts == e0 - 30 and savedByKey["natnilseats"].seats == nil)
+          assert(savedByKey["wubone"] and savedByKey["wubone"].ts == e0 - 200)
+          assert(savedByKey["wyfone"] and savedByKey["wyfone"].ts == e0 - 300 and savedByKey["wyfone"].state == "paused")
+          assert(savedByKey["sumone"] and savedByKey["sumone"].ts == e0 - 650 and savedByKey["sumone"].seats == nil)
+          assert(savedByKey["chatone"] and savedByKey["chatone"].ts == e0 - 50 and savedByKey["chatone"].readOnly == true and savedByKey["chatone"].seats == nil)
+          for _, expK in ipairs({ "natexpired", "wubexpired", "wyfexpired", "sumexpired", "chatexpired" }) do
+            assert(savedByKey[expK] == nil, "17x-6 expired driver must not be saved: " .. expK)
+          end
+
+          -- Serialize saved driverCache table verbatim for simulated /reload in fresh Lua state L6b
+          local function serLua(v)
+            local tv = type(v)
+            if tv == "nil" then return "nil"
+            elseif tv == "boolean" then return v and "true" or "false"
+            elseif tv == "number" then return tostring(v)
+            elseif tv == "string" then return string.format("%q", v)
+            elseif tv == "table" then
+              local out = {}
+              for k, val in pairs(v) do
+                local ks = (type(k) == "number") and ("[" .. k .. "]") or ("[" .. string.format("%q", tostring(k)) .. "]")
+                out[#out + 1] = ks .. "=" .. serLua(val)
+              end
+              return "{" .. table.concat(out, ",") .. "}"
+            end
+            return "nil"
+          end
+          __SAVED_CACHE_LUA = serLua(dc)
+
+          -- 2) Wipe empty cache: removes own bucket while alt exists, then wipes entire driverCache to nil once no buckets remain
+          H.ClearSightings()
+          assert(H.SaveDriverCache() == 0, "17x-6 empty sightings must save 0")
+          assert(OS.db.stats.driverCache ~= nil and OS.db.stats.driverCache[K0] == nil and OS.db.stats.driverCache["boundaryok@eupve@H"] ~= nil,
+            "17x-6 empty own bucket must be cleared while valid alt buckets remain")
+          MockState.epoch = e0 + 1865
+          assert(H.SaveDriverCache() == 0 and OS.db.stats.driverCache == nil,
+            "17x-6 empty cache with all alt buckets pruned must wipe OS.db.stats.driverCache to nil")
+
+          -- 3) Test Mode saves 0 (leaves nil cache nil, leaves existing real cache untouched, and RestoreDriverCache returns 0)
+          OS.TestMode.SetEnabled(true)
+          assert(OS.IsTestMode() == true and H.GetSightingCount("native") > 0)
+          assert(H.SaveDriverCache() == 0 and OS.db.stats.driverCache == nil,
+            "17x-6 Test Mode SaveDriverCache must return 0 and keep driverCache nil")
+          OS.FireWowEvent("PLAYER_LOGOUT")
+          assert(OS.db.stats.driverCache == nil, "17x-6 Test Mode PLAYER_LOGOUT must not write driverCache")
+
+          local sentinel = { ["keep@eupve@H"] = { savedAt = MockState.epoch, faction = "H", data = {} } }
+          OS.db.stats.driverCache = sentinel
+          assert(H.SaveDriverCache() == 0 and OS.db.stats.driverCache == sentinel and OS.db.stats.driverCache["keep@eupve@H"] ~= nil,
+            "17x-6 Test Mode SaveDriverCache must not touch pre-existing driverCache")
+          assert(H.RestoreDriverCache() == 0, "17x-6 Test Mode RestoreDriverCache must return 0")
+          OS.TestMode.SetEnabled(false)
+        `, "17x-6a Issue #11 PLAYER_LOGOUT save across 5 adapters, expired skip, alt-bucket prune, empty wipe & Test Mode");
+
+        const savedCacheLua = evalLuaJson(L6a, "__SAVED_CACHE_LUA", "17x-6 serialize driverCache");
+
+        // 17x-6b: Simulated /reload (MockState.time = 10, epoch +45s): ts = now - age, per-adapter TTL drops, seats nil vs 0, negative ts safety, live beats cached, immediate GetDrivers + WorldMapPins
+        const L6b = createLuaState(`
+          MockState.time = 10
+          MockState.epoch = 1735500045
+          OpenSummonDB = {
+            schemaVersion = 2,
+            stats = {
+              driverCache = ${savedCacheLua},
+            },
+          }
+        `);
+        runLua(L6b, `
+          local OS = OpenSummon
+          local H = OS.AdapterHost
+          local drvChangedCount = 0
+          OS.On("DRIVERS_CHANGED", function() drvChangedCount = drvChangedCount + 1 end)
+          local verBefore = H.GetDriversVersion()
+
+          -- Open WorldMapFrame BEFORE ADDON_LOADED/DB_READY to confirm immediate pin population on restore
+          local fakeChild = CreateFrame("Frame", nil, UIParent)
+          fakeChild:SetSize(1000, 500)
+          WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent)
+          WorldMapFrame.ScrollContainer = { Child = fakeChild }
+          WorldMapFrame.GetMapID = function() return 1454 end
+          WorldMapFrame:Show()
+
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+
+          -- Immediately after DB_READY (zero tickers, zero live traffic): GetDrivers() & WorldMapPins populated
+          assert(drvChangedCount >= 1 and H.GetDriversVersion() > verBefore,
+            "17x-6b DB_READY restore must bump drivers version and emit DRIVERS_CHANGED")
+          assert(H.GetSightingCount("native") == 3 and H.GetSightingCount("wuber") == 1 and
+            H.GetSightingCount("wyft") == 1 and H.GetSightingCount("sumunion") == 1 and H.GetSightingCount("chat") == 1,
+            string.format("17x-6b restored per-adapter counts expected 3/1/1/1/1 (5 borderline TTLs dropped), got %d/%d/%d/%d/%d",
+              H.GetSightingCount("native"), H.GetSightingCount("wuber"), H.GetSightingCount("wyft"), H.GetSightingCount("sumunion"), H.GetSightingCount("chat")))
+
+          local allDrvs = H.GetDrivers()
+          assert(#allDrvs == 7, "17x-6b GetDrivers() must immediately return 7 restored drivers, got " .. #allDrvs)
+          local byKey = {}
+          for i = 1, #allDrvs do byKey[allDrvs[i].key] = allDrvs[i] end
+
+          -- Exact ts = now - age (all negative since now=10 and age>=55) & seats == nil vs 0 preserved
+          assert(byKey["natone"] and byKey["natone"].ts == -45 and byKey["natone"].seats == 3 and
+            byKey["natone"].quickRide == true and byKey["natone"].driverLevel == 60 and byKey["natone"].adapterId == "native" and
+            byKey["natone"].price == 20000 and byKey["natone"].note == "Nat quick" and byKey["natone"].readOnly == false,
+            "17x-6b NatOne restored fields/ts mismatch: ts=" .. tostring(byKey["natone"] and byKey["natone"].ts))
+          assert(byKey["natzeroseats"] and byKey["natzeroseats"].ts == -55 and byKey["natzeroseats"].seats == 0,
+            "17x-6b NatZeroSeats must preserve seats==0 and ts==-55")
+          assert(byKey["natnilseats"] and byKey["natnilseats"].ts == -65 and byKey["natnilseats"].seats == nil,
+            "17x-6b NatNilSeats must preserve seats==nil and ts==-65")
+          assert(byKey["wubone"] and byKey["wubone"].ts == -235 and byKey["wubone"].seats == 2 and byKey["wubone"].queue == 1 and byKey["wubone"].adapterId == "wuber",
+            "17x-6b WubOne must restore with ts==-235")
+          assert(byKey["wyfone"] and byKey["wyfone"].ts == -335 and byKey["wyfone"].state == "paused" and byKey["wyfone"].seats == 1 and byKey["wyfone"].adapterId == "wyft",
+            "17x-6b WyfOne must restore with ts==-335 and state=='paused'")
+          assert(byKey["sumone"] and byKey["sumone"].ts == -685 and byKey["sumone"].seats == nil and byKey["sumone"].adapterId == "sumunion",
+            "17x-6b SumOne must restore with ts==-685 and seats==nil")
+          assert(byKey["chatone"] and byKey["chatone"].ts == -85 and byKey["chatone"].seats == nil and byKey["chatone"].readOnly == true and byKey["chatone"].adapterId == "chat",
+            "17x-6b ChatOne must restore with ts==-85, seats==nil, readOnly==true")
+
+          -- Per-adapter TTL drops verified across all 5 adapters (180/660/660/720/120)
+          for _, dropK in ipairs({ "natborderttl", "wubborderttl", "wyfborderttl", "sumborderttl", "chatborderttl" }) do
+            assert(byKey[dropK] == nil, "17x-6b borderline TTL driver must be dropped on +45s reload: " .. dropK)
+          end
+
+          -- seats==nil ranks ahead of seats==0 at identical price/state
+          local orgDrvs = H.GetDrivers("Orgrimmar")
+          local nilIdx, zeroIdx = nil, nil
+          for i = 1, #orgDrvs do
+            if orgDrvs[i].key == "natnilseats" then nilIdx = i
+            elseif orgDrvs[i].key == "natzeroseats" then zeroIdx = i end
+          end
+          assert(nilIdx ~= nil and zeroIdx ~= nil and nilIdx < zeroIdx,
+            "17x-6b open seats==nil must rank ahead of open seats==0 after restore")
+
+          -- WorldMapPins populated immediately after restore (zero tickers, zero extra Refresh calls)
+          local pins1454 = OS.WorldMapPins.ComputePins(1454)
+          assert(#pins1454 == 2, "17x-6b ComputePins(1454) must immediately return 2 Orgrimmar clusters, got " .. #pins1454)
+          assert(OS.WorldMapPins.pins[1] ~= nil and OS.WorldMapPins.pins[1]:IsShown() and
+            OS.WorldMapPins.pins[2] ~= nil and OS.WorldMapPins.pins[2]:IsShown(),
+            "17x-6b WorldMapPins frame pins must be shown immediately on DB_READY restore")
+          local pinDrvTotal, sawQrCluster = 0, false
+          for i = 1, 2 do
+            local cl = OS.WorldMapPins.pins[i].cluster
+            pinDrvTotal = pinDrvTotal + cl.count
+            if cl.count == 2 and cl.minPrice == 20000 and cl.hasQuickRide == true then sawQrCluster = true end
+          end
+          assert(pinDrvTotal == 3 and sawQrCluster, "17x-6b WorldMapPins clusters must contain 3 Orgrimmar drivers with 2g QuickRide cluster")
+          assert(#OS.WorldMapPins.ComputePins(1452) == 1 and #OS.WorldMapPins.ComputePins(1434) == 1,
+            "17x-6b WorldMapPins must also compute pins for restored Wuber (1452) & Wyft (1434) drivers")
+          WorldMapFrame:Hide(); WorldMapFrame = nil
+
+          -- Negative ts safety: Prune, HasStructuredDriver, HasOpenDriverFor, CountOpenDrivers, consecutive SaveDriverCache
+          H.Prune()
+          assert(#H.GetDrivers() == 7, "17x-6b Prune() at now=10 must keep all 7 negative-ts restored drivers")
+          assert(H.HasStructuredDriver("NatOne") == true and H.HasStructuredDriver("WubOne") == true and H.HasStructuredDriver("SumOne") == true,
+            "17x-6b HasStructuredDriver must succeed with negative ts")
+          assert(H.HasOpenDriverFor("Orgrimmar") == true and H.HasOpenDriverFor("Everlook") == true and H.HasOpenDriverFor("Gadgetzan") == true,
+            "17x-6b HasOpenDriverFor must succeed with negative ts (incl. SumOne seats==nil)")
+          assert(H.CountOpenDrivers() == 6, "17x-6b CountOpenDrivers must be 6 (WyfOne paused), got " .. tostring(H.CountOpenDrivers()))
+
+          -- Consecutive SaveDriverCache while ts is negative preserves exact original epoch timestamps
+          assert(H.SaveDriverCache() == 7, "17x-6b consecutive SaveDriverCache with negative ts must save all 7")
+          local reData = OS.db.stats.driverCache["test warlock@eupve@H"].data
+          local reByKey = {}
+          for _, aid in ipairs({ "native", "wuber", "wyft", "sumunion", "chat" }) do
+            for _, row in ipairs(reData[aid] or {}) do reByKey[row.key] = row end
+          end
+          assert(reByKey["natone"].ts == 1735499990 and reByKey["wubone"].ts == 1735499800 and reByKey["sumone"].ts == 1735499350,
+            "17x-6b saving negative ts must round-trip exact original epoch timestamps")
+
+          -- Live sighting beats cached sighting: (1) post-restore same-adapter overwrite, (2) cross-adapter live beats higher-priority cached
+          assert(H.ReportDriver("native", { name = "NatNilSeats", dest = "Orgrimmar", mapID = 1454, x = 0.720, y = 0.300, price = 12000, state = "open", seats = 4, note = "LIVE_NAT", faction = "H" }) == true)
+          assert(H.ReportDriver("wuber", { name = "NatOne", dest = "Orgrimmar", mapID = 1454, x = 0.452, y = 0.638, price = 18000, state = "open", seats = 2, note = "LIVE_WUB", faction = "H" }) == true)
+          local afterLive = {}
+          for _, d in ipairs(H.GetDrivers("Orgrimmar")) do afterLive[d.key] = d end
+          assert(afterLive["natnilseats"].price == 12000 and afterLive["natnilseats"].seats == 4 and afterLive["natnilseats"].note == "LIVE_NAT" and afterLive["natnilseats"].ts == 10,
+            "17x-6b live same-adapter sighting must replace cached sighting")
+          assert(afterLive["natone"].price == 18000 and afterLive["natone"].note == "LIVE_WUB" and afterLive["natone"].ts == 10 and afterLive["natone"].adapterId == "wuber",
+            "17x-6b newer live wuber sighting (ts=10) must beat cached native sighting (ts=-45)")
+
+          -- Negative ts monotonic expiry boundary: NatZeroSeats has ts=-55, native TTL=180 => survives at 125, prunes at 126
+          MockState.time = 125
+          H.Prune()
+          local at125 = {}
+          for _, d in ipairs(H.GetDrivers("Orgrimmar")) do at125[d.key] = d end
+          assert(at125["natzeroseats"] ~= nil, "17x-6b negative-ts driver must survive at exact TTL boundary (125 - -55 == 180)")
+          MockState.time = 126
+          H.Prune()
+          local at126 = {}
+          for _, d in ipairs(H.GetDrivers("Orgrimmar")) do at126[d.key] = d end
+          assert(at126["natzeroseats"] == nil, "17x-6b negative-ts driver must prune past TTL boundary (126 - -55 == 181 > 180)")
+          assert(at126["natnilseats"] ~= nil and at126["natone"] ~= nil, "17x-6b live sightings at ts=10 must survive at t=126")
+        `, "17x-6b Issue #11 simulated /reload negative ts, per-adapter TTL drops, seats nil vs 0, live-wins & WorldMapPins");
+
+        // 17x-6c: Exact h[aid] counts & 250 cap (plus 150 save cap), pre-restore live-wins, AltRealmlessKey (realmed), and all rejection guards (wrong-faction, self, blocked, other-ruleset, disabled, corrupt, secret, future-epoch age < -5)
+        const L6c = createLuaState(`
+          MockState.time = 10
+          MockState.epoch = 1735500045
+        `);
+        runLua(L6c, `
+          local OS = OpenSummon
+          local H = OS.AdapterHost
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          local e0 = MockState.epoch
+          local K0 = "test warlock@eupve@H"
+          local err0 = #__OS_TEST_ERRORS
+
+          -- 1) 250 cap on RestoreDriverCache + exact h[aid] eviction on subsequent ReportDriver + 150 save cap
+          local list260 = {}
+          for i = 1, 260 do
+            local nm = string.format("CapDrv%03d", i)
+            list260[i] = { key = nm:lower(), name = nm, rawName = nm, dest = "Orgrimmar", price = 20000, state = "open", seats = 2, faction = "H", ts = e0 - 170 + (i - 1) * 0.5 }
+          end
+          OS.db.stats.driverCache = { [K0] = { savedAt = e0, faction = "H", ruleset = "EU-PvE", data = { native = list260 } } }
+          assert(H.RestoreDriverCache() == 250 and H.GetSightingCount("native") == 250,
+            "17x-6c RestoreDriverCache must cap each adapter at 250, got " .. tostring(H.GetSightingCount("native")))
+
+          -- Find exact oldest, 2nd-oldest & newest among the 250 restored entries (order-independent across pairs/ipairs)
+          local preEvict = H.GetDrivers("Orgrimmar")
+          assert(#preEvict == 250)
+          table.sort(preEvict, function(a, b) return a.ts < b.ts end)
+          local oldestCapKey, secondOldestCapKey, newestCapKey = preEvict[1].key, preEvict[2].key, preEvict[#preEvict].key
+
+          -- Reporting 1 new driver must trigger 250-cap eviction of strictly oldest restored entry
+          assert(H.ReportDriver("native", { name = "EvictorOne", dest = "Orgrimmar", price = 10000, state = "open", seats = 3, faction = "H" }) == true)
+          assert(H.GetSightingCount("native") == 250, "17x-6c exact h[native]==250 must evict oldest on new ReportDriver")
+          local capMap = {}
+          for _, d in ipairs(H.GetDrivers("Orgrimmar")) do capMap[d.key] = d end
+          assert(capMap["evictorone"] ~= nil and capMap[oldestCapKey] == nil and capMap[secondOldestCapKey] ~= nil,
+            "17x-6c 250-cap eviction must drop oldest " .. oldestCapKey .. " and keep EvictorOne + " .. secondOldestCapKey)
+
+          -- SaveDriverCache enforces 150-per-adapter cap keeping newest entries
+          assert(H.SaveDriverCache() == 150 and #OS.db.stats.driverCache[K0].data.native == 150,
+            "17x-6c SaveDriverCache must cap each adapter at 150 newest entries")
+          local sv150 = {}
+          for _, r in ipairs(OS.db.stats.driverCache[K0].data.native) do sv150[r.key] = true end
+          assert(sv150["evictorone"] == true and sv150[newestCapKey] == true and sv150[secondOldestCapKey] == nil,
+            "17x-6c 150 save cap must keep newest sightings (EvictorOne, " .. newestCapKey .. ") and drop oldest (" .. secondOldestCapKey .. ")")
+
+          -- 2) Exact h[aid] starting from 5 pre-existing live sightings + pre-restore live beats cached
+          H.ClearSightings()
+          for i = 1, 5 do
+            assert(H.ReportDriver("wuber", { name = "LivePre" .. i, dest = "Everlook", price = 55000, state = "open", seats = 4, note = "LIVE_PRE", faction = "H" }) == true)
+          end
+          local wubCache = {
+            { key = "livepre1", name = "LivePre1", rawName = "LivePre1", dest = "Everlook", price = 11000, state = "open", seats = 1, note = "STALE_CACHE", faction = "H", ts = e0 - 20 },
+          }
+          for i = 1, 260 do
+            local nm = string.format("WubFill%03d", i)
+            wubCache[#wubCache + 1] = { key = nm:lower(), name = nm, rawName = nm, dest = "Everlook", price = 20000, state = "open", seats = 2, faction = "H", ts = e0 - 300 + (i - 1) }
+          end
+          OS.db.stats.driverCache = { [K0] = { savedAt = e0, faction = "H", ruleset = "EU-PvE", data = { wuber = wubCache } } }
+          local r2 = H.RestoreDriverCache()
+          assert(r2 == 245 and H.GetSightingCount("wuber") == 250,
+            "17x-6c with 5 live sightings, RestoreDriverCache must restore exactly 245 (cap 250), got " .. tostring(r2))
+          local wList = H.GetDrivers("Everlook")
+          local wMap, oldestWubKey, oldestWubTs = {}, nil, nil
+          for _, d in ipairs(wList) do
+            wMap[d.key] = d
+            if not oldestWubTs or d.ts < oldestWubTs then oldestWubTs, oldestWubKey = d.ts, d.key end
+          end
+          assert(wMap["livepre1"].price == 55000 and wMap["livepre1"].note == "LIVE_PRE" and wMap["livepre1"].ts == 10,
+            "17x-6c pre-restore live sighting must beat cached sighting without double-counting h[wuber]")
+
+          -- Remove 2 (h[wuber]=248), add 2 (no eviction -> oldestWubKey stays), add 1 more (evicts oldestWubKey)
+          H.RemoveDriver("wuber", "LivePre4")
+          H.RemoveDriver("wuber", "LivePre5")
+          assert(H.GetSightingCount("wuber") == 248)
+          assert(H.ReportDriver("wuber", { name = "AfterRem1", dest = "Everlook", price = 20000, state = "open", faction = "H" }) == true)
+          assert(H.ReportDriver("wuber", { name = "AfterRem2", dest = "Everlook", price = 20000, state = "open", faction = "H" }) == true)
+          assert(H.GetSightingCount("wuber") == 250)
+          local wMap2 = {}
+          for _, d in ipairs(H.GetDrivers("Everlook")) do wMap2[d.key] = d end
+          assert(wMap2[oldestWubKey] ~= nil, "17x-6c exact h[wuber] must not prematurely evict oldest entry at count 250")
+          assert(H.ReportDriver("wuber", { name = "AfterRem3", dest = "Everlook", price = 20000, state = "open", faction = "H" }) == true)
+          assert(H.GetSightingCount("wuber") == 250)
+          local wMap3 = {}
+          for _, d in ipairs(H.GetDrivers("Everlook")) do wMap3[d.key] = d end
+          assert(wMap3[oldestWubKey] == nil and wMap3["afterrem3"] ~= nil,
+            "17x-6c 251st wuber sighting must evict oldest cached entry " .. tostring(oldestWubKey))
+
+          -- 3) Bucket-level rejections: wrong-faction, other-ruleset, disabled/unregistered adapters
+          H.ClearSightings()
+          local sampleRow = { key = "validone", name = "ValidOne", rawName = "ValidOne", dest = "Orgrimmar", price = 20000, state = "open", seats = 2, faction = "H", ts = e0 - 10 }
+          OS.db.stats.driverCache = { [K0] = { savedAt = e0, faction = "A", ruleset = "EU-PvE", data = { native = { sampleRow } } } }
+          assert(H.RestoreDriverCache() == 0 and H.GetSightingCount("native") == 0, "17x-6c wrong bucket faction must restore 0")
+          OS.db.stats.driverCache = { ["test warlock@eupve@A"] = { savedAt = e0, faction = "A", ruleset = "EU-PvE", data = { native = { sampleRow } } } }
+          assert(H.RestoreDriverCache() == 0 and H.GetSightingCount("native") == 0, "17x-6c alt-faction bucket key must restore 0")
+          OS.db.stats.driverCache = { [K0] = { savedAt = e0, faction = "H", ruleset = "US-PvP", data = { native = { sampleRow } } } }
+          assert(H.RestoreDriverCache() == 0 and H.GetSightingCount("native") == 0, "17x-6c other-ruleset bucket must restore 0")
+          OS.db.stats.driverCache = { [K0] = { savedAt = e0, faction = "H", ruleset = 123, data = { native = { sampleRow } } } }
+          assert(H.RestoreDriverCache() == 0 and H.GetSightingCount("native") == 0, "17x-6c non-string bucket ruleset must restore 0")
+
+          H.SetEnabled("wyft", false)
+          OS.db.stats.driverCache = {
+            [K0] = {
+              savedAt = e0, faction = "H", ruleset = "EU-PvE",
+              data = {
+                wyft = { { key = "diswyft", name = "DisWyft", rawName = "DisWyft", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 - 10 } },
+                bogus_net = { { key = "bogusdrv", name = "BogusDrv", rawName = "BogusDrv", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 - 10 } },
+                native = { sampleRow },
+              },
+            },
+          }
+          assert(H.RestoreDriverCache() == 1 and H.GetSightingCount("native") == 1 and H.GetSightingCount("wyft") == 0,
+            "17x-6c disabled wyft & unregistered adapter must be skipped while enabled native restores")
+          H.SetEnabled("wyft", true)
+
+          -- 4) Entry-level rejections: wrong-faction, self (exact & hyphenated+realm), blocked, other-ruleset, future-epoch (age < -5 vs -5 ok), corrupt, secret
+          H.ClearSightings()
+          OS.Block.Add("BlockedLock", "driver", "spam")
+          OS.NoteOtherRuleset("OtherRuleLock")
+          local secStr, secNum, secTm = "SEC_CACHE_STR_11", 1735500039, "SEC_TM_11"
+          local secTbl = { key = "sectbl", name = "SecTbl", rawName = "SecTbl", dest = "Orgrimmar", faction = "H", ts = e0 - 10 }
+          MockState.secretSet[secStr] = true
+          MockState.secretSet[secNum] = true
+          MockState.secretSet[secTm] = true
+          MockState.secretSet[secTbl] = true
+
+          OS.db.stats.driverCache = {
+            [K0] = {
+              savedAt = e0, faction = "H", ruleset = "EU-PvE",
+              data = {
+                native = {
+                  -- Wrong faction
+                  { key = "allylock", name = "AllyLock", rawName = "AllyLock", dest = "Orgrimmar", price = 20000, state = "open", faction = "A", ts = e0 - 10 },
+                  -- Self (exact & hyphenated with own realm)
+                  { key = "test warlock", name = "Test Warlock", rawName = "Test Warlock", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 - 10 },
+                  { key = "test-warlock", name = "Test-Warlock-EU-PvE", rawName = "Test-Warlock-EU-PvE", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 - 10 },
+                  -- Blocked & other-ruleset
+                  { key = "blockedlock", name = "BlockedLock", rawName = "BlockedLock", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 - 10 },
+                  { key = "otherrulelock", name = "OtherRuleLock", rawName = "OtherRuleLock", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 - 10 },
+                  -- Future-epoch rejection (age < -5) & exact -5s clock-skew acceptance
+                  { key = "futuresix", name = "FutureSix", rawName = "FutureSix", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 + 6 },
+                  { key = "futurefiveone", name = "FutureFiveOne", rawName = "FutureFiveOne", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 + 5.1 },
+                  { key = "skewokfive", name = "SkewOkFive", rawName = "SkewOkFive", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 + 5 },
+                  -- Corrupt entries
+                  "not_a_table", 42, false,
+                  { key = "nodest", name = "NoDest", dest = nil, faction = "H", ts = e0 - 10 },
+                  { key = "emptydest", name = "EmptyDest", dest = "", faction = "H", ts = e0 - 10 },
+                  { key = "nots", name = "NoTs", dest = "Orgrimmar", faction = "H", ts = nil },
+                  { key = "nants", name = "NanTs", dest = "Orgrimmar", faction = "H", ts = 0 / 0 },
+                  { key = "infts", name = "InfTs", dest = "Orgrimmar", faction = "H", ts = math.huge },
+                  { key = "strts", name = "StrTs", dest = "Orgrimmar", faction = "H", ts = "1735500040" },
+                  { key = "noname", name = "", rawName = "", dest = "Orgrimmar", faction = "H", ts = e0 - 10 },
+                  { key = "badstate1", name = "BadState1", dest = "Orgrimmar", state = "offline", faction = "H", ts = e0 - 10 },
+                  { key = "badstate2", name = "BadState2", dest = "Orgrimmar", state = "bogus", faction = "H", ts = e0 - 10 },
+                  { key = "badprice", name = "BadPrice", dest = "Orgrimmar", price = "5g", faction = "H", ts = e0 - 10 },
+                  { key = "badseats", name = "BadSeats", dest = "Orgrimmar", seats = "3", faction = "H", ts = e0 - 10 },
+                  { key = "badqr", name = "BadQr", dest = "Orgrimmar", quickRide = "yes", faction = "H", ts = e0 - 10 },
+                  { key = "badro", name = "BadRo", dest = "Orgrimmar", readOnly = 1, faction = "H", ts = e0 - 10 },
+                  { key = "badnote", name = "BadNote", dest = "Orgrimmar", note = 999, faction = "H", ts = e0 - 10 },
+                  { key = "tmflag", name = "TmFlag", dest = "Orgrimmar", _testMode = true, faction = "H", ts = e0 - 10 },
+                  -- Secret entries / fields
+                  secTbl,
+                  { key = "secname", name = secStr, rawName = "SecName", dest = "Orgrimmar", faction = "H", ts = e0 - 10 },
+                  { key = "secdest", name = "SecDest", dest = secStr, faction = "H", ts = e0 - 10 },
+                  { key = "sects", name = "SecTs", dest = "Orgrimmar", faction = "H", ts = secNum },
+                  { key = "secnote", name = "SecNote", dest = "Orgrimmar", note = secStr, faction = "H", ts = e0 - 10 },
+                  { key = "sectm", name = "SecTm", dest = "Orgrimmar", _testMode = secTm, faction = "H", ts = e0 - 10 },
+                  -- Valid control survivor
+                  { key = "cleansurvivor", name = "CleanSurvivor", rawName = "CleanSurvivor", dest = "Orgrimmar", price = 20000, seats = 2, state = "open", faction = "H", ts = e0 - 15 },
+                },
+              },
+            },
+          }
+          local rRej = H.RestoreDriverCache()
+          assert(rRej == 2 and H.GetSightingCount("native") == 2,
+            "17x-6c rejection matrix must accept ONLY SkewOkFive & CleanSurvivor, got " .. tostring(rRej))
+          local incHid = H.GetDrivers("", true)
+          assert(#incHid == 2, "17x-6c even GetDrivers('', true) must exclude blocked/rejected entries, got " .. #incHid)
+          local surv = {}
+          for _, d in ipairs(incHid) do surv[d.key] = d end
+          assert(surv["skewokfive"] ~= nil and surv["skewokfive"].ts == 10,
+            "17x-6c age==-5 entry must restore clamped to ts==now (10), got " .. tostring(surv["skewokfive"] and surv["skewokfive"].ts))
+          assert(surv["cleansurvivor"] ~= nil and surv["cleansurvivor"].ts == -5,
+            "17x-6c CleanSurvivor must restore with ts==-5")
+          assert(surv["blockedlock"] == nil and surv["otherrulelock"] == nil and surv["futuresix"] == nil and surv["futurefiveone"] == nil,
+            "17x-6c blocked/other-ruleset/future-epoch entries must be rejected")
+
+          -- Top-level corrupt/secret containers & secret PlayerName/PlayerFaction safety
+          local badContainers = {
+            "corrupt_root",
+            secTbl,
+            { [K0] = "corrupt_bucket" },
+            { [K0] = secTbl },
+            { [K0] = { savedAt = e0, faction = secStr, data = {} } },
+            { [K0] = { savedAt = e0, faction = "H", ruleset = secStr, data = {} } },
+            { [K0] = { savedAt = e0, faction = "H", data = "corrupt_data" } },
+            { [K0] = { savedAt = e0, faction = "H", data = secTbl } },
+            { [K0] = { savedAt = e0, faction = "H", data = { native = "corrupt_list" } } },
+            { [K0] = { savedAt = e0, faction = "H", data = { native = secTbl } } },
+          }
+          for i = 1, #badContainers do
+            OS.db.stats.driverCache = badContainers[i]
+            assert(H.RestoreDriverCache() == 0, "17x-6c corrupt/secret container #" .. i .. " must return 0")
+          end
+          MockState.playerName = secStr
+          assert(H.SaveDriverCache() == 0 and H.RestoreDriverCache() == 0, "17x-6c secret PlayerName must return 0")
+          MockState.playerName = "Test Warlock"
+          MockState.faction = secStr
+          assert(H.SaveDriverCache() == 0 and H.RestoreDriverCache() == 0, "17x-6c secret PlayerFaction must return 0")
+          MockState.faction = "Horde"
+          assert(#__OS_TEST_ERRORS == err0, "17x-6c all corrupt/secret cache tests must emit 0 swallowed Lua errors")
+
+          -- 5) AltRealmlessKey dedupe on realmed server: live hyphenated beats cached spaced key
+          H.ClearSightings()
+          assert(H.ReportDriver("native", { name = "Two-Word", dest = "Orgrimmar", price = 44000, state = "open", seats = 3, note = "LIVE_HYPHEN", faction = "H" }) == true)
+          OS.db.stats.driverCache = {
+            [K0] = {
+              savedAt = e0, faction = "H", ruleset = "EU-PvE",
+              data = {
+                native = {
+                  { key = "two word", name = "Two Word", rawName = "Two Word", dest = "Orgrimmar", price = 11000, state = "open", seats = 1, note = "CACHE_SPACE", faction = "H", ts = e0 - 5 },
+                },
+              },
+            },
+          }
+          assert(H.RestoreDriverCache() == 0 and H.GetSightingCount("native") == 1,
+            "17x-6c AltRealmlessKey must prevent cached 'two word' from duplicating live 'two-word'")
+          local tw = H.GetDrivers("Orgrimmar")
+          assert(#tw == 1 and tw[1].price == 44000 and tw[1].note == "LIVE_HYPHEN",
+            "17x-6c live 'Two-Word' must remain intact after AltRealmlessKey dedupe")
+        `, "17x-6c Issue #11 h[aid] & 250/150 caps, pre-restore live-wins, all rejection guards & realmed AltRealmlessKey");
+
+        // 17x-6d: Realmless server bidirectional AltRealmlessKey dedupe (live space vs cached hyphen + intra-cache duplicate pair)
+        const L6d = createLuaState(`
+          MockState.realm = "CamWoW"
+          MockState.time = 10
+          MockState.epoch = 1735500045
+        `);
+        runLua(L6d, `
+          local OS = OpenSummon
+          local H = OS.AdapterHost
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          local e0 = MockState.epoch
+          local K0 = "test warlock@camwow@H"
+          assert(OS.AltRealmlessKey("space lock") == "space-lock" and OS.AltRealmlessKey("space-lock") == "space lock",
+            "17x-6d realmless server must map AltRealmlessKey bidirectionally")
+
+          assert(H.ReportDriver("native", { name = "Space Lock", dest = "Orgrimmar", price = 33000, state = "open", seats = 2, note = "LIVE_SPACE", faction = "H" }) == true)
+          OS.db.stats.driverCache = {
+            [K0] = {
+              savedAt = e0, faction = "H", ruleset = "",
+              data = {
+                native = {
+                  { key = "space-lock", name = "Space-Lock", rawName = "Space-Lock", dest = "Orgrimmar", price = 11000, state = "open", note = "CACHE_HYPHEN", faction = "H", ts = e0 - 5 },
+                  { key = "pair lock", name = "Pair Lock", rawName = "Pair Lock", dest = "Orgrimmar", price = 20000, state = "open", note = "FIRST_PAIR", faction = "H", ts = e0 - 5 },
+                  { key = "pair-lock", name = "Pair-Lock", rawName = "Pair-Lock", dest = "Orgrimmar", price = 99000, state = "open", note = "DUP_PAIR", faction = "H", ts = e0 - 5 },
+                },
+              },
+            },
+          }
+          local rAlt = H.RestoreDriverCache()
+          assert(rAlt == 1 and H.GetSightingCount("native") == 2,
+            "17x-6d realmless AltRealmlessKey must skip cached Space-Lock and duplicate Pair-Lock, got rAlt=" .. tostring(rAlt))
+          local altList = H.GetDrivers("Orgrimmar")
+          assert(#altList == 2, "17x-6d GetDrivers('Orgrimmar') must have exactly 2 deduplicated drivers, got " .. #altList)
+          local altMap = {}
+          for _, d in ipairs(altList) do altMap[d.key] = d end
+          assert(altMap["space lock"] and altMap["space lock"].price == 33000 and altMap["space lock"].note == "LIVE_SPACE" and altMap["space-lock"] == nil,
+            "17x-6d live 'Space Lock' must beat cached 'Space-Lock'")
+          -- Ordered 1..#bk restore ensures index 2 ('Pair Lock') deterministically beats index 3 ('Pair-Lock')
+          assert(altMap["pair lock"] ~= nil and altMap["pair lock"].price == 20000 and altMap["pair lock"].note == "FIRST_PAIR" and altMap["pair-lock"] == nil,
+            "17x-6d ordered 1..#bk restore must keep earlier 'Pair Lock' and skip duplicate 'Pair-Lock'")
+        `, "17x-6d Issue #11 realmless bidirectional AltRealmlessKey dedupe & ordered 1..#bk priority");
+
+        // 17x-6e: Hardening polish (#1466): real epoch guard (time()==0 & time()==nil w/ huge GetTime()), tampered non-native quickRide/driverLevel strip, tampered key vs rawName & own-realm name cleanup, blocked skip on save, and newest-first 1..#bk cap truncation
+        const L6e = createLuaState(`
+          MockState.time = 10
+          MockState.epoch = 1735500045
+        `);
+        runLua(L6e, `
+          local OS = OpenSummon
+          local H = OS.AdapterHost
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          local e0 = MockState.epoch
+          local K0 = "test warlock@eupve@H"
+          local err0 = #__OS_TEST_ERRORS
+
+          -- 1) time()==0 and time()==nil (even with huge GetTime()>=1e9) abort Save/Restore returning 0 without wiping valid alt buckets
+          local keepAlt = { savedAt = e0 - 100, faction = "H", ruleset = "EU-PvE", data = {} }
+          local validOwn = {
+            savedAt = e0, faction = "H", ruleset = "EU-PvE",
+            data = { native = { { key = "epok", name = "EpOk", rawName = "EpOk", dest = "Orgrimmar", price = 20000, state = "open", seats = 2, faction = "H", ts = e0 - 10 } } },
+          }
+          OS.db.stats.driverCache = { ["altkeep@eupve@H"] = keepAlt, [K0] = validOwn }
+          assert(H.ReportDriver("native", { name = "LiveEp", dest = "Orgrimmar", price = 20000, state = "open", faction = "H" }) == true)
+
+          MockState.epoch = 0
+          assert(H.SaveDriverCache() == 0, "17x-6e time()==0 must abort SaveDriverCache returning 0")
+          assert(OS.db.stats.driverCache["altkeep@eupve@H"] == keepAlt and OS.db.stats.driverCache[K0] == validOwn and validOwn.savedAt == e0,
+            "17x-6e time()==0 SaveDriverCache must not wipe alt buckets or overwrite savedAt")
+          H.ClearSightings()
+          assert(H.RestoreDriverCache() == 0 and H.GetSightingCount("native") == 0,
+            "17x-6e time()==0 must abort RestoreDriverCache returning 0")
+
+          MockState.epoch = nil
+          MockState.time = 2000000000
+          assert(H.ReportDriver("native", { name = "HugeGt", dest = "Orgrimmar", price = 20000, state = "open", faction = "H" }) == true)
+          assert(H.SaveDriverCache() == 0, "17x-6e time()==nil with huge GetTime() must abort SaveDriverCache returning 0")
+          assert(OS.db.stats.driverCache["altkeep@eupve@H"] == keepAlt and OS.db.stats.driverCache[K0] == validOwn and validOwn.savedAt == e0,
+            "17x-6e time()==nil with huge GetTime() must not wipe alt buckets or overwrite savedAt")
+          H.ClearSightings()
+          assert(H.RestoreDriverCache() == 0 and H.GetSightingCount("native") == 0,
+            "17x-6e time()==nil with huge GetTime() must abort RestoreDriverCache returning 0")
+
+          MockState.epoch = e0
+          MockState.time = 10
+          assert(H.RestoreDriverCache() == 1 and H.GetSightingCount("native") == 1,
+            "17x-6e once real epoch is valid again, untouched cache must restore cleanly")
+
+          -- 2) Native-only quickRide/driverLevel invariant & chat readOnly enforcement on tampered SV
+          H.ClearSightings()
+          OS.db.stats.driverCache = {
+            [K0] = {
+              savedAt = e0, faction = "H", ruleset = "EU-PvE",
+              data = {
+                wuber = { { key = "tampwub", name = "TampWub", rawName = "TampWub", dest = "Orgrimmar", price = 20000, state = "open", seats = 2, quickRide = true, driverLevel = 60, faction = "H", ts = e0 - 10 } },
+                wyft = { { key = "tampwyf", name = "TampWyf", rawName = "TampWyf", dest = "Orgrimmar", price = 20000, state = "open", seats = 2, quickRide = true, driverLevel = 60, faction = "H", ts = e0 - 10 } },
+                sumunion = { { key = "tampsu", name = "TampSu", rawName = "TampSu", dest = "Orgrimmar", price = 20000, state = "open", quickRide = true, driverLevel = 60, faction = "H", ts = e0 - 10 } },
+                chat = { { key = "tampchat", name = "TampChat", rawName = "TampChat", dest = "Orgrimmar", price = 20000, state = "open", readOnly = false, quickRide = true, driverLevel = 60, faction = "H", ts = e0 - 10 } },
+                native = {
+                  { key = "natlow", name = "NatLow", rawName = "NatLow", dest = "Orgrimmar", price = 20000, state = "open", seats = 2, quickRide = true, driverLevel = 15, faction = "H", ts = e0 - 10 },
+                  { key = "natro", name = "NatRo", rawName = "NatRo", dest = "Orgrimmar", price = 20000, state = "open", seats = 2, readOnly = true, quickRide = true, driverLevel = 60, faction = "H", ts = e0 - 10 },
+                  { key = "natok", name = "NatOk", rawName = "NatOk", dest = "Orgrimmar", price = 20000, state = "open", seats = 2, quickRide = true, driverLevel = 60, faction = "H", ts = e0 - 10 },
+                },
+              },
+            },
+          }
+          assert(H.RestoreDriverCache() == 7)
+          local inv = {}
+          for _, d in ipairs(H.GetDrivers("Orgrimmar")) do inv[d.key] = d end
+          for _, k in ipairs({ "tampwub", "tampwyf", "tampsu", "tampchat" }) do
+            assert(inv[k] and inv[k].quickRide == false and inv[k].driverLevel == 0,
+              "17x-6e tampered non-native " .. k .. " must strip quickRide=false & driverLevel=0")
+          end
+          assert(inv["tampchat"].readOnly == true, "17x-6e tampered chat readOnly=false must be forced true")
+          assert(inv["natlow"].quickRide == false and inv["natlow"].driverLevel == 15,
+            "17x-6e native driverLevel<20 must strip quickRide=false")
+          assert(inv["natro"].quickRide == false and inv["natro"].readOnly == true,
+            "17x-6e native readOnly=true must strip quickRide=false")
+          assert(inv["natok"].quickRide == true and inv["natok"].driverLevel == 60,
+            "17x-6e valid native QuickRide must keep quickRide=true & driverLevel=60")
+
+          -- 3) Tampered key vs rawName, own-realm name cleanup & sk0 self/blocklist guard
+          H.ClearSightings()
+          OS.Block.Add("BlockedSk", "driver", "spam")
+          OS.db.stats.driverCache = {
+            [K0] = {
+              savedAt = e0, faction = "H", ruleset = "EU-PvE",
+              data = {
+                native = {
+                  { key = "alice", name = "Bob-EU-PvE", rawName = "Bob-EU-PvE", dest = "Orgrimmar", price = 20000, state = "open", seats = 2, faction = "H", ts = e0 - 10 },
+                  { key = "blockedsk", name = "InnocentA", rawName = "InnocentA", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 - 10 },
+                  { key = "test warlock", name = "InnocentB", rawName = "InnocentB", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 - 10 },
+                },
+              },
+            },
+          }
+          assert(H.RestoreDriverCache() == 1 and H.GetSightingCount("native") == 1,
+            "17x-6e tampered sk0 self/blocked rows must be rejected while Bob-EU-PvE restores cleanly")
+          local bobList = H.GetDrivers("", true)
+          assert(#bobList == 1 and bobList[1].key == "bob" and bobList[1].name == "Bob" and bobList[1].rawName == "Bob-EU-PvE",
+            "17x-6e restored key must derive from rawName ('bob') and strip own realm from name ('Bob'), got key=" ..
+            tostring(bobList[1] and bobList[1].key) .. " name=" .. tostring(bobList[1] and bobList[1].name))
+
+          -- 4) Blocked drivers skipped on SAVE so they never consume the 150/adapter cap
+          H.ClearSightings()
+          OS.Block.Add("BlockedNewest", "driver", "spam")
+          assert(H.ReportDriver("native", { name = "BlockedNewest", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = 10 }) == true)
+          for i = 1, 150 do
+            local nm = string.format("Unblk%03d", i)
+            assert(H.ReportDriver("native", { name = nm, dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = 10 - i * 0.5 }) == true)
+          end
+          local svUnblk = H.SaveDriverCache()
+          assert(svUnblk == 150, "17x-6e SaveDriverCache must skip blocked driver and save all 150 unblocked drivers, got " .. tostring(svUnblk))
+          local savedNat = OS.db.stats.driverCache[K0].data.native
+          assert(#savedNat == 150 and savedNat[1].key == "unblk001" and savedNat[150].key == "unblk150",
+            "17x-6e saved native list must be newest-first Unblk001..Unblk150 without BlockedNewest")
+          for i = 1, #savedNat do
+            assert(savedNat[i].key ~= "blockednewest", "17x-6e blocked driver must never be written into driverCache")
+          end
+
+          -- 5) Deterministic newest-first 1..#bk restore truncation at cap 250
+          H.ClearSightings()
+          for i = 1, 248 do
+            assert(H.ReportDriver("native", { name = string.format("LiveSlot%03d", i), dest = "Kargath", price = 20000, state = "open", faction = "H" }) == true)
+          end
+          OS.db.stats.driverCache = {
+            [K0] = {
+              savedAt = e0, faction = "H", ruleset = "EU-PvE",
+              data = {
+                native = {
+                  { key = "ord1", name = "Ord1", rawName = "Ord1", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 - 5 },
+                  { key = "ord2", name = "Ord2", rawName = "Ord2", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 - 10 },
+                  { key = "ord3", name = "Ord3", rawName = "Ord3", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 - 15 },
+                  { key = "ord4", name = "Ord4", rawName = "Ord4", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 - 20 },
+                  { key = "ord5", name = "Ord5", rawName = "Ord5", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", ts = e0 - 25 },
+                },
+              },
+            },
+          }
+          assert(H.RestoreDriverCache() == 2 and H.GetSightingCount("native") == 250,
+            "17x-6e with 248 live rows, RestoreDriverCache must restore strictly 2 entries")
+          local ordMap = {}
+          for _, d in ipairs(H.GetDrivers("Orgrimmar")) do ordMap[d.key] = d end
+          assert(ordMap["ord1"] ~= nil and ordMap["ord2"] ~= nil and ordMap["ord3"] == nil and ordMap["ord4"] == nil and ordMap["ord5"] == nil,
+            "17x-6e 1..#bk restore truncation must strictly take Ord1 & Ord2 (newest-first) and drop Ord3..Ord5")
+          assert(#__OS_TEST_ERRORS == err0, "17x-6e polish checks must emit 0 swallowed errors")
+        `, "17x-6e Issue #11 polish: real epoch guard, non-native quickRide strip, tamper/blocked-save & 1..#bk order");
+
+        // 17x-6f: Multi-word/apostrophe realm normalization ("Living Flame" / "Nek'Rosh"), empty/"Unknown" realm bail, and one-shot PLAYER_LOGIN cold-login retry
+        const L6f = createLuaState(`
+          MockState.realm = "Living Flame"
+          MockState.time = 100
+          MockState.epoch = 1735500000
+        `);
+        runLua(L6f, `
+          local OS = OpenSummon
+          local H = OS.AdapterHost
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- "Living Flame" saves under "livingflame" and restores when normalized "LivingFlame" is reported
+          assert(H.ReportDriver("native", { name = "FlameLock", dest = "Orgrimmar", price = 20000, state = "open", seats = 2, faction = "H" }) == true)
+          assert(H.SaveDriverCache() == 1)
+          assert(OS.db.stats.driverCache["test warlock@livingflame@H"] ~= nil and OS.db.stats.driverCache["test warlock@living flame@H"] == nil,
+            "17x-6f 'Living Flame' must normalize to bucket key 'test warlock@livingflame@H'")
+          H.ClearSightings()
+          MockState.realm = "LivingFlame"
+          assert(H.RestoreDriverCache() == 1 and H.GetSightingCount("native") == 1,
+            "17x-6f 'LivingFlame' must restore cache saved under 'Living Flame'")
+
+          -- "Nek'Rosh" saves under "nekrosh" and restores under "NekRosh"
+          H.ClearSightings()
+          MockState.realm = "Nek'Rosh"
+          assert(H.ReportDriver("native", { name = "NekLock", dest = "Orgrimmar", price = 20000, state = "open", seats = 2, faction = "H" }) == true)
+          assert(H.SaveDriverCache() == 1)
+          assert(OS.db.stats.driverCache["test warlock@nekrosh@H"] ~= nil and OS.db.stats.driverCache["test warlock@nek'rosh@H"] == nil,
+            "17x-6f 'Nek\\'Rosh' must normalize to bucket key 'test warlock@nekrosh@H'")
+          H.ClearSightings()
+          MockState.realm = "NekRosh"
+          assert(H.RestoreDriverCache() == 1 and H.GetSightingCount("native") == 1,
+            "17x-6f 'NekRosh' must restore cache saved under 'Nek\\'Rosh'")
+
+          -- WoW Forever realmless server (realm == "") saves & restores under "<player>@@<faction>"
+          H.ClearSightings()
+          MockState.playerName = "Nine Spirits"
+          MockState.realm = ""
+          assert(H.ReportDriver("native", { name = "Order Taxiie", dest = "Orgrimmar", price = 20000, state = "open", seats = 2, faction = "H" }) == true)
+          assert(H.ReportDriver("native", { name = "Zaajechany Zygmunt", dest = "Orgrimmar", price = 20000, state = "open", seats = 1, faction = "H" }) == true)
+          assert(H.SaveDriverCache() == 2,
+            "17x-6f realmless WoW Forever (realm == '') must save both drivers")
+          assert(OS.db.stats.driverCache["nine spirits@@H"] ~= nil and OS.db.stats.driverCache["nine spirits@@H"].savedAt == 1735500000,
+            "17x-6f realmless WoW Forever must write bucket key 'nine spirits@@H'")
+          H.ClearSightings()
+          assert(H.RestoreDriverCache() == 2 and H.GetSightingCount("native") == 2 and #H.GetDrivers("Orgrimmar") == 2,
+            "17x-6f realmless WoW Forever must immediately restore both drivers")
+          MockState.playerName = "Test Warlock"
+
+          -- "Unknown" realm still bails cleanly on save & restore without wiping existing buckets
+          MockState.realm = "Unknown"
+          assert(H.SaveDriverCache() == 0 and H.RestoreDriverCache() == 0,
+            "17x-6f 'Unknown' realm must bail on SaveDriverCache & RestoreDriverCache")
+          assert(OS.db.stats.driverCache["test warlock@livingflame@H"] ~= nil and
+            OS.db.stats.driverCache["test warlock@nekrosh@H"] ~= nil and
+            OS.db.stats.driverCache["nine spirits@@H"] ~= nil,
+            "17x-6f 'Unknown' realm bail must leave existing buckets intact")
+        `, "17x-6f Issue #11 multi-word/apostrophe realm normalization, realmless WoW Forever & Unknown bail");
+
+        const L6g = createLuaState(`
+          MockState.playerName = ""
+          MockState.realm = ""
+          MockState.time = 10
+          MockState.epoch = 1735500045
+          OpenSummonDB = {
+            schemaVersion = 2,
+            stats = {
+              driverCache = {
+                ["test warlock@livingflame@H"] = {
+                  savedAt = 1735500000,
+                  faction = "H",
+                  ruleset = "",
+                  data = {
+                    native = {
+                      { key = "coldlock", name = "ColdLock", rawName = "ColdLock", dest = "Orgrimmar", price = 20000, state = "open", seats = 2, faction = "H", ts = 1735500000 },
+                    },
+                  },
+                },
+              },
+            },
+          }
+        `);
+        runLua(L6g, `
+          local OS = OpenSummon
+          local H = OS.AdapterHost
+
+          -- DB_READY runs before player/realm are populated -> 0 restored, arms one-shot PLAYER_LOGIN retry
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          assert(H.GetSightingCount("native") == 0, "17x-6g ADDON_LOADED with empty player/realm must defer restore")
+
+          -- By PLAYER_LOGIN player/realm are ready -> one-shot retry restores ColdLock with ts = 10 - 45 = -35
+          MockState.playerName = "Test Warlock"
+          MockState.realm = "Living Flame"
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(H.GetSightingCount("native") == 1, "17x-6g one-shot PLAYER_LOGIN retry must restore deferred cache")
+          local drvs = H.GetDrivers("Orgrimmar")
+          assert(#drvs == 1 and drvs[1].key == "coldlock" and drvs[1].ts == -35,
+            "17x-6g ColdLock restored via PLAYER_LOGIN retry mismatch: ts=" .. tostring(drvs[1] and drvs[1].ts))
+
+          -- Strictly one-shot: clearing sightings and firing PLAYER_LOGIN again must NOT re-restore
+          H.ClearSightings()
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(H.GetSightingCount("native") == 0, "17x-6g PLAYER_LOGIN retry must be strictly one-shot")
+        `, "17x-6g Issue #11 one-shot PLAYER_LOGIN cold-login retry after deferred DB_READY");
+
+        // 17x-6h: Player name ready at ADDON_LOADED while realm is temporarily "" on a realmed cold login -> arms one-shot PLAYER_LOGIN retry
+        const L6h = createLuaState(`
+          MockState.playerName = "Test Warlock"
+          MockState.realm = ""
+          MockState.time = 10
+          MockState.epoch = 1735500045
+          OpenSummonDB = {
+            schemaVersion = 2,
+            stats = {
+              driverCache = {
+                ["test warlock@livingflame@H"] = {
+                  savedAt = 1735500000,
+                  faction = "H",
+                  ruleset = "",
+                  data = {
+                    native = {
+                      { key = "coldlock", name = "ColdLock", rawName = "ColdLock", dest = "Orgrimmar", price = 20000, state = "open", seats = 2, faction = "H", ts = 1735500000 },
+                    },
+                  },
+                },
+              },
+            },
+          }
+        `);
+        runLua(L6h, `
+          local OS = OpenSummon
+          local H = OS.AdapterHost
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          assert(H.GetSightingCount("native") == 0, "17x-6h temporary empty realm must restore 0 and arm PLAYER_LOGIN retry")
+          MockState.realm = "Living Flame"
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(H.GetSightingCount("native") == 1, "17x-6h late realm at PLAYER_LOGIN must restore ColdLock once")
+          H.ClearSightings()
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(H.GetSightingCount("native") == 0, "17x-6h PLAYER_LOGIN retry must be strictly one-shot")
+        `, "17x-6h Issue #11 late-realm cold-login retry after realmless-safe DB_READY");
+
+        // 17x-7: Wuber/Wyft f[8] team clicker count (0->1, 1->2, 2->3, 3->3, Manual-seats rebroadcast, realmless AltRealmlessKey & alias dedupe), SendDecline mapping (pass-through / pause->closed / other->busy, Native raw), and inbound S~crew -> gift/Free (Wyft inheritance)
+        const L7a = createLuaState(`
+          MockState.channels["WyftRideH"] = 9
+          MockState.channelById[9] = "WyftRideH"
+        `);
+        runLua(L7a, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          local wuber = OS.AdapterHost.Get("wuber")
+          local wyft = OS.AdapterHost.Get("wyft")
+          local native = OS.AdapterHost.Get("native")
+          assert(wuber and wyft and native)
+
+          local function lastDField8(chanId)
+            local found = nil
+            for i = 1, #MockState.sentAddon do
+              local m = MockState.sentAddon[i]
+              if m.prefix == "WUBER" and m.chatType == "CHANNEL" and m.target == chanId and m.msg:sub(1, 4) == "D~1~" then
+                found = OS.Split(m.msg, "~")[10]
+              end
+            end
+            return found
+          end
+
+          -- 1) f[8]: 0 online in-group crew (even with Friends/Guild online or offline group crew) -> "1"
+          assert(OS.Driver.AddCrew("CrewAlpha") == true)
+          assert(OS.Driver.AddCrew("CrewBeta") == true)
+          assert(OS.Driver.AddCrew("CrewGamma") == true)
+          MockState.friends["crewalpha"] = { name = "CrewAlpha", connected = true }
+          MockState.inGuild = true
+          MockState.guildMembers = { { name = "CrewBeta", online = true } }
+          MockState.inGroup = false
+          MockState.groupMembers = {}
+          OS.Driver.SetSeatsMode("manual")
+          OS.ChannelOutbox.Reset()
+          MockState.sentAddon = {}
+          OS.Driver.Open("Orgrimmar", 20000, 3, "TeamF8")
+          assert(OS.Driver.GetShift().onlineCrew == 0, "17x-7 out-of-group Friends/Guild crew must NOT count in onlineCrew")
+          assert(lastDField8(8) == "1" and lastDField8(9) == "1",
+            "17x-7 0 online in-group crew must broadcast f[8]=='1' on both wuber & wyft, got w=" .. tostring(lastDField8(8)) .. " wy=" .. tostring(lastDField8(9)))
+
+          -- Offline group crew still -> "1"
+          MockState.inGroup = true
+          MockState.groupMembers = {
+            { unit = "party1", name = "CrewAlpha", connected = false },
+            { unit = "party2", name = "CrewBeta", connected = false },
+          }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.Driver.GetShift().onlineCrew == 0 and wuber.BuildBeaconFields(OS.Driver.GetShift())[8] == "1" and wyft.BuildBeaconFields(OS.Driver.GetShift())[8] == "1",
+            "17x-7 offline in-group crew must NOT count (f[8]=='1')")
+
+          -- 1 online in-group crew (+ 1 offline) -> "2", rebroadcasts in Manual seats mode on both wuber & wyft
+          OS.ChannelOutbox.Reset()
+          MockState.sentAddon = {}
+          MockState.groupMembers[1].connected = true
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.Driver.GetShift().onlineCrew == 1, "17x-7 1 online + 1 offline group crew must yield onlineCrew==1")
+          assert(lastDField8(8) == "2" and lastDField8(9) == "2",
+            "17x-7 Manual seats mode must rebroadcast f[8]=='2' on wuber & wyft, got w=" .. tostring(lastDField8(8)) .. " wy=" .. tostring(lastDField8(9)))
+
+          -- 2 online in-group crew -> "3"
+          OS.ChannelOutbox.Reset()
+          MockState.sentAddon = {}
+          MockState.groupMembers[2].connected = true
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.Driver.GetShift().onlineCrew == 2)
+          assert(lastDField8(8) == "3" and lastDField8(9) == "3",
+            "17x-7 2 online in-group crew must rebroadcast f[8]=='3' on wuber & wyft")
+
+          -- 3 online in-group crew -> onlineCrew==3, f[8] clamped to "3"
+          OS.ChannelOutbox.Reset()
+          MockState.sentAddon = {}
+          MockState.groupMembers[3] = { unit = "party3", name = "CrewGamma", connected = true }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.Driver.GetShift().onlineCrew == 3)
+          assert(lastDField8(8) == "3" and lastDField8(9) == "3",
+            "17x-7 3 online in-group crew must clamp f[8]=='3' on both wuber & wyft")
+
+          -- RemoveCrew & AddCrew in Manual seats mode trigger rebroadcast with updated f[8]
+          OS.Driver.RemoveCrew("CrewGamma")
+          OS.ChannelOutbox.Reset()
+          MockState.sentAddon = {}
+          assert(OS.Driver.RemoveCrew("CrewBeta") == true)
+          assert(OS.Driver.GetShift().onlineCrew == 1)
+          assert(lastDField8(8) == "2" and lastDField8(9) == "2",
+            "17x-7 RemoveCrew in Manual seats mode must rebroadcast f[8]=='2' on wuber & wyft")
+
+          OS.ChannelOutbox.Reset()
+          MockState.sentAddon = {}
+          assert(OS.Driver.AddCrew("CrewBeta") == true)
+          assert(OS.Driver.GetShift().onlineCrew == 2)
+          assert(lastDField8(8) == "3" and lastDField8(9) == "3",
+            "17x-7 AddCrew in Manual seats mode must rebroadcast f[8]=='3' on wuber & wyft")
+
+          OS.Driver.Close()
+          MockState.inGroup = false
+          MockState.groupMembers = {}
+
+          -- 2) SendDecline reason mapping on Wuber & Wyft vs Native raw pass-through
+          local passThrough = { "busy", "full", "closed", "blocked", "price", "helper", "crew", "hold", "group", "invite" }
+          local pauseMap = { "shards", "manual", "afk", "dead", "taxi", "instance", "combat", "encounter", "challenge", "pvp", "map", "lockdown", "paused" }
+          local busyMap = { "timeout", "declined", "no_quickride", "unknown_reason", "", nil }
+
+          local function assertDecline(ad, reason, expected)
+            MockState.sentAddon = {}
+            local ok = ad:SendDecline("RiderOne", "AbCdEf", reason)
+            assert(ok == true and #MockState.sentAddon == 1,
+              "17x-7 " .. ad.id .. " SendDecline(" .. tostring(reason) .. ") must send 1 whisper")
+            local expMsg = "N~1~AbCdEf~" .. expected
+            assert(MockState.sentAddon[1].chatType == "WHISPER" and MockState.sentAddon[1].msg == expMsg,
+              "17x-7 " .. ad.id .. " SendDecline(" .. tostring(reason) .. ") expected '" .. expMsg .. "', got '" .. tostring(MockState.sentAddon[1].msg) .. "'")
+          end
+
+          for _, ad in ipairs({ wuber, wyft }) do
+            for _, r in ipairs(passThrough) do
+              assertDecline(ad, r, r)
+            end
+            assertDecline(ad, "FULL", "full")
+            for _, r in ipairs(pauseMap) do
+              assertDecline(ad, r, "closed")
+            end
+            for i = 1, 6 do
+              assertDecline(ad, busyMap[i], "busy")
+            end
+          end
+
+          -- Native adapter preserves rich reasons untouched
+          for _, r in ipairs({ "shards", "timeout", "declined" }) do
+            assertDecline(native, r, r)
+          end
+
+          -- 3) Inbound S~1~<id>~crew maps to "gift" / 0c free & S~waiting stays "portal" on BOTH Wuber & Wyft
+          local rideEvents = {}
+          OS.On("RIDE_EVENT", function(ev) rideEvents[#rideEvents + 1] = ev end)
+
+          for _, spec in ipairs({
+            { aid = "wuber", drv = "WubGiftLock" },
+            { aid = "wyft", drv = "WyfGiftLock" },
+          }) do
+            OS.AdapterHost.ClearSightings()
+            assert(OS.AdapterHost.ReportDriver(spec.aid, {
+              name = spec.drv, rawName = spec.drv, dest = "Orgrimmar",
+              price = 50000, state = "open", seats = 3, queue = 0, faction = "H",
+            }) == true)
+            local list = OS.AdapterHost.GetDrivers("Orgrimmar")
+            assert(#list == 1 and OS.Rider.BookDriver(list[1]) == true)
+            local act = OS.Rider.active
+            assert(act ~= nil and act.adapterId == spec.aid and act.price == 50000 and act.gifted == false)
+
+            local function hasStage(aid, st)
+              for i = 1, #rideEvents do
+                if rideEvents[i].adapterId == aid and rideEvents[i].stage == st then return true end
+              end
+              return false
+            end
+
+            rideEvents = {}
+            OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "S~1~" .. act.id .. "~crew", "WHISPER", spec.drv)
+            assert(hasStage(spec.aid, "gift"),
+              "17x-7 " .. spec.aid .. " S~crew must emit stage=='gift'")
+            assert(OS.Rider.active.price == 0 and OS.Rider.active.gifted == true,
+              "17x-7 " .. spec.aid .. " S~crew must mark rider active free (price==0, gifted==true)")
+
+            rideEvents = {}
+            OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "S~1~" .. act.id .. "~waiting~" .. spec.drv, "WHISPER", spec.drv)
+            assert(hasStage(spec.aid, "portal"),
+              "17x-7 " .. spec.aid .. " S~waiting must still map to stage=='portal'")
+            OS.Rider.Cancel()
+          end
+        `, "17x-7a Wuber/Wyft f[8] team clicker count, SendDecline mapping & inbound S~crew->gift");
+
+        // 17x-7b: Realmless AltRealmlessKey crew matching, alias dedupe & self-exclusion in Driver.GetShift() & Wuber/Wyft CrwC fallback
+        const L7b = createLuaState(`
+          MockState.realm = "CamWoW"
+        `);
+        runLua(L7b, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          local wuber = OS.AdapterHost.Get("wuber")
+          local wyft = OS.AdapterHost.Get("wyft")
+
+          -- Alias pair ("Space Clicker" & "Space-Clicker") + self alias ("Test-Warlock") in crew with 1 matching online group member
+          OS.db.driver.crew = { "Space Clicker", "Space-Clicker", "Test-Warlock" }
+          MockState.inGroup = true
+          MockState.groupMembers = {
+            { unit = "party1", name = "Space-Clicker", connected = true },
+          }
+          OS.Driver.ScanRoster(true)
+          assert(OS.Driver.GetShift().onlineCrew == 1,
+            "17x-7b realmless AltRealmlessKey must match 'Space Clicker' to 'Space-Clicker', dedupe aliases & exclude self, got " .. tostring(OS.Driver.GetShift().onlineCrew))
+          -- Also test CrwC fallback (sh without onlineCrew field) on both wuber & wyft
+          assert(wuber.BuildBeaconFields({ dest = "Orgrimmar", price = 20000, state = "open" })[8] == "2" and
+            wyft.BuildBeaconFields({ dest = "Orgrimmar", price = 20000, state = "open" })[8] == "2",
+            "17x-7b CrwC fallback must yield f[8]=='2' without double-counting aliases")
+
+          -- Add a 2nd distinct online realmless crew member ("Second Clicker" matching "Second-Clicker") -> 2 online -> f[8]=="3"
+          OS.db.driver.crew = { "Space Clicker", "Space-Clicker", "Second Clicker" }
+          MockState.groupMembers[2] = { unit = "party2", name = "Second-Clicker", connected = true }
+          OS.Driver.ScanRoster(true)
+          assert(OS.Driver.GetShift().onlineCrew == 2)
+          assert(wuber.BuildBeaconFields({ dest = "Orgrimmar", price = 20000, state = "open" })[8] == "3" and
+            wyft.BuildBeaconFields({ dest = "Orgrimmar", price = 20000, state = "open" })[8] == "3",
+            "17x-7b 2 unique online realmless crew members must yield f[8]=='3' on wuber & wyft")
+        `, "17x-7b realmless AltRealmlessKey crew matching, alias dedupe & self exclusion");
+
+        // 17x-8 (Issue #16): SummonersUnion cross-ruleset filtering (silent OPENSUM T~1~aaaaaa probe pacing/cap/dedupe/0 l.tx, CHAT_MSG_SYSTEM & DRIVER_UNREACHABLE 30m suppression + AltRealmlessKey NoteOtherRuleset, WHISPER 1~S~req/1~S~ok recovery, TestMode/combat/restricted/named-realm-empty-ruleset probe skip)
+        const L8a = createLuaState(`
+          MockState.realm = ""
+        `);
+        runLua(L8a, `
+          local OS = OpenSummon
+          local H = OS.AdapterHost
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          local su = H.Get("sumunion")
+          local nat = H.Get("native")
+          assert(su and nat and OS.PlayerRealm() == "")
+          local sysFilter = MockState.chatFilters["CHAT_MSG_SYSTEM"][#MockState.chatFilters["CHAT_MSG_SYSTEM"]]
+          assert(type(sysFilter) == "function")
+
+          local function collectProbes()
+            local out = {}
+            for i = 1, #MockState.sentAddon do
+              local m = MockState.sentAddon[i]
+              if m.prefix == "OPENSUM" and m.msg == "T~1~aaaaaa" and m.chatType == "WHISPER" then
+                out[#out + 1] = m
+              end
+            end
+            return out
+          end
+          local function countSuTx()
+            local n = 0
+            for i = 1, #MockState.sentAddon do
+              if MockState.sentAddon[i].prefix == "SUMUNION" then n = n + 1 end
+            end
+            return n
+          end
+
+          -- 1) 1~S~on enqueues deferred silent OPENSUM T~1~aaaaaa probe (1s initial, 2s spacing, 0 l.tx, strict SUMUNION wire untouched)
+          local tx0 = su:Stats().tx
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Orgrimmar~Fast", "CHANNEL", "Riley Reap", "", 0, 6, "SummonersUnion")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Orgrimmar~Dup", "CHANNEL", "Riley Reap", "", 0, 6, "SummonersUnion") -- dedupe
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~20000~60~Orgrimmar~Two", "CHANNEL", "Second Lock", "", 0, 6, "SummonersUnion")
+          assert(H.GetSightingCount("sumunion") == 2, "17x-8 both SU drivers must register on 1~S~on")
+          assert(#collectProbes() == 0 and countSuTx() == 0, "17x-8 probes must be deferred (1s initial delay), not synchronous")
+
+          MockState.time = MockState.time + 1.0
+          OS.RunTickers()
+          local pr1 = collectProbes()
+          assert(#pr1 == 1 and pr1[1].target == "Riley Reap" and countSuTx() == 0,
+            "17x-8 1s tick must send exactly 1 OPENSUM T~1~aaaaaa probe for Riley Reap with 0 SUMUNION TX, got " .. #pr1)
+          assert(su:Stats().tx == tx0, "17x-8 silent OPENSUM probe must NOT increment SUMUNION l.tx")
+          assert(OS.IsSuppressedNotFound("Riley Reap") == true and OS.IsSuppressedNotFound("Riley-Reap") == true,
+            "17x-8 OS.SendAddonMsg WHISPER must suppress 'No player named' chat bounce for probe target")
+          assert(sysFilter(ChatFrame1, "CHAT_MSG_SYSTEM", "No player named 'Riley-Reap' is currently playing.") == true,
+            "17x-8 CHAT_MSG_SYSTEM filter must hide bounce for hyphenated Riley-Reap")
+
+          -- Native adapter treats inbound T~1~aaaaaa WHISPER as clean no-op with 0 drops
+          local natDrop0 = nat:Stats().dropped
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "T~1~aaaaaa", "WHISPER", "Riley Reap")
+          assert(nat:Stats().dropped == natDrop0, "17x-8 Native must treat T~1~aaaaaa as 0-drop no-op")
+
+          -- 2s spacing before 2nd probe
+          MockState.time = MockState.time + 1.0
+          OS.RunTickers()
+          assert(#collectProbes() == 1, "17x-8 2nd probe must wait full 2s spacing")
+          MockState.time = MockState.time + 1.1
+          OS.RunTickers()
+          local pr2 = collectProbes()
+          assert(#pr2 == 2 and pr2[2].target == "Second Lock" and countSuTx() == 0,
+            "17x-8 2nd probe must drain for Second Lock at +2s with 0 SUMUNION TX, got n=" .. #pr2 .. " t=" .. tostring(pr2[2] and pr2[2].target))
+          assert(su:Stats().tx == tx0, "17x-8 SUMUNION l.tx must remain unchanged after probes")
+
+          -- Booking via SendRequest right after 1~S~on skips redundant OPENSUM:T~1~aaaaaa probe (#1507)
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Orgrimmar~Booked", "CHANNEL", "Booked Su", "", 0, 6, "SummonersUnion")
+          assert(su:SendRequest("Booked Su", { id = "SuBk01", dest = "Orgrimmar", price = 15000 }) == true)
+          MockState.time = MockState.time + 5
+          OS.RunTickers()
+          for i = 1, #MockState.sentAddon do
+            assert(not (MockState.sentAddon[i].prefix == "OPENSUM" and MockState.sentAddon[i].msg == "T~1~aaaaaa" and MockState.sentAddon[i].target == "Booked Su"),
+              "17x-8 SendRequest must skip redundant OPENSUM:T~1~aaaaaa probe for already-booked driver")
+          end
+          su.CancelPendingReq("Booked Su")
+          H.RemoveDriver("sumunion", "Booked Su")
+
+          -- 2) CHAT_MSG_SYSTEM "No player named" removes driver, clears aF/W, suppresses 1~S~on for 30m & marks OS.IsOtherRuleset across adapters (incl. hyphen/space AltRealmlessKey)
+          assert(su:SendRequest("Riley Reap", { id = "SuReq1", dest = "Orgrimmar", price = 15000 }) == true)
+          local okCdPre, errCdPre = su:SendRequest("Riley Reap", { id = "SuReq1b", dest = "Orgrimmar", price = 15000 })
+          assert(okCdPre == false and errCdPre == "cooldown", "17x-8 aF cooldown must be active before bounce")
+
+          OS.FireWowEvent("CHAT_MSG_SYSTEM", "No player named 'Riley-Reap' is currently playing.")
+          assert(H.GetSightingCount("sumunion") == 1, "17x-8 CHAT_MSG_SYSTEM bounce must remove Riley Reap from sumunion")
+          assert(OS.IsOtherRuleset("Riley Reap") == true and OS.IsOtherRuleset("Riley-Reap") == true,
+            "17x-8 onMiss must mark OS.IsOtherRuleset for both space and hyphen AltRealmlessKey forms")
+          assert(H.ReportDriver("native", { name = "Riley-Reap", dest = "Orgrimmar", price = 20000, state = "open", faction = "H" }) == false and
+            H.ReportDriver("wuber", { name = "Riley Reap", dest = "Orgrimmar", price = 20000, state = "open", faction = "H" }) == false,
+            "17x-8 cross-adapter ReportDriver must reject other-ruleset Riley Reap / Riley-Reap")
+
+          -- aF cooldown cleared by onMiss (a fresh SendRequest is no longer blocked by "cooldown")
+          local okAfterMiss, errAfterMiss = su:SendRequest("Riley Reap", { id = "SuReqAfter", dest = "Orgrimmar", price = 15000 })
+          assert(okAfterMiss == true and errAfterMiss ~= "cooldown", "17x-8 onMiss must clear aF cooldown for target")
+          su.CancelPendingReq("Riley Reap")
+
+          -- 1~S~on stays suppressed past 600s OtherRuleset TTL until full 1800s (30m) uo TTL expires
+          local function hasOrgDriver(k)
+            for _, d in ipairs(H.GetDrivers("Orgrimmar")) do
+              if d.key == k then return true end
+            end
+            return false
+          end
+          MockState.time = MockState.time + 601
+          assert(OS.IsOtherRuleset("Riley Reap") == false and OS.IsOtherRuleset("Riley-Reap") == false,
+            "17x-8 OS.IsOtherRuleset 600s TTL must remain intact")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Orgrimmar~StillBlocked", "CHANNEL", "Riley Reap", "", 0, 6, "SummonersUnion")
+          assert(not hasOrgDriver("riley reap"), "17x-8 uo must still suppress Riley Reap 1~S~on at +601s (<1800s)")
+          MockState.time = MockState.time + 1205
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Orgrimmar~Unblocked", "CHANNEL", "Riley Reap", "", 0, 6, "SummonersUnion")
+          assert(hasOrgDriver("riley reap"), "17x-8 Riley Reap 1~S~on must be accepted again after 1800s uo TTL")
+
+          -- 3) DRIVER_UNREACHABLE triggers onMiss & inbound WHISPER 1~S~req / 1~S~ok clears suppression & OS.ClearOtherRuleset
+          su.ClearPending()
+          MockState.time = MockState.time + 10
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Orgrimmar~RecReq", "CHANNEL", "Recover Req", "", 0, 6, "SummonersUnion")
+          assert(su:SendRequest("Recover Req", { id = "SuRec1", dest = "Orgrimmar", price = 15000 }) == true)
+          OS.Emit("DRIVER_UNREACHABLE", "Recover-Req")
+          assert(OS.IsOtherRuleset("Recover Req") == true and OS.IsOtherRuleset("Recover-Req") == true,
+            "17x-8 DRIVER_UNREACHABLE must mark OS.IsOtherRuleset across space/hyphen forms")
+          local okUnr, errUnr = su:SendRequest("Recover Req", { id = "SuRec1b", dest = "Orgrimmar", price = 15000 })
+          assert(okUnr == true and errUnr ~= "cooldown", "17x-8 DRIVER_UNREACHABLE must clear aF")
+          su.CancelPendingReq("Recover Req")
+
+          -- Inbound WHISPER 1~S~req clears uo + OS.ClearOtherRuleset (both forms)
+          su.ClearPending()
+          MockState.time = MockState.time + 10
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~req~Orgrimmar", "WHISPER", "Recover-Req")
+          assert(OS.IsOtherRuleset("Recover Req") == false and OS.IsOtherRuleset("Recover-Req") == false,
+            "17x-8 inbound WHISPER 1~S~req must clear OS.IsOtherRuleset for both forms")
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Orgrimmar~Back", "CHANNEL", "Recover Req", "", 0, 6, "SummonersUnion")
+          assert(hasOrgDriver("recover req"), "17x-8 after 1~S~req recovery, 1~S~on must register immediately")
+          MockState.time = MockState.time + 5
+          OS.RunTickers()
+          assert(#collectProbes() == 0, "17x-8 1~S~req marks pr so driver is not redundantly re-probed")
+
+          -- Inbound WHISPER 1~S~ok also clears uo + OS.ClearOtherRuleset
+          MockState.time = MockState.time + 10
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Orgrimmar~RecOk", "CHANNEL", "Recover Ok", "", 0, 6, "SummonersUnion")
+          OS.Emit("DRIVER_UNREACHABLE", "Recover-Ok")
+          assert(OS.IsOtherRuleset("Recover Ok") == true)
+          MockState.time = MockState.time + 10
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~ok", "WHISPER", "Recover-Ok")
+          assert(OS.IsOtherRuleset("Recover Ok") == false and OS.IsOtherRuleset("Recover-Ok") == false,
+            "17x-8 inbound WHISPER 1~S~ok must clear OS.IsOtherRuleset for both forms")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Orgrimmar~BackOk", "CHANNEL", "Recover Ok", "", 0, 6, "SummonersUnion")
+          assert(hasOrgDriver("recover ok"), "17x-8 after 1~S~ok recovery, 1~S~on must register immediately")
+
+          -- 4) Probe queue cap 20 (25 drivers -> at most 20 probes sent)
+          su.ClearPending()
+          H.ClearSightings()
+          MockState.time = MockState.time + 2000
+          MockState.sentAddon = {}
+          for i = 1, 25 do
+            OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Orgrimmar~Cap", "CHANNEL", "CapSu" .. i, "", 0, 6, "SummonersUnion")
+          end
+          assert(H.GetSightingCount("sumunion") == 25)
+          local probesSent = 0
+          for _ = 1, 26 do
+            MockState.time = MockState.time + 2.5
+            OS.RunTickers()
+          end
+          for i = 1, #MockState.sentAddon do
+            if MockState.sentAddon[i].prefix == "OPENSUM" and MockState.sentAddon[i].msg == "T~1~aaaaaa" then
+              probesSent = probesSent + 1
+            end
+          end
+          assert(probesSent == 20, "17x-8 probe queue must cap at 20 probes, got " .. probesSent)
+
+          -- 5) Combat, restricted state & Test Mode skip probing cleanly
+          su.ClearPending()
+          MockState.sentAddon = {}
+          MockState.combat = true
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Orgrimmar~Cbt", "CHANNEL", "CombatSu", "", 0, 6, "SummonersUnion")
+          MockState.time = MockState.time + 5
+          OS.RunTickers()
+          assert(#collectProbes() == 0, "17x-8 combat must skip SU cross-ruleset probing")
+          MockState.combat = false
+
+          MockState.restricted[Enum.AddOnRestrictionType.Encounter] = true
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Orgrimmar~Res", "CHANNEL", "RestrictSu", "", 0, 6, "SummonersUnion")
+          MockState.time = MockState.time + 5
+          OS.RunTickers()
+          assert(#collectProbes() == 0, "17x-8 restricted state must skip SU cross-ruleset probing")
+          MockState.restricted[Enum.AddOnRestrictionType.Encounter] = nil
+
+          OS.TestMode.SetEnabled(true)
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Orgrimmar~Tm", "CHANNEL", "TestModeSu", "", 0, 6, "SummonersUnion")
+          MockState.time = MockState.time + 5
+          OS.RunTickers()
+          assert(#collectProbes() == 0, "17x-8 Test Mode must skip SU cross-ruleset probing")
+          OS.TestMode.SetEnabled(false)
+        `, "17x-8a Issue #16 SU cross-ruleset probe pacing/cap/dedupe, bounce/DRIVER_UNREACHABLE 30m suppression, WHISPER recovery & combat/TestMode skip");
+
+        // 17x-8b: Named realm with empty ruleset skips probing; named realm with known ruleset probes cleanly
+        const L8b = createLuaState(`
+          MockState.realm = "Firemaw"
+        `);
+        runLua(L8b, `
+          local OS = OpenSummon
+          local H = OS.AdapterHost
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          local function collectProbes()
+            local out = {}
+            for i = 1, #MockState.sentAddon do
+              local m = MockState.sentAddon[i]
+              if m.prefix == "OPENSUM" and m.msg == "T~1~aaaaaa" and m.chatType == "WHISPER" then
+                out[#out + 1] = m
+              end
+            end
+            return out
+          end
+
+          assert(OS.PlayerRealm() == "Firemaw" and OS.DetectRuleset() == "",
+            "17x-8b Firemaw must have non-empty realm and empty DetectRuleset()")
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Orgrimmar~Named", "CHANNEL", "NamedLock", "", 0, 6, "SummonersUnion")
+          assert(H.GetSightingCount("sumunion") == 1, "17x-8b driver must still register on named realm")
+          MockState.time = MockState.time + 5
+          OS.RunTickers()
+          assert(#collectProbes() == 0, "17x-8b named realm with empty DetectRuleset() must skip probing")
+
+          -- With known ruleset (EU-PvE), probing activates cleanly
+          OS.db.driver.ruleset = "EU-PvE"
+          assert(OS.DetectRuleset() == "EU-PvE")
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~on~15000~60~Orgrimmar~Ruleset", "CHANNEL", "RulesetLock", "", 0, 6, "SummonersUnion")
+          MockState.time = MockState.time + 1.5
+          OS.RunTickers()
+          local rsPr = collectProbes()
+          assert(#rsPr == 1 and rsPr[1].target == "RulesetLock",
+            "17x-8b named realm with non-empty DetectRuleset() must enqueue & send probe")
+        `, "17x-8b Issue #16 named-realm empty-ruleset probe skip vs known-ruleset probe");
       });
 
       if (subErrs.length > 0) {
