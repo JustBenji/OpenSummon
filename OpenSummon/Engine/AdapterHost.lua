@@ -13,6 +13,7 @@ return(c and not B(v)and v)and true or false
 end
 local function Q(c,a,d)return c and a and(d==nil or d=="test_mode"or(b(d)=="number"and d>0))end
 local f,l,d,h={},{},{},{}
+local stale,STALE_TTL={},1800
 local ad,ak,ag,an,z,ai,W,U=180,660,720,120,20,60,10,2
 local ah={native=4,wuber=3,wyft=2,sumunion=1}
 local function v(a)return ah[a]or 0 end
@@ -39,6 +40,7 @@ if not b or k==""then return false end
 local e,c=OS.AltRealmlessKey(k),false
 if b[k]~=nil then b[k]=nil;h[a]=j(0,(h[a]or 1)-1);c=true end
 if e and b[e]~=nil then b[e]=nil;h[a]=j(0,(h[a]or 1)-1);c=true end
+local sb=stale[a];if sb then sb[k]=nil;if e then sb[e]=nil end end
 if c then m();q()end
 return c
 end
@@ -152,6 +154,7 @@ if b then g[b]=nil;a=a-1 end
 end
 h[e.id]=a+1
 end
+local sb=stale[e.id];if sb then sb[f]=nil;if E then sb[E]=nil end end
 g[f]={
 adapterId=e.id,key=f,name=R,rawName=l,dest=r,destKey=N,destWire=K,
 mapID=D,x=y,y=z,price=O,state=n,seats=P,queue=Q,faction=A,
@@ -170,7 +173,14 @@ local e,b=OS.Now(),false
 N=e
 for a,d in i(d)do
 local g=F(a,f[a])
-for k,s in i(d)do if e-c(s.ts,0)>g then d[k]=nil;h[a]=j(0,(h[a]or 1)-1);b=true end end
+for k,s in i(d)do if e-c(s.ts,0)>g then
+local sb=stale[a];if not sb then sb={};stale[a]=sb end
+local cpy={};for fk,fv in i(s)do cpy[fk]=fv end
+cpy.staleSince=e;sb[k]=cpy
+local n=0;for _ in i(sb)do n=n+1 end
+if n>af then local ob,oa;for sk,sv in i(sb)do if not oa or sv.staleSince<oa then oa,ob=sv.staleSince,sk end end
+if ob then sb[ob]=nil end end
+d[k]=nil;h[a]=j(0,(h[a]or 1)-1);b=true end end
 end
 if b then m()end
 E=false
@@ -180,10 +190,10 @@ local function P(a)if not E and((a-N)>=U or a<N)then Host.Prune(true)end end
 function Host.ClearAdapterSightings(a)
 a=b(a)=="string"and a:lower()or nil
 local e=a and d[a]or nil;if not e then return false end
-local c=next(e)~=nil;d[a],h[a]={},0
+local c=next(e)~=nil;d[a],h[a],stale[a]={},0,{}
 if c then m();q()end;return c
 end
-function Host.ClearSightings()for a in i(d)do d[a],h[a]={},0 end;m();q()end
+function Host.ClearSightings()for a in i(d)do d[a],h[a],stale[a]={},0,{}end;m();q()end
 function Host.GetSightingCount(a)
 local c=b(a)=="string"and(d[a]or d[a:lower()])or nil;if not c then return 0 end
 local e,n=OS.PlayerFaction(),0
@@ -294,6 +304,33 @@ local l=OS.FairSort.Sort(e,m)
 local d={version=r,faction=f,hour=h,nextLetDownExp=ac(m.letDown,i),list=l}
 if g then O=d else d.wanted,d.incHidden=b,c;K=d end
 return l
+end
+function Host.GetStaleDrivers(o)
+local bs=p(o,"")
+local fa=OS.PlayerFaction()
+local _,j="",""
+if bs~=""then _,j=OS.Places.Normalize(bs)end
+local e=OS.Now()
+local best={}
+for aId,sb in i(stale)do
+if Host.IsEnabled(aId)then
+for k,s in i(sb)do
+if e-c(s.staleSince,0)>STALE_TTL then sb[k]=nil
+elseif s.faction==fa and not u(k)and(bs==""or(j~=""and s.destKey==j)or OS.Places.GoesTo(s.dest,bs))then
+local ek=OS.AltRealmlessKey(k)
+local cur=best[k]or(ek and best[ek])
+if not cur or s.staleSince>cur.staleSince then
+local cp={};for fk,fv in i(s)do cp[fk]=fv end
+cp.isStale=true;cp.age=e-s.staleSince
+best[k]=cp;if ek then best[ek]=cp end
+end
+end
+end
+end
+end
+local out,done={},{}
+for _,v in i(best)do if not done[v]then done[v]=true;out[#out+1]=v end end
+return out
 end
 function Host.BroadcastShift(d)
 if OS.IsTestMode()then return 0 end

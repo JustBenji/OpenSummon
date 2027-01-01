@@ -3,6 +3,13 @@ local WMP={pins={}}
 OS.WorldMapPins=WMP
 local floor,min,max,log,pcall,type=math.floor,math.min,math.max,math.log,pcall,type
 local Num,_f,Str,_b,_e=OS.Num,OS.OptNum,OS.Str,OS.IsSecret,OS.FormatMoney
+local function _age(s)
+s=floor(Num(s,0))
+if s<60 then return s.."s"end
+local mn=floor(s/60)
+if mn<60 then return mn.."m"end
+return floor(mn/60).."h"
+end
 local _D,_u="Interface\\Cooldown\\star4",{0.984,0.749,0.141,0.30}
 local _m,_E,_v=0.025,0.2,64
 local CT,TP,BT,TL,TR,BG,AW,OV="CENTER","TOP","BOTTOM","TOPLEFT","TOPRIGHT","BACKGROUND","ARTWORK","OVERLAY"
@@ -136,6 +143,12 @@ OS.EnsureDB()
 if not _on()then return{}end
 local om=(omArg==nil)and _j()or(omArg or nil)
 local drivers=OS.AdapterHost.GetDrivers("",false)
+if OS.AdapterHost.GetStaleDrivers then
+local liveKeys={}
+for i=1,#drivers do liveKeys[drivers[i].key]=true end
+local sd=OS.AdapterHost.GetStaleDrivers("")
+for i=1,#sd do if not liveKeys[sd[i].key]then drivers[#drivers+1]=sd[i]end end
+end
 local clusters,dSq={},_m*_m
 for i=1,#drivers do
 local d=drivers[i]
@@ -150,13 +163,17 @@ if not m then
 if#clusters<_v then
 local dStr=Str(d.dest,"")
 local dKey=(d.destKey and d.destKey~="")and d.destKey or select(2,OS.Places.Normalize(dStr))
-m={x=px,y=py,dest=dStr,destKey=dKey,minPrice=0,_hasS=false,_sOpen=false,_cOpen=false,_sMin=0,_cMin=0,_anyMin=0,count=0,hasQuickRide=false,hasOpen=false,drivers={}}
+m={x=px,y=py,dest=dStr,destKey=dKey,minPrice=0,_hasS=false,_sOpen=false,_cOpen=false,_sMin=0,_cMin=0,_anyMin=0,count=0,hasQuickRide=false,hasOpen=false,drivers={},_staleCount=0,staleAge=0}
 clusters[#clusters+1]=m
 end
 end
 if m then
 m.count=m.count+1
 m.drivers[#m.drivers+1]=d
+if d.isStale then
+m._staleCount=m._staleCount+1
+if Num(d.age,0)>m.staleAge then m.staleAge=Num(d.age,0)end
+else
 local dOpen,dp=(d.state=="open"and _r(d)),floor(Num(d.price,0))
 if dp>0 and(m._anyMin==0 or dp<m._anyMin)then m._anyMin=dp end
 if not d.readOnly then
@@ -170,6 +187,7 @@ elseif dOpen then
 m._cOpen=true
 if dp>0 and(m._cMin==0 or dp<m._cMin)then m._cMin=dp end
 end
+end
 if m.dest==""and d.dest then
 m.dest=Str(d.dest,"")
 m.destKey=(d.destKey and d.destKey~="")and d.destKey or select(2,OS.Places.Normalize(m.dest))
@@ -182,7 +200,8 @@ local c=clusters[i]
 if c._hasS then c.hasOpen=c._sOpen else c.hasOpen=c._cOpen end
 local omMin=c._hasS and c._sMin or c._cMin
 c.minPrice=(omMin>0)and omMin or c._anyMin
-c._hasS,c._sOpen,c._cOpen,c._sMin,c._cMin,c._anyMin=nil
+c.allStale=(c._staleCount>0 and c._staleCount==c.count)
+c._hasS,c._sOpen,c._cOpen,c._sMin,c._cMin,c._anyMin,c._staleCount=nil
 end
 return clusters
 end
@@ -346,10 +365,10 @@ end
 local top,busy=nil,nil
 for i=1,#(c.drivers or{})do
 local d=c.drivers[i];local sOk=_r(d)
-if d.state=="open"and not d.readOnly and sOk then top=d;break end
-if not busy and(d.state=="busy"or(d.state=="open"and not sOk))and not d.readOnly then busy=d end
+if d.state=="open"and not d.readOnly and not d.isStale and sOk then top=d;break end
+if not busy and(d.state=="busy"or(d.state=="open"and not sOk))and not d.readOnly and not d.isStale then busy=d end
 end
-top=top or busy or(c.drivers and c.drivers[1])or nil
+top=top or busy or((c.drivers and c.drivers[1]and not c.drivers[1].isStale)and c.drivers[1])or nil
 return{
 isQuick=false,dest=(raw~=""and raw)or(norm~=""and norm)or(top and Str(top.dest,""))or"Summon",
 destKey=dk,price=(top and Num(top.price,0))or c.minPrice or 0,driver=top,count=c.count or 1,
@@ -650,11 +669,18 @@ local offer=_ro(c,qrByKey)
 pin.cluster,pin._offer,pin._lastCx,pin._lastCy=c,offer,c.x,c.y
 _pp(pin,canvas,c,w,h,pinScale,level,md,st)
 local isQr=offer.isQuick
+local pLbl,pTxt
+if c.allStale then
+pLbl="·".._age(c.staleAge)
+pTxt="|cff64748b"..pLbl.."|r"
+else
 local pFmt=_e(offer.price,isQr and"Free"or nil)
-local pLbl=(not isQr and c.count>1)and("~"..pFmt)or pFmt
-local pTxt=(isQr and"|cfffbbf24"or(c.hasOpen and"|cfffef08a"or"|cff94a3b8"))..pLbl.."|r"
+pLbl=(not isQr and c.count>1)and("~"..pFmt)or pFmt
+pTxt=(isQr and"|cfffbbf24"or(c.hasOpen and"|cfffef08a"or"|cff94a3b8"))..pLbl.."|r"
+end
 if pin._lastPriceTxt~=pTxt then pin._lastPriceTxt=pTxt;pin.priceText:SetText(pTxt)end
 pin._ll=#pLbl;_pw(pin,md,#pLbl)
+if pin.SetAlpha then pin:SetAlpha(c.allStale and 0.55 or 1)end
 local ht=pin._hoverT or 0
 if ht>0 then pin._lastGlowMode=nil;_tp(pin,ht)
 else
