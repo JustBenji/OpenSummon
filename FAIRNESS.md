@@ -61,5 +61,5 @@ Navigation uses 5 top-level tabs (`Ride` | `Drive` | `Networks` | `Blocklist (N)
 - Any hardcoded VIP/author name appears in `OpenSummon/`.
 - Any banned priority function name appears in `OpenSummon/`.
 - Any unsafe automatic trade or macro-bypass API (`AcceptTrade`, `SetTradeMoney`, `PickupTradeMoney`, `AddTradeMoney`, `RunMacroText`, etc.) appears in `OpenSummon/`.
-- `Adapters/SummonersUnion.lua` references `SummonersUnionDB`, `KeepUnionChannelLast`, `SwapChatChannelsByChannelIndex`, or sends `1~Q~`.
+- Any addon file references `SummonersUnionDB` or `KeepUnionChannelLast`, sends `1~Q~`, or calls `SwapChatChannelsByChannelIndex` outside `Core/Init.lua` (`Adapters/SummonersUnion.lua` still never calls `SwapChatChannelsByChannelIndex` or `KeepUnionChannelLast`, while centralized `Core/Init.lua` `OS.PushAddonChannelsBehindServer()` keeps OpenSummons network channels behind WoW server channels and skips `"SummonersUnion"` whenever `TheSummonersUnion` is loaded).
 - A driver with a higher price or a forged VIP flag ever outranks a cheaper driver with the same availability and no local favorite flag.

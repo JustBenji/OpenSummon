@@ -50,6 +50,10 @@ function createLuaState(initOverridesLua = "") {
       mapX = 0.452,
       mapY = 0.638,
       shards = 10,
+      resting = false,
+      liminalScrolls = 0,
+      liminalScrollCdStart = 0,
+      liminalScrollCdDur = 0,
       dead = false,
       combat = false,
       affectingCombat = nil,
@@ -250,6 +254,7 @@ function createLuaState(initOverridesLua = "") {
     function UnitIsAFK(u) return MockState.afk end
     function IsInInstance() return MockState.inInstance, MockState.instanceType end
     function IsMounted() return MockState.mounted end
+    function IsResting() return MockState.resting end
     function IsInGroup() return MockState.inGroup end
     function IsInRaid() return MockState.inRaid end
     function GetNumGroupMembers()
@@ -268,7 +273,15 @@ function createLuaState(initOverridesLua = "") {
     function GetRealmName() return MockState.realm end
     function GetRealZoneText() return MockState.zone end
     function GetSubZoneText() return MockState.subZone end
-    function GetItemCount(id) if id == 6265 then return MockState.shards end return 0 end
+    function GetItemCount(id)
+      if id == 6265 then return MockState.shards end
+      if id == 213548 then return MockState.liminalScrolls end
+      return 0
+    end
+    function GetItemCooldown(id)
+      if id == 213548 then return MockState.liminalScrollCdStart, MockState.liminalScrollCdDur, 1 end
+      return 0, 0, 1
+    end
     function InCombatLockdown() return MockState.combat end
     function UnitAffectingCombat(u)
       if u == "player" then
@@ -331,7 +344,22 @@ function createLuaState(initOverridesLua = "") {
     end
 
     C_Item = {
-      GetItemCount = function(id) if id == 6265 then return MockState.shards end return 0 end
+      GetItemCount = function(id)
+        if id == 6265 then return MockState.shards end
+        if id == 213548 then return MockState.liminalScrolls end
+        return 0
+      end,
+      GetItemCooldown = function(id)
+        if id == 213548 then return MockState.liminalScrollCdStart, MockState.liminalScrollCdDur, 1 end
+        return 0, 0, 1
+      end,
+    }
+
+    C_Container = {
+      GetItemCooldown = function(id)
+        if id == 213548 then return MockState.liminalScrollCdStart, MockState.liminalScrollCdDur, 1 end
+        return 0, 0, 1
+      end,
     }
 
     C_Spell = {
@@ -1725,6 +1753,11 @@ const suites = [
         MockState.inGroup = true
         MockState.groupMembers = { { unit = "party1", name = "Driver Lock", connected = true } }
       `, "Rider accept crew invite");
+      runLua(driverL, `
+        MockState.inGroup = true
+        MockState.groupMembers = { { unit = "party1", name = "Eager Rider", connected = true } }
+        OpenSummon.FireWowEvent("GROUP_ROSTER_UPDATE")
+      `, "Driver sees rider in group");
 
       // 3. Driver clicks CastButton -> spellcast start + channel start (portal) -> Rider accepts summon (Y)
       runLua(driverL, `
@@ -3459,7 +3492,7 @@ const suites = [
         OS.FireWowEvent("GROUP_ROSTER_UPDATE")
         OS.FireWowEvent("CONFIRM_SUMMON")
         assert(rh.stepBar.currentStep == 3 and rh.actionBtn._osAttention == true, "Summon popup must advance to step 3 and enable attention cue")
-        rh.actionBtn._scripts["OnClick"](rh.actionBtn)
+        rh.actionBtn._scripts["PostClick"](rh.actionBtn, "LeftButton", false)
         MockState.zone = "Orgrimmar"
         OS.FireWowEvent("ZONE_CHANGED_NEW_AREA")
         assert(rh.stepBar.currentStep == 4 and not rh.cancelBtn:IsShown(), "Arrival must advance to step 4 and hide cancel X")
@@ -3468,7 +3501,7 @@ const suites = [
         MockState.playerTradeMoney = 50000
         OS.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
         assert(rh.stepBar.currentStep == 5 and not rh.stepBar.trackTip:IsShown(), "Paid ride must reach step 5 and hide trackTip")
-        rh.actionBtn._scripts["OnClick"](rh.actionBtn)
+        rh.actionBtn._scripts["PostClick"](rh.actionBtn, "LeftButton", false)
         assert(OS.Rider.active == nil and not rh:IsShown() and rh.actionBtn._osAttention == false, "Clicking Finish on RiderHud must clear ride, attention & hide HUD")
 
         -- 9. Native Classic WoW Choice cards & Ride/QuickBook scrollbars
@@ -3972,7 +4005,7 @@ const suites = [
         OS.MainWindow.Create()
 
         -- 1. Version bump & default ruleset == ""
-        assert(OS.VERSION == "0.4.6", "v0.4.6 OS.VERSION must be 0.4.6, got " .. tostring(OS.VERSION))
+        assert(OS.VERSION == "0.5.0", "v0.5.0 OS.VERSION must be 0.5.0, got " .. tostring(OS.VERSION))
         assert(OS.DEFAULTS.driver.ruleset == "", "OS.DEFAULTS.driver.ruleset must default to empty string, got " .. tostring(OS.DEFAULTS.driver.ruleset))
 
         -- 2. ERR_DECLINE_GROUP_S sends N~declined and removes queue entry
@@ -5179,7 +5212,8 @@ const suites = [
         local np = OS.MainWindow.panels.networks
         assert(#np.rows == 8, "MAX_NET_ROWS must be 8, got " .. #np.rows)
         OS.MainWindow.ShowTab("networks")
-        for i = 1, 8 do assert(np.rows[i]:IsShown(), "Network row #" .. i .. " must render") end
+        for i = 1, 7 do assert(np.rows[i]:IsShown(), "Network row #" .. i .. " must render") end
+        assert(not np.rows[8]:IsShown(), "Network row #8 must stay hidden after removing MUBER Forever")
         assert(np.rows[3].title:GetText():find("Wyft Bridge", 1, true), "Row 3 must render Wyft Bridge")
         assert(np.rows[4].title:GetText():find("Summoners Union", 1, true), "Row 4 must render Summoners Union")
         assert(np.rows[4].meta:GetText():find("Passive; ignores flag sync", 1, true), "Row 4 meta must mention Passive; ignores flag sync")
@@ -7641,7 +7675,7 @@ const suites = [
               "Non-stub row without Fix (" .. aid .. ") must use right inset -128, got " .. tostring(r._lastRI) .. "/" .. tostring(RightInsetOf(r.title)))
           end
 
-          for _, sid in ipairs({"demondash", "oddjobs", "muber"}) do
+          for _, sid in ipairs({"demondash", "oddjobs"}) do
             local r = byId[sid]
             assert(r ~= nil and r:IsShown(), "Missing shown stub row for " .. sid)
             assert(not r.chBtn:IsShown() and r.chBtn.adapterId == nil, "row.chBtn must be hidden on stub row " .. sid)
@@ -7649,6 +7683,7 @@ const suites = [
             assert(r._lastRI == -88 and RightInsetOf(r.title) == -88 and RightInsetOf(r.meta) == -88,
               "Stub row (" .. sid .. ") must use right inset -88, got " .. tostring(r._lastRI) .. "/" .. tostring(RightInsetOf(r.title)))
           end
+          assert(byId["muber"] == nil, "muber stub must be removed")
 
           -- Disabling sumunion surfaces Fix button -> right inset switches to -188; re-enabling restores -128
           OS.AdapterHost.SetEnabled("sumunion", false)
@@ -8298,7 +8333,7 @@ const suites = [
           OS.MainWindow.Create()
           OS.MainWindow.frame:Hide()
 
-          -- B:Ping() sends f[7]="2.6.5" + 4-char f[8]; D f[11] & R f[6] stay OS.VERSION ("0.4.6")
+          -- B:Ping() sends f[7]="2.6.5" + 4-char f[8]; D f[11] & R f[6] stay OS.VERSION ("0.5.0")
           OS.ChannelOutbox.Reset(); MockState.sentAddon = {}
           wb:Ping()
           local qn, qm = CntSent("WUBER", "CHANNEL", "WuberRideH", "Q~1~")
@@ -8310,15 +8345,15 @@ const suites = [
           MockState.sentAddon = {}
           OS.Driver.Open("Orgrimmar", 25000, 3, "VerCheck")
           local dn, dm = CntSent("WUBER", "CHANNEL", "WuberRideH", "D~1~")
-          assert(dn >= 1 and OS.Split(dm.msg, "~")[13] == "0.4.6" and OS.Split(dm.msg, "~")[13] == OS.VERSION,
-            "Outbound D f[11] must stay OS.VERSION ('0.4.6'), got " .. tostring(dm and OS.Split(dm.msg, "~")[13]))
+          assert(dn >= 1 and OS.Split(dm.msg, "~")[13] == "0.5.0" and OS.Split(dm.msg, "~")[13] == OS.VERSION,
+            "Outbound D f[11] must stay OS.VERSION ('0.5.0'), got " .. tostring(dm and OS.Split(dm.msg, "~")[13]))
           OS.Driver.Close()
 
           MockState.sentAddon = {}
           wb:SendRequest("SomeReqDrv", { id = "AbCdEf", dest = "Orgrimmar", price = 25000 })
           local rn, rm = CntSent("WUBER", "WHISPER", "SomeReqDrv", "R~1~")
-          assert(rn == 1 and OS.Split(rm.msg, "~")[8] == "0.4.6" and OS.Split(rm.msg, "~")[8] == OS.VERSION,
-            "Outbound R f[6] must stay OS.VERSION ('0.4.6')")
+          assert(rn == 1 and OS.Split(rm.msg, "~")[8] == "0.5.0" and OS.Split(rm.msg, "~")[8] == OS.VERSION,
+            "Outbound R f[6] must stay OS.VERSION ('0.5.0')")
 
           MockState.sentAddon = {}
           OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "K~1~PlainWhisTarget", "WHISPER", "KPeer")
@@ -9652,7 +9687,7 @@ const suites = [
               "Settings widget " .. c[1] .. " must be " .. c[3] .. "x" .. c[4] .. ", got " .. tostring(c[2] and c[2]:GetWidth()) .. "x" .. tostring(c[2] and c[2]:GetHeight()))
           end
 
-          -- Full geometry check across ALL 43 direct children of card 'a' (incl. Alert Sounds, Resize HUDs & Keybindings)
+          -- Full geometry check across ALL 47 direct children of card 'a' (incl. Aggressive Whispers, Alert Sounds, Resize HUDs & Keybindings)
           local aL, aT = card:GetLeft(), card:GetTop()
           local rects, foundKeybindings, maxY = {}, false, 0
           for i = 1, #card._children do
@@ -9676,7 +9711,7 @@ const suites = [
             if y2 > maxY then maxY = y2 end
             rects[#rects + 1] = { idx = i, kind = ch._type, txt = ch:GetText(), x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
           end
-          assert(#rects == 43, "Settings card 'a' must contain all 43 widgets, got " .. #rects)
+          assert(#rects == 53, "Settings card 'a' must contain all 53 widgets, got " .. #rects)
           assert(foundKeybindings, "Keybindings FontString must be present inside Settings card 'a'")
           assert(maxY <= 436, "Settings card maxY must be <= 436, got " .. tostring(maxY))
           for i = 1, #rects do
@@ -11017,18 +11052,18 @@ const suites = [
           MockState.prints = {}
           OS.Block.Add("BlkVerDrv", "driver")
           OS.Block.Add("BlkVerRdr", "rider")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.7"), "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.7", "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~SlfReq~Orgrimmar~25000~~0.4.7", "WHISPER", "Test Warlock")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.7"), "CHANNEL", "BlkVerDrv", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.7", "CHANNEL", "BlkVerRdr", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~BlkReq~Orgrimmar~25000~~0.4.7", "WHISPER", "BlkVerRdr")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.5.1"), "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.5.1", "CHANNEL", "Test Warlock", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~SlfReq~Orgrimmar~25000~~0.5.1", "WHISPER", "Test Warlock")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.5.1"), "CHANNEL", "BlkVerDrv", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.5.1", "CHANNEL", "BlkVerRdr", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~BlkReq~Orgrimmar~25000~~0.5.1", "WHISPER", "BlkVerRdr")
           local secV, secK = "SEC_VER_099", "SEC_KEY_099"
           MockState.secretSet[secV] = true; MockState.secretSet[secK] = true
           local err0 = #__OS_TEST_ERRORS
-          assert(OS.NotePeerVersion(secV, "secpeer1") == false and OS.NotePeerVersion(secV, "secpeer2") == false and OS.NotePeerVersion("0.4.7", secK) == false)
+          assert(OS.NotePeerVersion(secV, "secpeer1") == false and OS.NotePeerVersion(secV, "secpeer2") == false and OS.NotePeerVersion("0.5.1", secK) == false)
           assert(#__OS_TEST_ERRORS == err0, "17u-19 secret NotePeerVersion args must not error")
-          for _, badV in ipairs({ "9.9.9|H", "999.0.0", "100.0.0", "0.100.0", "0.4.1000", "0.4.6", "0.4.5", "0.4.4", "0.4.3", "v0.4.7", "" }) do
+          for _, badV in ipairs({ "9.9.9|H", "999.0.0", "100.0.0", "0.100.0", "0.4.1000", "0.5.0", "0.4.6", "0.4.5", "0.4.4", "0.4.3", "v0.5.1", "" }) do
             OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD(badV), "CHANNEL", "BadPeerA", "", "", 7, "7. OpenSummonH")
             OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~" .. badV, "CHANNEL", "BadPeerB", "", "", 7, "7. OpenSummonH")
           end
@@ -11038,23 +11073,23 @@ const suites = [
           OS.FireWowEvent("CHAT_MSG_ADDON", "WUBER", "Q~1~1~~~~~~2.9.31", "CHANNEL", "WubVer3", "", "", 8, "8. WuberRideH")
           assert(CntVerPrints() == 0, "17u-19(d) self/blocked/secret/malformed/WUBER 2.9.31 must print 0 notices, got " .. CntVerPrints())
 
-          -- (a) 1 non-self peer sending 0.4.7 across D, Q, and R still prints 0 notices
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.7"), "CHANNEL", "VerPeerOne", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.7", "CHANNEL", "VerPeerOne", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~OneReq~Orgrimmar~25000~~0.4.7", "WHISPER", "VerPeerOne")
-          assert(CntVerPrints() == 0, "17u-19(a) 1 peer on 0.4.7 across D/Q/R must print 0 notices, got " .. CntVerPrints())
+          -- (a) 1 non-self peer sending 0.5.1 across D, Q, and R still prints 0 notices
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.5.1"), "CHANNEL", "VerPeerOne", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.5.1", "CHANNEL", "VerPeerOne", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~OneReq~Orgrimmar~25000~~0.5.1", "WHISPER", "VerPeerOne")
+          assert(CntVerPrints() == 0, "17u-19(a) 1 peer on 0.5.1 across D/Q/R must print 0 notices, got " .. CntVerPrints())
 
-          -- (b) 2nd distinct peer on 0.4.7 (via Q) prints CurseForge update notice exactly once
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.4.7", "CHANNEL", "VerPeerTwo", "", "", 7, "7. OpenSummonH")
+          -- (b) 2nd distinct peer on 0.5.1 (via Q) prints CurseForge update notice exactly once
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "Q~1~H~0.5.1", "CHANNEL", "VerPeerTwo", "", "", 7, "7. OpenSummonH")
           local n1, msg1 = CntVerPrints()
-          assert(n1 == 1 and msg1:find("v0.4.7", 1, true) and msg1:find("v" .. OS.VERSION, 1, true),
-            "17u-19(b) 2nd distinct peer on 0.4.7 must print CurseForge notice once, got n=" .. n1 .. " msg=" .. tostring(msg1))
+          assert(n1 == 1 and msg1:find("v0.5.1", 1, true) and msg1:find("v" .. OS.VERSION, 1, true),
+            "17u-19(b) 2nd distinct peer on 0.5.1 must print CurseForge notice once, got n=" .. n1 .. " msg=" .. tostring(msg1))
 
-          -- (c) 3rd peer on 0.4.7 AND 2 distinct peers on 0.4.8 in the same session print 0 extra notices
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.7"), "CHANNEL", "VerPeerThree", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.4.8"), "CHANNEL", "VerPeer48A", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~Req48B~Orgrimmar~25000~~0.4.8", "WHISPER", "VerPeer48B")
-          assert(CntVerPrints() == 1, "17u-19(c) 3rd peer on 0.4.7 & 2 peers on 0.4.8 must print 0 extra notices, got " .. CntVerPrints())
+          -- (c) 3rd peer on 0.5.1 AND 2 distinct peers on 0.5.2 in the same session print 0 extra notices
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.5.1"), "CHANNEL", "VerPeerThree", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", NatD("0.5.2"), "CHANNEL", "VerPeer48A", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~Req48B~Orgrimmar~25000~~0.5.2", "WHISPER", "VerPeer48B")
+          assert(CntVerPrints() == 1, "17u-19(c) 3rd peer on 0.5.1 & 2 peers on 0.5.2 must print 0 extra notices, got " .. CntVerPrints())
           OS.Driver.Close()
         `, "17u-19 #1363 peer version 2-peer quorum, one-shot CurseForge notice & spoof/WUBER rejection");
 
@@ -11067,11 +11102,11 @@ const suites = [
           OS.db.driver.autoInvite = false
           OS.Driver.Open("Orgrimmar", 25000, 3, "VerNoticeR")
           MockState.prints = {}
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "D~1~Orgrimmar~1454~452~638~20000~open~3~0~H~0.4.7~~~EU-PvE~~WL:60~A6939~1", "CHANNEL", "PeerD1", "", "", 7, "7. OpenSummonH")
-          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~VerReq~Orgrimmar~25000~~0.4.7", "WHISPER", "PeerR2")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "D~1~Orgrimmar~1454~452~638~20000~open~3~0~H~0.5.1~~~EU-PvE~~WL:60~A6939~1", "CHANNEL", "PeerD1", "", "", 7, "7. OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~VerReq~Orgrimmar~25000~~0.5.1", "WHISPER", "PeerR2")
           local n = 0
           for i = 1, #MockState.prints do if MockState.prints[i]:find("CurseForge", 1, true) then n = n + 1 end end
-          assert(n == 1, "OPENSUM R as 2nd distinct peer on 0.4.7 must trigger CurseForge notice once, got " .. n)
+          assert(n == 1, "OPENSUM R as 2nd distinct peer on 0.5.1 must trigger CurseForge notice once, got " .. n)
           OS.Driver.Close()
         `, "OPENSUM R 2nd-peer quorum check");
       });
@@ -11540,7 +11575,7 @@ const suites = [
           assert(sp.resizeHudsBtn ~= nil and sp.resizeHudsBtn:GetWidth() == 134 and sp.resizeHudsBtn:GetHeight() == 22,
             "17w-2 Settings p.resizeHudsBtn must exist (134x22)")
 
-          -- Verify Settings card has 43 widgets with 0 overlaps & all within 464x436
+          -- Verify Settings card has 51 widgets with 0 overlaps & all within 464x436
           local aL, aT = card:GetLeft(), card:GetTop()
           local rects = {}
           for i = 1, #card._children do
@@ -11559,7 +11594,7 @@ const suites = [
               string.format("17w-2 Settings child #%d out of 464x436 bounds", i))
             rects[#rects + 1] = { idx = i, x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
           end
-          assert(#rects == 43, "17w-2 Settings card must have 43 widgets, got " .. #rects)
+          assert(#rects == 53, "17w-2 Settings card must have 53 widgets, got " .. #rects)
           for i = 1, #rects do
             for j = i + 1, #rects do
               local r1, r2 = rects[i], rects[j]
@@ -11959,22 +11994,25 @@ const suites = [
           MockState.combat = true
           local castCalls1 = UI.castBtn._setScaleCalls or 0
           local miniCalls1 = UI.miniHud._setScaleCalls or 0
+          local riderCalls1 = UI.riderHud._setScaleCalls or 0
           UI.ApplyAllScales()
-          assert(UI.frame:GetScale() == 0.80 and UI.riderHud:GetScale() == 0.90,
-            "17w-5 non-protected Main & RiderHud may scale in combat")
+          assert(UI.frame:GetScale() == 0.80,
+            "17w-5 non-protected Main may scale in combat")
           assert(UI.castScaleDirty == true and UI.castButtonDirty == true,
             "17w-5 ApplyAllScales in combat must set UI.castScaleDirty=true & UI.castButtonDirty=true")
           assert((UI.castBtn._setScaleCalls or 0) == castCalls1 and UI.castBtn:GetScale() == 1,
             "17w-5 ApplyAllScales in combat must NOT call castBtn:SetScale")
           assert((UI.miniHud._setScaleCalls or 0) == miniCalls1 and UI.miniHud:GetScale() == 1,
             "17w-5 ApplyAllScales in combat must keep miniHud deferred in lockstep with castBtn")
+          assert((UI.riderHud._setScaleCalls or 0) == riderCalls1 and UI.riderHud:GetScale() == 1,
+            "17w-5 ApplyAllScales in combat must NOT scale secure parent RiderHud")
 
           MockState.combat = false
           OS.FireWowEvent("PLAYER_REGEN_ENABLED")
           assert(UI.castScaleDirty == false, "17w-5 PLAYER_REGEN_ENABLED must clear UI.castScaleDirty")
-          assert(UI.miniHud:GetScale() == 1.40 and UI.castBtn:GetScale() == 1.40,
-            "17w-5 PLAYER_REGEN_ENABLED must flush miniHud & castBtn scales in lockstep to 1.40, got mini=" ..
-            tostring(UI.miniHud:GetScale()) .. " cast=" .. tostring(UI.castBtn:GetScale()))
+          assert(UI.miniHud:GetScale() == 1.40 and UI.castBtn:GetScale() == 1.40 and UI.riderHud:GetScale() == 0.90,
+            "17w-5 PLAYER_REGEN_ENABLED must flush miniHud, castBtn & riderHud scales to 1.40/0.90, got mini=" ..
+            tostring(UI.miniHud:GetScale()) .. " cast=" .. tostring(UI.castBtn:GetScale()) .. " rider=" .. tostring(UI.riderHud:GetScale()))
           assert((UI.castBtn._setScaleCalls or 0) > castCalls1 and UI.miniHud.queueDrawer:GetScale() == 1,
             "17w-5 castBtn:SetScale must run after combat while queueDrawer stays scale=1")
         `, "17w-5 combat safety: refuse in combat, mid-drag abort without touching castBtn & castScaleDirty lockstep flush");
@@ -14416,6 +14454,4119 @@ const suites = [
           assert(#rsPr == 1 and rsPr[1].target == "RulesetLock",
             "17x-8b named realm with non-empty DetectRuleset() must enqueue & send probe")
         `, "17x-8b Issue #16 named-realm empty-ruleset probe skip vs known-ruleset probe");
+      });
+
+      // 17y. v0.4.7 Features E2E: #7 Mage Scroll Service, #14 Aggressive Whispers, #15 Driver Statistics + Per-Service Earnings, #17 Post Ad General + Anti-Spam
+      runSub("17y", () => {
+        // 17y-1a (#7 Mage Scroll Service): Driver Warlock OFF + Mage Scroll ON (non-Warlock, 0 shards, resting), OPENSUM-only D wire (M:0 + MO + legacy paused), resting auto-pause & dual-shift resting drop + shard exclusion
+        const L1a = createLuaState(`
+          MockState.playerName = "Inn Priest"
+          MockState.playerClass = "PRIEST"
+          MockState.shards = 0
+          MockState.resting = true
+          MockState.zone = "Orgrimmar"
+          MockState.mapID = 1454
+        `);
+        runLua(L1a, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- Verify both OFF refuses Driver.Open()
+          OS.Driver.SetWarlockEnabled(false)
+          OS.Driver.SetMageScrollEnabled(false)
+          assert(OS.Driver.Open("Orgrimmar", 20000, 3) == "closed" and OS.Driver.state == "closed",
+            "17y-1a Open() with both Warlock and Mage Scroll OFF must return 'closed'")
+
+          -- Enable Mage Scroll ON (Warlock still OFF, non-Warlock PRIEST, 0 shards, resting)
+          OS.Driver.SetMageScrollEnabled(true)
+          OS.Driver.SetMageScrollPrice(0)
+          OS.ChannelOutbox.Reset()
+          MockState.sentAddon = {}
+
+          local st = OS.Driver.Open("Orgrimmar", 20000, 3, "Free inn hop")
+          assert(st == "open" and OS.Driver.state == "open" and OS.Driver.pauseReason == nil,
+            "17y-1a Mage-only shift (0 shards, PRIEST, resting) must open cleanly without 'shards' pause, got state=" .. tostring(OS.Driver.state) .. " reason=" .. tostring(OS.Driver.pauseReason))
+
+          local sh = OS.Driver.GetShift()
+          assert(sh.warlockOpen == false and sh.mageScroll == true and sh.magePrice == 0 and sh.resting == true and sh.quickRide == false,
+            "17y-1a GetShift() mismatch for Mage-only shift")
+
+          -- Verify broadcast isolation: ZERO WUBER / WYFT / SUMUNION channel beacons, exactly 1 OPENSUM D beacon with legacy paused + M:0 + MO
+          local osBeacons = {}
+          for i = 1, #MockState.sentAddon do
+            local m = MockState.sentAddon[i]
+            assert(m.prefix ~= "WUBER" and m.prefix ~= "SUMUNION",
+              "17y-1a Mage-only shift must NOT broadcast to Wuber/Wyft/Union, saw prefix=" .. tostring(m.prefix) .. " msg=" .. tostring(m.msg))
+            if m.prefix == "OPENSUM" and m.chatType == "CHANNEL" and m.msg:sub(1, 4) == "D~1~" then
+              osBeacons[#osBeacons + 1] = m.msg
+            end
+          end
+          assert(#osBeacons == 1, "17y-1a expected 1 OPENSUM D beacon, got " .. #osBeacons)
+          local p = OS.Split(osBeacons[1], "~")
+          assert(p[8] == "paused", "17y-1a legacy state f[6]/p[8] must be 'paused' on Mage-only D beacon, got " .. tostring(p[8]))
+          assert(p[16] == "", "17y-1a quickRide p[16] must be empty on Mage-only D beacon, got " .. tostring(p[16]))
+          assert(p[20] == "M:0", "17y-1a p[20] must encode 'M:0', got " .. tostring(p[20]))
+          assert(p[21] == "MO", "17y-1a p[21] must encode 'MO', got " .. tostring(p[21]))
+
+          -- ReachabilityStatus in Mage-only shift does NOT fail on Wuber/Wyft/Union
+          local rOk = OS.Driver.ReachabilityStatus()
+          assert(rOk.summary ~= "Price < 1g" and rOk.summary ~= "Not on Wuber",
+            "17y-1a Mage-only reachability must ignore Wuber/Wyft/Union, got " .. tostring(rOk.summary))
+
+          -- Stepping out of Inn (resting = false + PLAYER_UPDATE_RESTING) auto-pauses Mage-only shift ("not_resting") & hides Mage offer
+          OS.ChannelOutbox.Reset()
+          MockState.sentAddon = {}
+          MockState.resting = false
+          OS.FireWowEvent("PLAYER_UPDATE_RESTING")
+          assert(OS.Driver.state == "paused" and OS.Driver.pauseReason == "not_resting",
+            "17y-1a leaving Inn on Mage-only shift must auto-pause with 'not_resting', got " .. tostring(OS.Driver.state) .. "/" .. tostring(OS.Driver.pauseReason))
+          assert(OS.Driver.GetShift().mageScroll == false and OS.Driver.GetShift().resting == false,
+            "17y-1a leaving Inn must hide mageScroll offer")
+          local rNotRest = OS.Driver.ReachabilityStatus()
+          assert(rNotRest.level == "warn" and rNotRest.summary == "Not resting",
+            "17y-1a ReachabilityStatus when paused not_resting must warn 'Not resting', got " .. tostring(rNotRest.level) .. "/" .. tostring(rNotRest.summary))
+          local sawDropBeacon = false
+          for i = 1, #MockState.sentAddon do
+            local m = MockState.sentAddon[i]
+            if m.prefix == "OPENSUM" and m.msg:sub(1, 4) == "D~1~" then
+              local dp = OS.Split(m.msg, "~")
+              assert((dp[20] == nil or dp[20] == "") and dp[21] == "MO",
+                "17y-1a paused non-resting Mage-only beacon must omit M: and preserve p[21]=='MO', got p20=" .. tostring(dp[20]) .. " p21=" .. tostring(dp[21]))
+              sawDropBeacon = true
+            end
+          end
+          assert(sawDropBeacon, "17y-1a leaving Inn must broadcast updated OPENSUM beacon hiding Mage Scroll offer")
+
+          -- Stepping back into Inn auto-resumes Mage-only shift
+          MockState.resting = true
+          OS.FireWowEvent("PLAYER_UPDATE_RESTING")
+          assert(OS.Driver.state == "open" and OS.Driver.pauseReason == nil and OS.Driver.GetShift().mageScroll == true,
+            "17y-1a returning to Inn must auto-resume Mage-only shift")
+
+          -- Dual shift (Warlock ON + Mage Scroll ON): leaving resting keeps Warlock OPEN while dropping mageScroll=false
+          MockState.playerClass = "WARLOCK"
+          MockState.shards = 5
+          OS.ChannelOutbox.Reset()
+          MockState.sentAddon = {}
+          OS.Driver.SetMageScrollPrice(5000)
+          OS.Driver.SetWarlockEnabled(true)
+          local shDual = OS.Driver.GetShift()
+          assert(OS.Driver.state == "open" and shDual.warlockOpen == true and shDual.mageScroll == true and shDual.magePrice == 5000,
+            "17y-1a dual shift must report warlockOpen=true, mageScroll=true, magePrice=5000")
+          local lastDualD = nil
+          for i = 1, #MockState.sentAddon do
+            local m = MockState.sentAddon[i]
+            if m.prefix == "OPENSUM" and m.msg:sub(1, 4) == "D~1~" then lastDualD = m.msg end
+          end
+          assert(lastDualD ~= nil, "17y-1a dual shift must broadcast OPENSUM D")
+          local pDual = OS.Split(lastDualD, "~")
+          assert(pDual[8] == "open" and pDual[20] == "M:5000" and (pDual[21] == nil or pDual[21] == ""),
+            "17y-1a dual shift beacon must send open + M:5000 without MO, got p8=" .. tostring(pDual[8]) .. " p20=" .. tostring(pDual[20]) .. " p21=" .. tostring(pDual[21]))
+
+          OS.ChannelOutbox.Reset()
+          MockState.sentAddon = {}
+          MockState.resting = false
+          OS.FireWowEvent("PLAYER_UPDATE_RESTING")
+          local shAfterLeave = OS.Driver.GetShift()
+          assert(OS.Driver.state == "open" and OS.Driver.pauseReason == nil and shAfterLeave.warlockOpen == true and shAfterLeave.mageScroll == false and shAfterLeave.resting == false,
+            "17y-1a dual shift leaving resting must stay Warlock open while dropping mageScroll=false")
+          local lastLeaveD = nil
+          for i = 1, #MockState.sentAddon do
+            local m = MockState.sentAddon[i]
+            if m.prefix == "OPENSUM" and m.msg:sub(1, 4) == "D~1~" then lastLeaveD = m.msg end
+          end
+          assert(lastLeaveD ~= nil, "17y-1a dual shift leaving resting must rebroadcast OPENSUM D")
+          local pLeave = OS.Split(lastLeaveD, "~")
+          assert(pLeave[8] == "open" and (pLeave[20] == nil or pLeave[20] == ""),
+            "17y-1a dual shift non-resting beacon must stay open without M:, got p8=" .. tostring(pLeave[8]) .. " p20=" .. tostring(pLeave[20]))
+
+          -- Shard reservation exclusion on dual shift: Mage Scroll rider in 'joined' does NOT reserve a Warlock shard
+          MockState.resting = true
+          OS.FireWowEvent("PLAYER_UPDATE_RESTING")
+          MockState.shards = 1
+          OS.db.driver.minShards = 1
+          OS.Driver.EvaluateAutoPause()
+          assert(OS.Driver.state == "open", "17y-1a 1 shard with minShards=1 and 0 Warlock riders must stay open")
+          OS.Driver.queue[1] = { id = "MsRes1", rider = "Mage Guest", rawRider = "Mage Guest", key = "mage guest", adapterId = "native", dest = "Orgrimmar", price = 5000, isMageScroll = true, status = "accepted", stage = "joined" }
+          OS.Driver.EvaluateAutoPause()
+          assert(OS.Driver.state == "open" and OS.Driver.pauseReason == nil,
+            "17y-1a active Mage Scroll rider must NOT trigger Warlock 'shards' auto-pause")
+          OS.Driver.queue[1].isMageScroll = false
+          OS.Driver.EvaluateAutoPause()
+          assert(OS.Driver.state == "paused" and OS.Driver.pauseReason == "shards",
+            "17y-1a normal Warlock rider with 1 shard remaining must still trigger 'shards' auto-pause")
+          OS.Driver.Close()
+        `, "17y-1a #7 Mage Scroll driver toggle, OPENSUM wire, broadcast isolation, resting auto-pause & dual shift");
+
+        // 17y-1b (#7 Mage Scroll Service): Rider CanUseMageScroll / BookMageScroll checks, Ride 'Mage friendly' filter & blue Scroll button, QuickBook exclusion, StepBar labels & captions
+        const L1b = createLuaState(`
+          MockState.playerName = "Arcane Rider"
+          MockState.playerClass = "WARRIOR"
+          MockState.resting = true
+          MockState.liminalScrolls = 2
+          MockState.zone = "Thunder Bluff"
+          MockState.mapID = 1456
+        `);
+        runLua(L1b, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          local H = OS.AdapterHost
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- Seed 3 drivers via real OPENSUM D wire packets: Mage-only (FREE), Dual (50s mage / 2g lock), Warlock-only (1g50s)
+          local function mkD(dest, price, state, seats, note, qr, wlLvl, mField, moField)
+            local f = {
+              "D", "1", dest, "1454", "500", "500", tostring(price), state, tostring(seats), "0", "H", "0.4.6",
+              note or "", "EU-PvE", "", qr and "1" or "", wlLvl and ("W" .. tostring(wlLvl)) or "", "", "1",
+              mField or "", moField or ""
+            }
+            return table.concat(f, "~")
+          end
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", mkD("Orgrimmar", 20000, "paused", 3, "Inn only", false, nil, "M:0", "MO"), "CHANNEL", "Mage OnlyHost", "", 0, 7, "OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", mkD("Orgrimmar", 20000, "open", 3, "Dual host", true, 60, "M:5000", ""), "CHANNEL", "Dual Host", "", 0, 7, "OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", mkD("Orgrimmar", 15000, "open", 3, "Warlock only", false, 60, "", ""), "CHANNEL", "Lock OnlyHost", "", 0, 7, "OpenSummonH")
+
+          local list = H.GetDrivers("Orgrimmar")
+          assert(#list == 3, "17y-1b expected 3 parsed OPENSUM drivers, got " .. #list)
+          local byName = {}
+          for i = 1, #list do byName[list[i].name] = list[i] end
+          local dMage, dDual, dLock = byName["Mage OnlyHost"], byName["Dual Host"], byName["Lock OnlyHost"]
+          assert(dMage and dMage.state == "open" and dMage.warlockOpen == false and dMage.mageScroll == true and dMage.magePrice == 0 and dMage.quickRide == false,
+            "17y-1b Mage-only D wire decode mismatch")
+          assert(dDual and dDual.state == "open" and dDual.warlockOpen == true and dDual.mageScroll == true and dDual.magePrice == 5000,
+            "17y-1b Dual D wire decode mismatch")
+          assert(dLock and dLock.state == "open" and dLock.warlockOpen == true and dLock.mageScroll == false,
+            "17y-1b Warlock-only D wire decode mismatch")
+
+          -- Rider readiness checks: non-Mage, non-resting, missing scroll, scroll on CD, ready resting Mage
+          local ok, why, rem = OS.CanUseMageScroll()
+          assert(ok == false and why == "not_mage" and rem == 0, "17y-1b non-Mage must fail with 'not_mage', got " .. tostring(why))
+          local bOk, bErr = OS.Rider.BookMageScroll(dMage)
+          assert(bOk == false and bErr == "not_mage", "17y-1b BookMageScroll non-Mage must fail 'not_mage', got " .. tostring(bErr))
+
+          MockState.playerClass = "MAGE"
+          MockState.resting = false
+          ok, why, rem = OS.CanUseMageScroll()
+          assert(ok == false and why == "not_resting", "17y-1b non-resting Mage must fail 'not_resting', got " .. tostring(why))
+          bOk, bErr = OS.Rider.BookMageScroll(dMage)
+          assert(bOk == false and bErr == "not_resting")
+
+          MockState.resting = true
+          MockState.liminalScrolls = 0
+          ok, why, rem = OS.CanUseMageScroll()
+          assert(ok == false and why == "no_scroll", "17y-1b 0 scrolls must fail 'no_scroll', got " .. tostring(why))
+          bOk, bErr = OS.Rider.BookMageScroll(dMage)
+          assert(bOk == false and bErr == "no_scroll")
+
+          MockState.liminalScrolls = 1
+          MockState.liminalScrollCdStart = MockState.time - 15
+          MockState.liminalScrollCdDur = 60
+          ok, why, rem = OS.CanUseMageScroll()
+          assert(ok == false and why == "scroll_cd" and rem == 45,
+            "17y-1b scroll on CD must fail 'scroll_cd' with 45s left, got " .. tostring(why) .. "/" .. tostring(rem))
+          bOk, bErr = OS.Rider.BookMageScroll(dMage)
+          assert(bOk == false and bErr == "scroll_cd")
+
+          -- Verify C_Container.GetItemCooldown & C_Item.GetItemCount fallbacks when globals are absent
+          local origIC, origICD = GetItemCount, GetItemCooldown
+          GetItemCount, GetItemCooldown = nil, nil
+          local cntFb, cdFb = OS.LiminalScrollStatus()
+          assert(cntFb == 1 and cdFb == 45, "17y-1b C_Item/C_Container fallback mismatch: cnt=" .. tostring(cntFb) .. " cd=" .. tostring(cdFb))
+          GetItemCount, GetItemCooldown = origIC, origICD
+
+          -- Normal Warlock BookDriver blocked on Mage-only host; BookMageScroll blocked on Warlock-only host
+          local wOk, wErr = OS.Rider.BookDriver(dMage)
+          assert(wOk == false and wErr == "mage_only", "17y-1b BookDriver on Mage-only host must fail 'mage_only', got " .. tostring(wErr))
+          local msLockOk, msLockErr = OS.Rider.BookMageScroll(dLock)
+          assert(msLockOk == false and msLockErr == "no_mage_scroll", "17y-1b BookMageScroll on non-Mage host must fail 'no_mage_scroll', got " .. tostring(msLockErr))
+
+          -- Ready resting Mage succeeds and sends OPENSUM R~1~...~ms
+          MockState.liminalScrollCdStart = 0
+          MockState.liminalScrollCdDur = 0
+          ok, why, rem = OS.CanUseMageScroll()
+          assert(ok == true and why == nil and rem == 0, "17y-1b ready resting Mage must pass CanUseMageScroll()")
+          MockState.sentAddon = {}
+          bOk, bErr = OS.Rider.BookMageScroll(dMage)
+          assert(bOk == true and OS.Rider.active ~= nil and OS.Rider.active.isMageScroll == true and OS.Rider.active.price == 0,
+            "17y-1b ready resting Mage BookMageScroll must succeed")
+          local foundMsReq = false
+          for i = 1, #MockState.sentAddon do
+            local m = MockState.sentAddon[i]
+            if m.prefix == "OPENSUM" and m.chatType == "WHISPER" and m.msg:sub(1, 4) == "R~1~" then
+              local rp = OS.Split(m.msg, "~")
+              assert(rp[8] == "ms", "17y-1b Mage Scroll R packet p[8] must be 'ms', got " .. tostring(rp[8]))
+              foundMsReq = true
+            end
+          end
+          assert(foundMsReq, "17y-1b BookMageScroll must transmit OPENSUM WHISPER R with p[8]=='ms'")
+          OS.Rider.Cancel()
+
+          -- Ride 'Mage friendly' filter isolates Mage Scroll drivers, sets blue 'Scroll' button, & filterCard has 0 overlaps/OOB
+          UI.SetRideMode("drivers")
+          local rp = UI.panels.ride
+          assert(rp.mageFilterBtn ~= nil and rp.mageFilterBtn.text:GetText() == "Mage friendly",
+            "17y-1b Ride panel must expose 'Mage friendly' filter button")
+          local fc = rp.filterCard
+          local fcL, fcT = fc:GetLeft(), fc:GetTop()
+          local fcRects = {}
+          for i = 1, #fc._children do
+            local ch = fc._children[i]
+            if ch:IsShown() then
+              local x1, y1 = ch:GetLeft() - fcL, fcT - ch:GetTop()
+              local x2, y2
+              if ch._type == "FontString" then
+                local rx2 = ch:GetRight() - fcL
+                x2 = (rx2 > x1) and rx2 or (x1 + math.max(1, #(ch:GetText() or "")) * 6)
+                y2 = y1 + 11
+              else
+                x2, y2 = ch:GetRight() - fcL, fcT - ch:GetBottom()
+              end
+              assert(x1 >= 0 and y1 >= 0 and x2 <= 464 and y2 <= 34,
+                string.format("17y-1b filterCard child #%d out of 464x34 bounds: [%.1f,%.1f]-[%.1f,%.1f]", i, x1, y1, x2, y2))
+              fcRects[#fcRects + 1] = { idx = i, x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+            end
+          end
+          for i = 1, #fcRects do
+            for j = i + 1, #fcRects do
+              local r1, r2 = fcRects[i], fcRects[j]
+              assert(not (r1.x1 < r2.x2 and r2.x1 < r1.x2 and r1.y1 < r2.y2 and r2.y1 < r1.y2),
+                string.format("17y-1b filterCard overlap between #%d and #%d", r1.idx, r2.idx))
+            end
+          end
+
+          -- Filter OFF: 3 drivers; Mage-only row already uses blue 'Scroll', Warlock/Dual use 'Book'
+          assert(rp.countLabel:GetText() == "3 drivers", "17y-1b filter OFF expected '3 drivers', got " .. tostring(rp.countLabel:GetText()))
+          local rowByName = {}
+          for i = 1, 3 do
+            assert(rp.rows[i]:IsShown())
+            rowByName[rp.rows[i].actBtn.driver.name] = rp.rows[i]
+          end
+          assert(rowByName["Mage OnlyHost"].actBtn.text:GetText() == "Scroll" and rowByName["Mage OnlyHost"].actBtn._isMageAct == true)
+          assert(rowByName["Dual Host"].actBtn.text:GetText() == "Book" and rowByName["Dual Host"].text:GetText():find("[MageSS:50s]", 1, true) ~= nil)
+          assert(rowByName["Lock OnlyHost"].actBtn.text:GetText() == "Book")
+
+          -- Click 'Mage friendly' -> ON: isolates 2 Mage Scroll drivers and sets blue 'Scroll' button on both
+          rp.mageFilterBtn._scripts["OnClick"](rp.mageFilterBtn)
+          assert(UI.mageOnlyFilter == true and rp.countLabel:GetText() == "2 drivers",
+            "17y-1b Mage friendly filter ON must isolate 2 drivers, got " .. tostring(rp.countLabel:GetText()))
+          assert(rp.rows[1]:IsShown() and rp.rows[2]:IsShown() and not rp.rows[3]:IsShown())
+          for i = 1, 2 do
+            local r = rp.rows[i]
+            assert(r.actBtn.driver.mageScroll == true, "17y-1b filtered row must offer mageScroll")
+            assert(r.actBtn.text:GetText() == "Scroll" and r.actBtn._isMageAct == true,
+              "17y-1b Mage friendly filter must switch action button to blue 'Scroll', got " .. tostring(r.actBtn.text:GetText()))
+          end
+          rp.mageFilterBtn._scripts["OnClick"](rp.mageFilterBtn)
+          assert(UI.mageOnlyFilter == false and rp.countLabel:GetText() == "3 drivers")
+
+          -- QuickBook excludes Mage-only hosts while preserving Warlock/Dual hosts
+          H.ClearSightings()
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", mkD("Orgrimmar", 20000, "paused", 3, "Inn only", false, nil, "M:0", "MO"), "CHANNEL", "Mage OnlyHost", "", 0, 7, "OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", mkD("Kargath", 20000, "open", 3, "Dual host", true, 60, "M:5000", ""), "CHANNEL", "Dual Host", "", 0, 7, "OpenSummonH")
+          assert(H.HasOpenDriverFor("Orgrimmar") == false, "17y-1b HasOpenDriverFor must exclude Mage-only Orgrimmar")
+          assert(H.HasOpenDriverFor("Kargath") == true, "17y-1b HasOpenDriverFor must include dual Kargath")
+          local qbLocs = OS.Rider.GetQuickBookLocations()
+          assert(#qbLocs == 1 and qbLocs[1].key == "kargath",
+            "17y-1b QuickBook must exclude Mage-only Orgrimmar and include dual Kargath, got count=" .. #qbLocs)
+          local qbOk = OS.Rider.QuickBookLocation("orgrimmar")
+          assert(qbOk == false, "17y-1b QuickBookLocation('orgrimmar') must fail when only Mage-only host exists")
+
+          -- StepBar: MAGE_RIDER_LABELS, MAGE_DRIVER_LABELS & Mage captions
+          local SB = OS.StepBar
+          local expR = { "Requested", "Join", "Scroll", "Pay", "Done" }
+          local expD = { "Request", "Join", "Scroll", "Pay", "Finish" }
+          for i = 1, 5 do
+            assert(SB.MAGE_RIDER_LABELS[i] == expR[i], "17y-1b MAGE_RIDER_LABELS[" .. i .. "] mismatch")
+            assert(SB.MAGE_DRIVER_LABELS[i] == expD[i], "17y-1b MAGE_DRIVER_LABELS[" .. i .. "] mismatch")
+          end
+          local s1, c1 = SB.RiderStep({ stage = "ingroup", price = 0, isMageScroll = true })
+          assert(s1 == 3 and c1 == "In group - use Scroll of Liminal Passage", "17y-1b RiderStep ingroup Mage mismatch: " .. tostring(s1) .. "/" .. tostring(c1))
+          local s2, c2 = SB.RiderStep({ stage = "summon_accepted", price = 0, isMageScroll = true })
+          assert(s2 == 3 and c2 == "Scroll cast - teleporting", "17y-1b RiderStep summon_accepted Mage mismatch: " .. tostring(c2))
+          local s3, c3 = SB.RiderStep({ stage = "arrived", price = 0, isMageScroll = true })
+          assert(s3 == 5 and c3 == "Free MageSS ride - thank & leave", "17y-1b RiderStep free arrived Mage mismatch: " .. tostring(c3))
+          local s4, c4 = SB.RiderStep({ stage = "arrived", price = 5000, isMageScroll = true })
+          assert(s4 == 4 and c4 == "Pay summoner via trade", "17y-1b RiderStep paid arrived Mage mismatch: " .. tostring(c4))
+          local d1, dc1 = SB.DriverStep({ stage = "joined", price = 0, isMageScroll = true })
+          assert(d1 == 3 and dc1 == "In group - waiting for MageSS scroll", "17y-1b DriverStep joined Mage mismatch: " .. tostring(dc1))
+          local d2, dc2 = SB.DriverStep({ stage = "arrived", price = 0, isMageScroll = true })
+          assert(d2 == 5 and dc2 == "Free MageSS ride - click Finish", "17y-1b DriverStep free arrived Mage mismatch: " .. tostring(dc2))
+          local d3, dc3 = SB.DriverStep({ stage = "arrived", price = 5000, isMageScroll = true })
+          assert(d3 == 4 and dc3 == "Waiting for trade & payment", "17y-1b DriverStep paid arrived Mage mismatch: " .. tostring(dc3))
+        `, "17y-1b #7 Mage Scroll rider checks, Ride filter, QuickBook exclusion & StepBar");
+
+        // 17y-1c (#7 Mage Scroll Service): Full 2-client E2E — FREE Mage Scroll + PAID (50s) Mage Scroll trade flow
+        const drvL = createLuaState(`
+          MockState.playerName = "Inn Keeper"
+          MockState.playerClass = "PRIEST"
+          MockState.shards = 0
+          MockState.resting = true
+          MockState.guid = "Player-4454-00003333"
+          MockState.zone = "Orgrimmar"
+          MockState.mapID = 1454
+          MockState.mapX = 0.50
+          MockState.mapY = 0.50
+        `);
+        const mageL = createLuaState(`
+          MockState.playerName = "Scroll Mage"
+          MockState.playerClass = "MAGE"
+          MockState.resting = true
+          MockState.liminalScrolls = 2
+          MockState.guid = "Player-4454-00004444"
+          MockState.zone = "Thunder Bluff"
+          MockState.mapID = 1456
+          MockState.mapX = 0.42
+          MockState.mapY = 0.55
+        `);
+        runLua(drvL, `OpenSummon.FireWowEvent("ADDON_LOADED", "OpenSummon"); OpenSummon.FireWowEvent("PLAYER_LOGIN")`, "17y-1c Driver boot");
+        runLua(mageL, `OpenSummon.FireWowEvent("ADDON_LOADED", "OpenSummon"); OpenSummon.FireWowEvent("PLAYER_LOGIN")`, "17y-1c Mage boot");
+
+        function relayMs(fromL, fromName, toL) {
+          const msgs = evalLuaJson(fromL, "MockState.sentAddon", "17y-1c read sentAddon");
+          runLua(fromL, "MockState.sentAddon = {}", "17y-1c clear sentAddon");
+          if (!Array.isArray(msgs)) return [];
+          for (const m of msgs) {
+            const safeMsg = m.msg.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+            const safePrefix = m.prefix.replace(/"/g, '\\"');
+            const safeChat = m.chatType.replace(/"/g, '\\"');
+            const chanArg = safeChat === "CHANNEL" ? '"OpenSummonH"' : '""';
+            runLua(
+              toL,
+              `OpenSummon.FireWowEvent("CHAT_MSG_ADDON", "${safePrefix}", "${safeMsg}", "${safeChat}", "${fromName}", nil, nil, nil, ${chanArg})`,
+              `17y-1c relay ${m.prefix}`
+            );
+          }
+          return msgs;
+        }
+
+        // Flow A: FREE Mage Scroll E2E (All-in-One silent background flow + Split manual flow sub-check)
+        runLua(drvL, `
+          local OS = OpenSummon
+          OS.Driver.SetHudLayout("allinone")
+          OS.db.driver.sounds = true
+          OS.Driver.SetWarlockEnabled(false)
+          OS.Driver.SetMageScrollEnabled(true)
+          OS.Driver.SetMageScrollPrice(0)
+          OS.ChannelOutbox.Reset()
+          MockState.sentAddon = {}
+          assert(OS.Driver.Open("Orgrimmar", 20000, 3) == "open")
+          OS.MainWindow.SyncCastButton()
+          assert(OS.MainWindow.miniHud:IsShown() and OS.MainWindow.miniHud.shardsText:GetText():find("Resting", 1, true) ~= nil,
+            "17y-1c Mage-only Mini HUD shardsText must show Resting")
+          assert(MockState.frames["OpenSummonCastButton"]._osAccent == "blue",
+            "17y-1c All-in-One Mage-only idle Big Button must be BLUE")
+        `, "17y-1c Flow A Driver opens FREE Mage Scroll shift");
+        relayMs(drvL, "Inn Keeper", mageL);
+
+        runLua(mageL, `
+          local OS = OpenSummon
+          local list = OS.AdapterHost.GetDrivers("Orgrimmar")
+          assert(#list == 1 and list[1].mageScroll == true and list[1].warlockOpen == false and list[1].magePrice == 0)
+          local ok = OS.Rider.BookMageScroll(list[1])
+          assert(ok == true and OS.Rider.active.isMageScroll == true and OS.Rider.active.price == 0 and OS.Rider.active.freePromised == true)
+        `, "17y-1c Flow A Mage books FREE scroll");
+        runLua(drvL, `
+          MockState.soundsPlayed = {}
+          MockState.flashedIcon = 0
+          MockState.sentChat = {}
+          MockState.invited = {}
+        `, "17y-1c Flow A Driver clear alerts/chat before free MageSS request");
+        relayMs(mageL, "Scroll Mage", drvL);
+
+        // Driver silently auto-invites free MageSS in All-in-One (0 request alert, 0 invite whisper)
+        runLua(drvL, `
+          local OS = OpenSummon
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].isMageScroll == true and OS.Driver.queue[1].price == 0)
+          assert(OS.Driver.queue[1].stage == "invited", "17y-1c auto-invite must move Mage Scroll rider to invited, got " .. tostring(OS.Driver.queue[1].stage))
+          assert(#MockState.invited == 1, "17y-1c All-in-One free MageSS must send party invite")
+          assert(#MockState.soundsPlayed == 0 and MockState.flashedIcon == 0,
+            "17y-1c All-in-One free MageSS must suppress request alert sound/flash, got sounds=" .. #MockState.soundsPlayed .. " flash=" .. MockState.flashedIcon)
+          assert(#MockState.sentChat == 0, "17y-1c All-in-One free MageSS silent auto-invite must send 0 invite whispers")
+        `, "17y-1c Flow A Driver silently auto-invites Mage");
+        relayMs(drvL, "Inn Keeper", mageL);
+
+        // Mage joins group; both sides update roster (Rider keeps full standard flow)
+        runLua(mageL, `
+          local OS = OpenSummon
+          assert(OS.Rider.active.stage == "invited")
+          OS.FireWowEvent("PARTY_INVITE_REQUEST", "Inn Keeper")
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "Inn Keeper", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.Rider.active.stage == "ingroup", "17y-1c Mage must reach ingroup stage")
+          local rp = OS.Rider.NextButtonPlan()
+          assert(rp.kind == "mage_scroll" and rp.title == "Teleport to Orgrimmar" and rp.enabled == true and rp.isMageScroll == true,
+            "17y-1c Mage ingroup NextButtonPlan mismatch: " .. tostring(rp.kind) .. "/" .. tostring(rp.title) .. "/" .. tostring(rp.enabled) .. "/" .. tostring(rp.isMageScroll))
+          assert(type(rp.macro) == "string" and rp.macro:find("/target [@party1]", 1, true) ~= nil and rp.macro:find("/use [@party1] item:213548", 1, true) ~= nil,
+            "17y-1c Mage ingroup macro mismatch: " .. tostring(rp.macro))
+          local rBtn = MockState.frames["OpenSummonRiderHudBtn"]
+          assert(rBtn ~= nil and rBtn:GetAttribute("macrotext") == rp.macro and rBtn._osAccent == "blue",
+            "17y-1c OpenSummonRiderHudBtn must bind blue MageSS macrotext, got accent=" .. tostring(rBtn and rBtn._osAccent) .. " macro=" .. tostring(rBtn and rBtn:GetAttribute("macrotext")))
+          assert(OS.MainWindow.riderHud and OS.MainWindow.riderHud.infoText:GetText():find("[MageSS]", 1, true) ~= nil,
+            "17y-1c Rider HUD must display [MageSS] badge")
+        `, "17y-1c Flow A Mage joins group");
+
+        runLua(drvL, `
+          local OS = OpenSummon
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "Scroll Mage", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.Driver.queue[1].stage == "joined")
+          -- Unselected in All-in-One: bg-free MageSS does not hijack Big Button -> BLUE idle with empty macro
+          local plan = OS.Driver.NextButtonPlan(OS.MainWindow.BuildSummonMacro)
+          assert(plan.mode == "idle" and plan.macro == "" and plan.isMageScroll == true,
+            "17y-1c All-in-One unselected bg-free MageSS Big Button must stay BLUE idle with empty macro, got mode=" .. tostring(plan.mode) .. " macro=" .. tostring(plan.macro))
+          OS.MainWindow.SyncCastButton()
+          local castBtn = MockState.frames["OpenSummonCastButton"]
+          assert(castBtn._osAccent == "blue", "17y-1c All-in-One Mage-only Big Button must be BLUE, got " .. tostring(castBtn._osAccent))
+          assert(castBtn:GetAttribute("macrotext") == "",
+            "17y-1c OpenSummonCastButton macrotext MUST remain empty for Mage Scroll")
+          assert(OS.MainWindow.miniHud.stepBar._lastLabels == OS.StepBar.MAGE_DRIVER_LABELS or OS.MainWindow.miniHud.stepBar._osLastLabels == OS.StepBar.MAGE_DRIVER_LABELS,
+            "17y-1c Driver Mini HUD stepBar must bind MAGE_DRIVER_LABELS")
+          assert(OS.MainWindow.miniHud.queueDrawer.rows[1].text:GetText():find("[MageSS]", 1, true) ~= nil,
+            "17y-1c Queue row must display [MageSS] badge")
+
+          -- Selecting row via selectedReqId shows BLUE "Waiting for Scroll Mage (MageSS)" with empty macro
+          OS.MainWindow.selectedReqId = OS.Driver.queue[1].id
+          OS.MainWindow.SyncCastButton()
+          local selPlan = OS.Driver.NextButtonPlan(OS.MainWindow.BuildSummonMacro, OS.MainWindow.selectedReqId)
+          assert(selPlan.mode == "wait" and selPlan.macro == "" and selPlan.isMageScroll == true and selPlan.title == "Waiting for Scroll Mage (MageSS)",
+            "17y-1c selected bg-free MageSS must show 'Waiting for Scroll Mage (MageSS)', got mode=" .. tostring(selPlan.mode) .. " title=" .. tostring(selPlan.title))
+          assert(castBtn._osAccent == "blue" and castBtn:GetAttribute("macrotext") == "",
+            "17y-1c selected bg-free MageSS Big Button must stay BLUE with empty macro")
+          OS.MainWindow.selectedReqId = nil
+          OS.MainWindow.SyncCastButton()
+        `, "17y-1c Flow A Driver Big Button BLUE idle unselected & BLUE wait selected");
+
+        // Mage casts Scroll of Liminal Passage (434752) + zone changes to Orgrimmar -> Rider arrives & relays Y + L
+        runLua(mageL, `
+          local OS = OpenSummon
+          OS.FireWowEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-0-1", 434752)
+          assert(OS.Rider.active.stage == "summon_accepted", "17y-1c Mage casting 434752 must move stage to summon_accepted")
+          local rp2 = OS.Rider.NextButtonPlan()
+          assert(rp2.kind == "wait" and rp2.title:find("Teleporting", 1, true) ~= nil)
+          MockState.zone = "Orgrimmar"
+          MockState.mapID = 1454
+          OS.FireWowEvent("ZONE_CHANGED_NEW_AREA")
+          assert(OS.Rider.active.stage == "arrived", "17y-1c Mage zone change to Orgrimmar must move stage to arrived")
+        `, "17y-1c Flow A Mage casts 434752 & arrives");
+        runLua(drvL, `
+          MockState.soundsPlayed = {}
+          MockState.flashedIcon = 0
+          MockState.sentChat = {}
+          MockState.uninvited = {}
+          MockState.sentAddon = {}
+        `, "17y-1c Flow A Driver reset counters before L packet");
+        relayMs(mageL, "Scroll Mage", drvL);
+
+        // Driver auto-finishes free MageSS in background on L packet (0 whisper, 0 arrived chime, relays S~done, schedules 3s UninviteUnit)
+        runLua(drvL, `
+          local OS = OpenSummon
+          assert(#OS.Driver.queue == 0, "17y-1c All-in-One free MageSS must auto-finish in background on L packet, got #queue=" .. #OS.Driver.queue)
+          assert(OS.Driver.lastCompletedMss ~= nil and OS.Driver.lastCompletedMss.rider == "Scroll Mage",
+            "17y-1c All-in-One background finish must record lastCompletedMss.rider == 'Scroll Mage'")
+          local st = OS.GetDriverStats()
+          assert(st.all.rides == 1 and st.all.gold == 0 and st.all.by.mage.r == 1 and st.all.by.mage.g == 0,
+            "17y-1c Free Mage Scroll must record 1 mage ride / 0c")
+          assert(#MockState.sentChat == 0, "17y-1c All-in-One background finish must send 0 thank-you whispers")
+          assert(#MockState.soundsPlayed == 0 and MockState.flashedIcon == 0,
+            "17y-1c All-in-One background finish must play 0 arrived chimes/flashes")
+          local sentDone = false
+          for i = 1, #MockState.sentAddon do
+            local m = MockState.sentAddon[i].msg or ""
+            if m:find("^S~") and m:find("~done", 1, true) then sentDone = true end
+          end
+          assert(sentDone, "17y-1c All-in-One background finish must relay S~done to Rider")
+          assert(#MockState.uninvited == 0, "17y-1c 8s auto-uninvite must NOT fire immediately")
+          MockState.time = MockState.time + 8.1
+          OS.RunTickers()
+          assert(#MockState.uninvited == 1 and MockState.uninvited[1] == "Scroll Mage",
+            "17y-1c after +8.1s safe UninviteUnit must fire for Scroll Mage if still in group, got " .. tostring(MockState.uninvited[1]))
+          MockState.inGroup = false
+          MockState.groupMembers = {}
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+        `, "17y-1c Flow A Driver auto-finishes free scroll in background + 3s auto-uninvite");
+        relayMs(drvL, "Inn Keeper", mageL);
+
+        runLua(mageL, `
+          local OS = OpenSummon
+          assert(OS.Rider.active ~= nil and OS.Rider.active.stage == "done")
+          OS.Rider.EndRide()
+          assert(OS.Rider.active == nil)
+          MockState.inGroup = false
+          MockState.groupMembers = {}
+          MockState.zone = "Thunder Bluff"
+          MockState.mapID = 1456
+        `, "17y-1c Flow A Mage completes ride");
+
+        // Flow A Split sub-check: hudLayout = "split" does NOT auto-finish free MageSS on L; Blue MageSS button shows "Finish free MageSS: ..." and OnThanksClicked completes it
+        const drvSplitL = createLuaState(`
+          MockState.playerName = "Split Innkeeper"
+          MockState.playerClass = "PRIEST"
+          MockState.shards = 0
+          MockState.resting = true
+          MockState.guid = "Player-4454-00003339"
+          MockState.zone = "Orgrimmar"
+          MockState.mapID = 1454
+        `);
+        runLua(drvSplitL, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.Driver.SetHudLayout("split")
+          OS.Driver.SetWarlockEnabled(false)
+          OS.Driver.SetMageScrollEnabled(true)
+          OS.Driver.SetMageScrollPrice(0)
+          OS.db.driver.autoInvite = true
+          assert(OS.Driver.Open("Orgrimmar", 20000, 3) == "open")
+          OS.Emit("RIDE_REQUEST", { id = "SpFr1", rider = "Split Mage", rawRider = "Split Mage", adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true })
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].stage == "invited")
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "Split Mage", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.Driver.queue[1].stage == "joined")
+          OS.Emit("RIDE_EVENT", { kind = "L", id = "SpFr1", from = "Split Mage" })
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].stage == "arrived",
+            "17y-1c Split Mode free MageSS MUST NOT auto-finish on L packet")
+          UI.SyncCastButton()
+          local mPlan = OS.Driver.NextButtonPlan(UI.BuildSummonMacro, nil, "mss")
+          assert(mPlan.mode == "thanks" and mPlan.isMageScroll == true and mPlan.title:find("Finish free MageSS: Split Mage", 1, true) ~= nil,
+            "17y-1c Split Mode Blue MageSS button must show 'Finish free MageSS: Split Mage', got mode=" .. tostring(mPlan.mode) .. " title=" .. tostring(mPlan.title))
+          local mBtn = MockState.frames["OpenSummonMageCastButton"]
+          assert(mBtn and mBtn:IsShown() and mBtn._osAccent == "blue" and mBtn.text:GetText():find("Finish free MageSS:", 1, true) ~= nil,
+            "17y-1c Split Mode OpenSummonMageCastButton must be BLUE with 'Finish free MageSS:' text")
+          assert(OS.Driver.OnThanksClicked("SpFr1") == true and #OS.Driver.queue == 0,
+            "17y-1c Split Mode OnThanksClicked must complete free MageSS")
+          assert(OS.Driver.lastCompletedMss ~= nil and OS.Driver.lastCompletedMss.rider == "Split Mage")
+          OS.Driver.Close()
+        `, "17y-1c Flow A Split Mode free MageSS manual Finish sub-check");
+
+        // Flow B: PAID Mage Scroll (50s = 5000c) trade flow E2E
+        runLua(drvL, `
+          local OS = OpenSummon
+          MockState.time = MockState.time + 70
+          OS.ChannelOutbox.Reset()
+          MockState.sentAddon = {}
+          OS.Driver.SetMageScrollPrice(5000)
+        `, "17y-1c Flow B Driver sets 50s Mage Scroll price");
+        relayMs(drvL, "Inn Keeper", mageL);
+
+        runLua(mageL, `
+          local OS = OpenSummon
+          MockState.time = MockState.time + 70
+          local list = OS.AdapterHost.GetDrivers("Orgrimmar")
+          assert(#list == 1 and list[1].magePrice == 5000)
+          assert(OS.Rider.BookMageScroll(list[1]) == true)
+          assert(OS.Rider.active.isMageScroll == true and OS.Rider.active.price == 5000 and OS.Rider.active.freePromised == false)
+        `, "17y-1c Flow B Mage books 50s scroll");
+        relayMs(mageL, "Scroll Mage", drvL);
+
+        runLua(drvL, `
+          local OS = OpenSummon
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].isMageScroll == true and OS.Driver.queue[1].price == 5000 and OS.Driver.queue[1].stage == "invited")
+        `, "17y-1c Flow B Driver invites paid Mage");
+        relayMs(drvL, "Inn Keeper", mageL);
+
+        runLua(mageL, `
+          local OS = OpenSummon
+          OS.FireWowEvent("PARTY_INVITE_REQUEST", "Inn Keeper")
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "Inn Keeper", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.Rider.active.stage == "ingroup")
+        `, "17y-1c Flow B Mage joins group");
+
+        runLua(drvL, `
+          local OS = OpenSummon
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "Scroll Mage", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.Driver.queue[1].stage == "joined")
+        `, "17y-1c Flow B Driver sees Mage joined");
+
+        // Rider casts 434752 + arrives in Orgrimmar -> sends Y & L (we also verify Driver party1 434752 arrival detection BEFORE relaying L!)
+        runLua(mageL, `
+          local OS = OpenSummon
+          OS.FireWowEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-0-2", 434752)
+          assert(OS.Rider.active.stage == "summon_accepted")
+          MockState.zone = "Orgrimmar"
+          MockState.mapID = 1454
+          OS.FireWowEvent("ZONE_CHANGED_NEW_AREA")
+          assert(OS.Rider.active.stage == "arrived")
+        `, "17y-1c Flow B Mage casts 434752 & arrives");
+
+        runLua(drvL, `
+          local OS = OpenSummon
+          -- Driver detects party1 UNIT_SPELLCAST_SUCCEEDED 434752 -> summon_accepted, then post-accept arrival -> arrived
+          OS.FireWowEvent("UNIT_SPELLCAST_SUCCEEDED", "party1", "Cast-0-2", 434752)
+          assert(OS.Driver.queue[1].stage == "summon_accepted", "17y-1c Driver party1 434752 cast must advance Mage Scroll rider to summon_accepted, got " .. tostring(OS.Driver.queue[1].stage))
+          MockState.visibleUnits = { party1 = true }
+          function UnitIsVisible(u) return MockState.visibleUnits[u] == true end
+          OS.Driver.ScanRoster()
+          MockState.visibleUnits = nil
+          UnitIsVisible = nil
+          assert(OS.Driver.queue[1].stage == "arrived", "17y-1c Driver post-summon_accepted visibility must advance Mage Scroll rider to arrived, got " .. tostring(OS.Driver.queue[1].stage))
+          local plan = OS.Driver.NextButtonPlan(OS.MainWindow.BuildSummonMacro)
+          assert(plan.mode == "trade" and plan.title:find("50s", 1, true) ~= nil,
+            "17y-1c Paid arrived Mage Scroll Big Button must prompt Open Trade (50s), got " .. tostring(plan.mode) .. "/" .. tostring(plan.title))
+        `, "17y-1c Flow B Driver detects party1 434752 & prompts 50s trade");
+        relayMs(drvL, "Inn Keeper", mageL);
+
+        // Rider trades 50s to Inn Keeper; Driver verifies 50s trade -> paid -> Finish -> Done
+        runLua(mageL, `
+          local OS = OpenSummon
+          MockState.npcName = "Inn Keeper"
+          OS.FireWowEvent("TRADE_SHOW")
+          MockState.playerTradeMoney = 5000
+          OS.FireWowEvent("TRADE_MONEY_CHANGED")
+          OS.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+          assert(OS.Rider.active.stage == "paid" and OS.Rider.active.paid == true,
+            "17y-1c Rider 50s trade must mark paid")
+        `, "17y-1c Flow B Mage pays 50s trade");
+        relayMs(mageL, "Scroll Mage", drvL);
+
+        runLua(drvL, `
+          local OS = OpenSummon
+          MockState.npcName = "Scroll Mage"
+          OS.FireWowEvent("TRADE_SHOW")
+          MockState.targetTradeMoney = 5000
+          MockState.playerTradeMoney = 0
+          OS.FireWowEvent("TRADE_MONEY_CHANGED")
+          OS.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+          assert(OS.Driver.queue[1].stage == "paid" and OS.Driver.queue[1].paid == true and OS.Driver.queue[1].paidAmount == 5000,
+            "17y-1c Driver 50s trade must mark paid with paidAmount==5000")
+          local plan = OS.Driver.NextButtonPlan(OS.MainWindow.BuildSummonMacro)
+          assert(plan.mode == "thanks", "17y-1c Paid Mage Scroll Big Button must switch to thanks")
+          assert(OS.Driver.OnThanksClicked(OS.Driver.queue[1].id) == true and #OS.Driver.queue == 0)
+          local st = OS.GetDriverStats()
+          assert(st.all.rides == 2 and st.all.gold == 5000 and st.all.by.mage.r == 2 and st.all.by.mage.g == 5000,
+            "17y-1c Paid Mage Scroll must record 2 total mage rides / 5000c, got r=" .. tostring(st.all.by.mage.r) .. " g=" .. tostring(st.all.by.mage.g))
+        `, "17y-1c Flow B Driver receives 50s & finishes");
+        relayMs(drvL, "Inn Keeper", mageL);
+
+        runLua(mageL, `
+          local OS = OpenSummon
+          assert(OS.Rider.active ~= nil and OS.Rider.active.stage == "done")
+          OS.Rider.EndRide()
+          assert(OS.Rider.active == nil)
+        `, "17y-1c Flow B Mage done");
+
+        // 17y-1d (#7 Mage Scroll Service): World Map popover OpenSummonMapMageBtn, 192<->232 resize, 0 overlaps/OOB, 0 post-build :SetBackdrop(
+        const L1d = createLuaState(`
+          MockState.playerName = "Map Mage"
+          MockState.playerClass = "WARRIOR"
+          MockState.resting = true
+          MockState.liminalScrolls = 1
+          MockState.zone = "Thunder Bluff"
+          MockState.mapID = 1456
+        `);
+        runLua(L1d, `
+          local OS = OpenSummon
+          local WMP = OS.WorldMapPins
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          local fakeChild = CreateFrame("Frame", nil, UIParent)
+          fakeChild:SetSize(1000, 500)
+          fakeChild:SetScale(0.5)
+          WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent)
+          WorldMapFrame.ScrollContainer = { Child = fakeChild }
+          WorldMapFrame.GetMapID = function() return 1454 end
+          WorldMapFrame:Show()
+
+          OS.AdapterHost.ClearSightings()
+          OS.AdapterHost.ReportDriver("native", { name = "Lock Pin", dest = "Orgrimmar", mapID = 1454, x = 0.25, y = 0.45, price = 20000, state = "open", seats = 3, warlockOpen = true, mageScroll = false, faction = "H" })
+          OS.AdapterHost.ReportDriver("native", { name = "Mage Pin", dest = "Crossroads", mapID = 1454, x = 0.55, y = 0.45, price = 20000, state = "open", seats = 3, warlockOpen = false, mageScroll = true, magePrice = 0, resting = true, faction = "H" })
+          OS.AdapterHost.ReportDriver("native", { name = "Dual Pin", dest = "Ratchet", mapID = 1454, x = 0.78, y = 0.65, price = 20000, state = "open", seats = 3, warlockOpen = true, mageScroll = true, magePrice = 5000, resting = true, faction = "H" })
+          WMP.Refresh()
+
+          local pLock, pMage, pDual
+          for i = 1, #WMP.pins do
+            local pin = WMP.pins[i]
+            if pin and pin:IsShown() and pin._offer then
+              if pin._offer.dest == "Orgrimmar" then pLock = pin
+              elseif pin._offer.dest == "Crossroads" then pMage = pin
+              elseif pin._offer.dest == "Ratchet" then pDual = pin end
+            end
+          end
+          assert(pLock and pMage and pDual, "17y-1d expected Lock, Mage-only, and Dual pins on map 1454")
+          assert(pMage._offer.onlyMage == true and pMage.priceText:GetText():find("FREE", 1, true) ~= nil,
+            "17y-1d Mage-only pin must show blue FREE price pill")
+
+          local function checkPopGeom(pop, expH, expectMage)
+            assert(pop:GetWidth() == 308 and pop:GetHeight() == expH,
+              "17y-1d popover size mismatch: expected 308x" .. expH .. ", got " .. pop:GetWidth() .. "x" .. pop:GetHeight())
+            local pL, pT = pop:GetLeft(), pop:GetTop()
+            -- Verify priceTxt right-anchor and titleTxt/badgeTxt explicit TOPLEFT + RIGHT-to-priceTxt anchors
+            local prPlain = (pop.priceTxt:GetText() or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+            local prX2 = pop.priceTxt:GetLeft() - pL
+            local prX1 = prX2 - math.max(1, #prPlain) * 6
+            local prY1 = pT - pop.priceTxt:GetTop()
+            local prY2 = prY1 + 15
+            local rects = {
+              { nm = "priceTxt", x1 = prX1, y1 = prY1, x2 = prX2, y2 = prY2 },
+            }
+            for _, hdr in ipairs({ { "titleTxt", pop.titleTxt, 13 }, { "badgeTxt", pop.badgeTxt, 11 } }) do
+              local nm, fs, lh = hdr[1], hdr[2], hdr[3]
+              assert(fs ~= nil and fs:IsShown(), "17y-1d popover header '" .. nm .. "' must be shown")
+              local p1, r1, rp1, ox1, oy1 = fs:GetPoint(1)
+              local p2, r2, rp2, ox2 = fs:GetPoint(2)
+              assert(p1 == "TOPLEFT" and r1 == pop and rp1 == "TOPLEFT", "17y-1d " .. nm .. " point 1 must be TOPLEFT on pop")
+              if nm == "titleTxt" then
+                assert(p2 == "TOPRIGHT" and r2 == pop.priceTxt and rp2 == "TOPLEFT", "17y-1d titleTxt point 2 must constrain TOPRIGHT to priceTxt TOPLEFT")
+              else
+                assert(p2 == "TOPRIGHT" and r2 == pop and rp2 == "TOPRIGHT", "17y-1d badgeTxt point 2 must constrain TOPRIGHT to pop TOPRIGHT")
+              end
+              local hx1, hy1 = ox1, -oy1
+              local hx2 = (nm == "titleTxt") and (prX1 + (ox2 or 0)) or (308 + (ox2 or 0))
+              local hy2 = (-oy1) + lh
+              assert(hx1 >= 0 and hy1 >= 0 and hx2 > hx1 and hx2 <= 308 and hy2 <= expH,
+                string.format("17y-1d popover '%s' OOB in 308x%d: [%.1f,%.1f]-[%.1f,%.1f]", nm, expH, hx1, hy1, hx2, hy2))
+              rects[#rects + 1] = { nm = nm, x1 = hx1, y1 = hy1, x2 = hx2, y2 = hy2 }
+            end
+            local frames = {
+              { "closeBtn", pop.closeBtn },
+              { "reqBtn", pop.reqBtn },
+              { "browseBtn", pop.browseBtn },
+            }
+            if expectMage then frames[#frames + 1] = { "mageBtn", pop.mageBtn } end
+            for i = 1, #frames do
+              local nm, w = frames[i][1], frames[i][2]
+              assert(w ~= nil and w:IsShown(), "17y-1d popover frame '" .. nm .. "' must be shown")
+              local x1, y1 = w:GetLeft() - pL, pT - w:GetTop()
+              local x2, y2 = w:GetRight() - pL, pT - w:GetBottom()
+              assert(x1 >= 0 and y1 >= 0 and x2 <= 308 and y2 <= expH,
+                string.format("17y-1d popover '%s' OOB in 308x%d: [%.1f,%.1f]-[%.1f,%.1f]", nm, expH, x1, y1, x2, y2))
+              rects[#rects + 1] = { nm = nm, x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+            end
+            for i = 1, #rects do
+              for j = i + 1, #rects do
+                local r1, r2 = rects[i], rects[j]
+                assert(not (r1.x1 < r2.x2 and r2.x1 < r1.x2 and r1.y1 < r2.y2 and r2.y1 < r1.y2),
+                  string.format("17y-1d popover overlap between '%s' [%.1f,%.1f]-[%.1f,%.1f] and '%s' [%.1f,%.1f]-[%.1f,%.1f]",
+                    r1.nm, r1.x1, r1.y1, r1.x2, r1.y2, r2.nm, r2.x1, r2.y1, r2.x2, r2.y2))
+              end
+            end
+          end
+
+          -- Open popover on Warlock-only pin (first build -> 192px)
+          WMP.ShowPopover(pLock)
+          local pop = MockState.frames["OpenSummonMapPopover"]
+          local mb = MockState.frames["OpenSummonMapMageBtn"]
+          assert(pop ~= nil and pop:IsShown() and mb ~= nil and mb == pop.mageBtn and not mb:IsShown(),
+            "17y-1d Warlock-only popover must build OpenSummonMapMageBtn hidden")
+          local bdAfterBuild = MockState.setBackdropCalls
+          checkPopGeom(pop, 192, false)
+
+          -- Switch to Mage-only pin -> resizes 192 -> 232, shows blue OpenSummonMapMageBtn, 0 post-build SetBackdrop
+          WMP.ShowPopover(pMage)
+          assert(pop:IsShown() and mb:IsShown() and mb.text:GetText() == "Request MageSS (FREE)",
+            "17y-1d Mage-only popover must show OpenSummonMapMageBtn")
+          assert(pop.reqBtn._osDimmed == true and pop.reqBtn.sub:GetText():find("MageSS only", 1, true) ~= nil,
+            "17y-1d Mage-only popover must dim Warlock reqBtn")
+          checkPopGeom(pop, 232, true)
+          assert(MockState.setBackdropCalls == bdAfterBuild,
+            "17y-1d post-build popover resize 192->232 must do 0 SetBackdrop calls, delta=" .. tostring(MockState.setBackdropCalls - bdAfterBuild))
+
+          -- Tooltip check on OpenSummonMapMageBtn: non-Mage vs ready resting Mage
+          mb._scripts["OnEnter"](mb)
+          local sawNotMage = false
+          for i = 1, #GameTooltip._lines do
+            if GameTooltip._lines[i]:find("Requires Mage class", 1, true) then sawNotMage = true end
+          end
+          assert(sawNotMage, "17y-1d OpenSummonMapMageBtn tooltip must warn 'Requires Mage class' for non-Mage")
+          mb._scripts["OnLeave"](mb)
+
+          -- Switch to Dual pin -> 232px, both Warlock reqBtn active AND Mage button shown, click books Mage Scroll & hides popover
+          MockState.playerClass = "MAGE"
+          WMP.ShowPopover(pDual)
+          assert(pop:IsShown() and mb:IsShown() and pop.reqBtn._osDimmed == false)
+          checkPopGeom(pop, 232, true)
+          mb._scripts["OnEnter"](mb)
+          local sawReady = false
+          for i = 1, #GameTooltip._lines do
+            if GameTooltip._lines[i]:find("Ready", 1, true) then sawReady = true end
+          end
+          assert(sawReady, "17y-1d OpenSummonMapMageBtn tooltip must show Ready for resting Mage with scroll")
+          mb._scripts["OnClick"](mb)
+          assert(not pop:IsShown() and OS.Rider.active ~= nil and OS.Rider.active.isMageScroll == true and OS.Rider.active.price == 5000,
+            "17y-1d clicking OpenSummonMapMageBtn must book Dual Pin Mage Scroll (50s) and hide popover")
+          OS.Rider.Cancel()
+
+          -- Re-open on Warlock-only pin -> resizes back 232 -> 192 with 0 post-build SetBackdrop
+          WMP.ShowPopover(pLock)
+          assert(pop:IsShown() and not mb:IsShown())
+          checkPopGeom(pop, 192, false)
+          assert(MockState.setBackdropCalls == bdAfterBuild,
+            "17y-1d post-build popover resize 232->192 must do 0 SetBackdrop calls")
+          WorldMapFrame:Hide()
+          WorldMapFrame = nil
+        `, "17y-1d #7 World Map popover OpenSummonMapMageBtn, 192<->232 resize, 0 overlaps/OOB & 0 post-build SetBackdrop");
+
+        // 17y-2 (#14 Aggressive Whispers): Default OFF ignores triggers, Enabled ON accepts positives & rejects negatives, custom trigger words & Mage-only skip
+        const L2 = createLuaState(`
+          MockState.playerName = "Whisp Lock"
+          MockState.playerClass = "WARLOCK"
+          MockState.shards = 10
+          MockState.resting = true
+        `);
+        runLua(L2, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          assert(OS.db.driver.aggressiveWhispers == false and OS.db.driver.aggressiveWords == "sum, summ, +, +1, 1+, 1, inv",
+            "17y-2 default aggressiveWhispers must be false with default word list")
+          assert(OS.Driver.Open("Orgrimmar", 20000, 3) == "open")
+
+          -- Default OFF: "sum pls", "summ me", "+", "inv" are ALL ignored
+          OS.FireWowEvent("CHAT_MSG_WHISPER", "sum pls", "OffOne")
+          OS.FireWowEvent("CHAT_MSG_WHISPER", "+", "OffTwo")
+          OS.FireWowEvent("CHAT_MSG_WHISPER", "inv", "OffThree")
+          OS.FireWowEvent("CHAT_MSG_WHISPER", "summ me", "OffFour")
+          assert(#OS.Driver.queue == 0 and #MockState.invited == 0,
+            "17y-2 aggressiveWhispers OFF must ignore 'sum pls', '+', 'inv', 'summ me', got q=" .. #OS.Driver.queue)
+
+          -- Exact whisperKeyword ("summon") still works when aggressiveWhispers is OFF
+          OS.FireWowEvent("CHAT_MSG_WHISPER", "summon please", "ExactOne")
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].rider == "ExactOne",
+            "17y-2 exact whisperKeyword must work with aggressiveWhispers OFF")
+          OS.Driver.Decline(OS.Driver.queue[1].id, "busy")
+          assert(#OS.Driver.queue == 0)
+
+          -- Enable Aggressive Whispers via Settings UI
+          UI.ShowTab("settings")
+          local sp = UI.panels.settings
+          assert(sp.aggWhispBtn ~= nil and sp.aggWhispBtn:GetWidth() == 44 and sp.aggWhispBtn:GetHeight() == 20)
+          assert(sp.aggWordsBox ~= nil and sp.aggWordsBox:GetWidth() == 224 and sp.aggWordsBox:GetHeight() == 20)
+          assert(sp.aggWhispBtn.text:GetText() == "OFF" and sp.aggWordsBox:GetText() == "sum, summ, +, +1, 1+, 1, inv")
+          sp.aggWhispBtn._scripts["OnClick"](sp.aggWhispBtn)
+          assert(OS.db.driver.aggressiveWhispers == true and sp.aggWhispBtn.text:GetText() == "ON")
+
+          -- Positive triggers MUST all auto-queue & invite
+          local positives = {
+            { "PosSum", "sum pls" },
+            { "PosSumm", "summ me" },
+            { "PosPlus", "+" },
+            { "PosPlusPls", "+ pls" },
+            { "PosPlus1", "+1" },
+            { "PosPlus1Pls", "+1 pls" },
+            { "Pos1Plus", "1+" },
+            { "PosOne", "1" },
+            { "PosOneBang", "1!" },
+            { "PosInv", "inv" },
+          }
+          for i = 1, #positives do
+            local who, msg = positives[i][1], positives[i][2]
+            MockState.invited = {}
+            OS.FireWowEvent("CHAT_MSG_WHISPER", msg, who)
+            assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].rider == who and OS.Driver.queue[1].adapterId == "whisper",
+              "17y-2 positive aggressive whisper '" .. msg .. "' must queue " .. who)
+            assert(#MockState.invited == 1 and MockState.invited[1] == who,
+              "17y-2 positive aggressive whisper '" .. msg .. "' must auto-invite " .. who)
+            OS.Driver.Decline(OS.Driver.queue[1].id, "busy")
+          end
+
+          -- Negative / ambiguous / polite messages MUST all be rejected
+          local negatives = {
+            { "NegQ", "sum?" },
+            { "NegThanksSum", "thanks sum" },
+            { "NegSummer", "summer" },
+            { "NegMath", "2+2" },
+            { "NegThanksPlus", "thanks +" },
+            { "NegCancelPlus", "cancel +" },
+            { "NegHowMuch", "how much sum" },
+            { "NegThxInv", "thx inv" },
+            { "NegNvmPlus", "nvm +" },
+            { "NegWait1", "wait 1 min" },
+            { "NegSlot1", "slot 1" },
+            { "Neg1g", "1g" },
+            { "Neg1Q", "1?" },
+            { "NegP1Q", "+1?" },
+            { "NegThx1", "thanks 1" },
+          }
+          for i = 1, #negatives do
+            local who, msg = negatives[i][1], negatives[i][2]
+            MockState.invited = {}
+            OS.FireWowEvent("CHAT_MSG_WHISPER", msg, who)
+            assert(#OS.Driver.queue == 0 and #MockState.invited == 0,
+              "17y-2 negative whisper '" .. msg .. "' MUST be rejected, got q=" .. #OS.Driver.queue)
+          end
+
+          -- Custom edited trigger words via Settings aggWordsBox
+          sp.aggWordsBox:SetFocus()
+          sp.aggWordsBox:SetText("taxi, portme, !!")
+          sp.aggWordsBox._scripts["OnEnterPressed"](sp.aggWordsBox)
+          assert(OS.db.driver.aggressiveWords == "taxi, portme, !!",
+            "17y-2 custom aggressiveWords must save on Enter, got " .. tostring(OS.db.driver.aggressiveWords))
+
+          local customPos = { { "Cust1", "taxi pls" }, { "Cust2", "portme now" }, { "Cust3", "!!" } }
+          for i = 1, #customPos do
+            OS.FireWowEvent("CHAT_MSG_WHISPER", customPos[i][2], customPos[i][1])
+            assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].rider == customPos[i][1],
+              "17y-2 custom trigger '" .. customPos[i][2] .. "' must match")
+            OS.Driver.Decline(OS.Driver.queue[1].id, "busy")
+          end
+          -- Old word no longer matches; '?' and 'thanks' still blocked on custom words
+          OS.FireWowEvent("CHAT_MSG_WHISPER", "sum pls", "OldWord")
+          OS.FireWowEvent("CHAT_MSG_WHISPER", "taxi?", "CustQ")
+          OS.FireWowEvent("CHAT_MSG_WHISPER", "thanks taxi", "CustThx")
+          assert(#OS.Driver.queue == 0, "17y-2 old trigger / '?' / 'thanks' on custom trigger must be rejected")
+
+          -- Clearing box resets to default "sum, summ, +, +1, 1+, 1, inv"
+          sp.aggWordsBox:SetFocus()
+          sp.aggWordsBox:SetText("   ")
+          sp.aggWordsBox._scripts["OnEnterPressed"](sp.aggWordsBox)
+          assert(OS.db.driver.aggressiveWords == "sum, summ, +, +1, 1+, 1, inv", "17y-2 empty aggWordsBox must reset to default")
+
+          -- Warlock OFF (Mage-only shift) ignores whispers
+          OS.Driver.SetMageScrollEnabled(true)
+          OS.Driver.SetWarlockEnabled(false)
+          OS.FireWowEvent("CHAT_MSG_WHISPER", "sum pls", "MageOnlyWhisp")
+          OS.FireWowEvent("CHAT_MSG_WHISPER", "summon", "MageOnlyExact")
+          assert(#OS.Driver.queue == 0, "17y-2 Mage-only shift (warlockEnabled=false) must ignore whispers")
+          OS.Driver.Close()
+        `, "17y-2 #14 Aggressive Whispers default OFF, ON positives/negatives, custom words & Mage-only skip");
+
+        // 17y-3 (#15 Driver Statistics + Per-Service Earnings + Drive Overview/Statistics UI Geometry + Test Mode exclusion)
+        const L3 = createLuaState(`
+          MockState.playerName = "Stats Lock"
+          MockState.playerClass = "WARLOCK"
+          MockState.shards = 20
+          MockState.resting = true
+          MockState.time = 1000
+          MockState.epoch = 1735603200
+        `);
+        runLua(L3, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          OS.Driver.SetWarlockEnabled(true)
+          OS.Driver.SetMageScrollEnabled(true)
+          OS.Driver.SetMageScrollPrice(5000)
+          OS.AdapterHost.SetEnabled("wyft", true)
+          OS.AdapterHost.SetEnabled("sumunion", true)
+          assert(OS.Driver.Open("Orgrimmar", 20000, 3) == "open")
+
+          -- Accumulate 1200s open, pause 600s (MUST be excluded!), resume 600s open -> total 1800s (30m)
+          MockState.time = MockState.time + 1200
+          OS.Driver.Pause("manual")
+          MockState.time = MockState.time + 600
+          OS.Driver.Resume()
+          MockState.time = MockState.time + 600
+
+          -- Complete 6 rides across all 6 sources through real Driver engine + verify ZERO double-counting
+          local function runRide(id, rider, adapterId, price, isMage, leaveBeforeDone)
+            OS.Driver.SetPrice(price)
+            if isMage then OS.Driver.SetMageScrollPrice(price) end
+            OS.Emit("RIDE_REQUEST", {
+              id = id, rider = rider, rawRider = rider, adapterId = adapterId,
+              dest = "Orgrimmar", price = price, isMageScroll = isMage and true or false,
+            })
+            assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].id == id, "17y-3 failed to queue " .. id)
+            local q = OS.Driver.queue[1]
+            if q.status == "pending" then assert(OS.Driver.OnInviteClicked(id) == true) end
+            MockState.inGroup = true
+            MockState.groupMembers = { { unit = "party1", name = rider, connected = true } }
+            OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+            q.stage = "arrived"
+            if price > 0 then
+              MockState.npcName = rider
+              OS.FireWowEvent("TRADE_SHOW")
+              MockState.targetTradeMoney = price
+              MockState.playerTradeMoney = 0
+              OS.FireWowEvent("TRADE_MONEY_CHANGED")
+              OS.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+              assert(q.stage == "paid" and q.paidAmount == price, "17y-3 trade paid mismatch for " .. id)
+            end
+            if leaveBeforeDone then
+              -- Rider leaves group while paid -> ScanRoster records once & removes from queue; duplicate MarkDone must return false & NOT double-count
+              MockState.inGroup = false
+              MockState.groupMembers = {}
+              OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+              assert(#OS.Driver.queue == 0, "17y-3 roster leave on paid ride must complete & remove row")
+              assert(OS.Driver.MarkDone(id) == false, "17y-3 duplicate MarkDone after roster leave must return false")
+            else
+              assert(OS.Driver.MarkDone(id) == true and #OS.Driver.queue == 0)
+              assert(OS.Driver.MarkDone(id) == false, "17y-3 duplicate MarkDone must return false")
+              MockState.inGroup = false
+              MockState.groupMembers = {}
+              OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+            end
+          end
+
+          runRide("StatNa", "Rider Nat", "native",   20000, false, false) -- 2g
+          runRide("StatWu", "Rider Wub", "wuber",    10000, false, true)  -- 1g (roster-leave + duplicate MarkDone check)
+          runRide("StatWy", "Rider Wyf", "wyft",     0,     false, false) -- 0g
+          runRide("StatSu", "Rider Sun", "sumunion", 0,     false, false) -- 0g
+          runRide("StatWh", "Rider Whi", "whisper",  30000, false, true)  -- 3g (roster-leave + duplicate MarkDone check)
+          runRide("StatMg", "Rider Mag", "native",   5000,  true,  false) -- 50s Mage Scroll -> must bucket under 'mage', NOT 'native'
+
+          local st = OS.GetDriverStats()
+          assert(st.all.rides == 6 and st.all.gold == 65000 and st.all.secs == 1800,
+            string.format("17y-3 all totals mismatch: r=%s g=%s s=%s", tostring(st.all.rides), tostring(st.all.gold), tostring(st.all.secs)))
+          assert(st.today.rides == 6 and st.today.gold == 65000 and st.today.secs == 1800,
+            "17y-3 today totals must match all on day 0")
+          assert(st.all.avgPerHour == 130000,
+            "17y-3 avgPerHour must be floor(65000*3600/1800)=130000, got " .. tostring(st.all.avgPerHour))
+
+          local expBy = {
+            native = { 1, 20000 },
+            wuber = { 1, 10000 },
+            wyft = { 1, 0 },
+            sumunion = { 1, 0 },
+            whisper = { 1, 30000 },
+            mage = { 1, 5000 },
+          }
+          for src, exp in pairs(expBy) do
+            assert(st.all.by[src].r == exp[1] and st.all.by[src].g == exp[2],
+              string.format("17y-3 all.by[%s] expected (%d,%d), got (%s,%s)", src, exp[1], exp[2], tostring(st.all.by[src].r), tostring(st.all.by[src].g)))
+            assert(st.today.by[src].r == exp[1] and st.today.by[src].g == exp[2],
+              "17y-3 today.by[" .. src .. "] mismatch")
+          end
+
+          -- Test Mode rides & time must NOT pollute driverLog
+          OS.Driver.Close()
+          OS.TestMode.SetEnabled(true)
+          assert(OS.Driver.Open("Orgrimmar", 50000, 3) == "open")
+          MockState.time = MockState.time + 300
+          assert(OS.RecordDriverRide(99999, "native") == 0, "17y-3 Test Mode RecordDriverRide must be ignored")
+          assert(OS.RecordDriverTime(300) == 0, "17y-3 Test Mode RecordDriverTime must be ignored")
+          OS.Driver.Close()
+          OS.TestMode.SetEnabled(false)
+          local stAfterTm = OS.GetDriverStats()
+          assert(stAfterTm.all.rides == 6 and stAfterTm.all.gold == 65000 and stAfterTm.all.secs == 1800,
+            "17y-3 Test Mode must NOT pollute driverLog")
+
+          -- Multi-day 7d / 30d window rollup & 31-day pruning
+          local day0Key = tostring(math.floor(MockState.epoch / 86400))
+          -- Day +5: add 1 wuber ride (10000c) & 600s
+          MockState.epoch = MockState.epoch + 5 * 86400
+          OS.RecordDriverRide(10000, "wuber")
+          OS.RecordDriverTime(600)
+          local st5 = OS.GetDriverStats()
+          assert(st5.today.rides == 1 and st5.today.gold == 10000 and st5.today.secs == 600)
+          assert(st5.d7.rides == 7 and st5.d7.gold == 75000 and st5.d7.secs == 2400)
+          assert(st5.d30.rides == 7 and st5.all.rides == 7)
+
+          -- Day +10: add 1 mage ride (5000c) & 300s -> Day 0 falls out of d7 (10d old), stays in d30
+          MockState.epoch = MockState.epoch + 5 * 86400
+          OS.RecordDriverRide(5000, "mage")
+          OS.RecordDriverTime(300)
+          local st10 = OS.GetDriverStats()
+          assert(st10.today.rides == 1 and st10.today.gold == 5000 and st10.today.secs == 300)
+          assert(st10.d7.rides == 2 and st10.d7.gold == 15000 and st10.d7.secs == 900,
+            "17y-3 d7 at day+10 must include day+5 & day+10 only, got r=" .. tostring(st10.d7.rides) .. " g=" .. tostring(st10.d7.gold))
+          assert(st10.d30.rides == 8 and st10.d30.gold == 80000 and st10.d30.secs == 2700)
+          assert(st10.all.rides == 8 and st10.all.gold == 80000 and st10.all.secs == 2700)
+
+          -- Day +35: Day 0 is 35 days old (>30) -> pruned from driverLog.days; Day +10 (25d old) stays in d30; all preserves lifetime totals
+          MockState.epoch = MockState.epoch + 25 * 86400
+          local st35 = OS.GetDriverStats()
+          assert(OS.db.stats.driverLog.days[day0Key] == nil, "17y-3 31-day pruning must drop day 0 bucket at day+35")
+          assert(st35.today.rides == 0 and st35.d7.rides == 0 and st35.d30.rides == 1 and st35.d30.gold == 5000 and st35.all.rides == 8 and st35.all.gold == 80000,
+            "17y-3 day+35 rollup mismatch: today=" .. st35.today.rides .. " d7=" .. st35.d7.rides .. " d30=" .. st35.d30.rides .. " all=" .. st35.all.rides)
+
+          -- Drive Overview | Statistics UI tab switching + full geometry audit + 0 post-build SetBackdrop + 2-click ResetDriverStats()
+          local function checkChildrenNoOverlap(container, maxW, maxH, label)
+            local cL, cT = container:GetLeft(), container:GetTop()
+            local rects = {}
+            for i = 1, #container._children do
+              local ch = container._children[i]
+              if ch:IsShown() then
+                local x1, y1 = ch:GetLeft() - cL, cT - ch:GetTop()
+                local x2, y2
+                if ch._type == "FontString" then
+                  local plain = (ch:GetText() or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+                  local rx2 = ch:GetRight() - cL
+                  x2 = (rx2 > x1) and rx2 or (x1 + math.max(1, #plain) * 6)
+                  local lineH = (ch._fontObj == "GameFontNormal") and 13 or 11
+                  y2 = y1 + (ch._wordWrap and (lineH * 2 + 2) or lineH)
+                else
+                  x2, y2 = ch:GetRight() - cL, cT - ch:GetBottom()
+                end
+                assert(x1 >= -0.1 and y1 >= -0.1 and x2 <= maxW + 0.1 and y2 <= maxH + 0.1,
+                  string.format("17y-3 %s child #%d (%s '%s') OOB in %dx%d: [%.1f,%.1f]-[%.1f,%.1f]",
+                    label, i, tostring(ch._type), tostring(ch:GetText()), maxW, maxH, x1, y1, x2, y2))
+                rects[#rects + 1] = { idx = i, kind = ch._type, txt = ch:GetText(), x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+              end
+            end
+            for i = 1, #rects do
+              for j = i + 1, #rects do
+                local r1, r2 = rects[i], rects[j]
+                assert(not (r1.x1 < r2.x2 and r2.x1 < r1.x2 and r1.y1 < r2.y2 and r2.y1 < r1.y2),
+                  string.format("17y-3 %s overlap between #%d (%s '%s' [%.1f,%.1f]-[%.1f,%.1f]) and #%d (%s '%s' [%.1f,%.1f]-[%.1f,%.1f])",
+                    label, r1.idx, r1.kind, r1.txt, r1.x1, r1.y1, r1.x2, r1.y2, r2.idx, r2.kind, r2.txt, r2.x1, r2.y1, r2.x2, r2.y2))
+              end
+            end
+          end
+
+          UI.ShowTab("drive")
+          local dp = UI.panels.drive
+          local bdAfterDriveBuild = MockState.setBackdropCalls
+          assert(UI.driveMode == "overview" and dp.overviewWrap:IsShown() and not dp.statsWrap:IsShown())
+
+          -- Check Drive Overview geometry (both empty crew and 3 crew members)
+          checkChildrenNoOverlap(dp, 480, 462, "drivePanel(overview)")
+          checkChildrenNoOverlap(dp.overviewWrap, 480, 428, "overviewWrap")
+          for ci = 1, 3 do
+            local card = dp.overviewWrap._children[ci]
+            checkChildrenNoOverlap(card, card:GetWidth(), card:GetHeight(), "overviewCard#" .. ci .. "(empty)")
+          end
+          OS.Driver.AddCrew("Crew One")
+          OS.Driver.AddCrew("Crew Two")
+          OS.Driver.AddCrew("Crew Three")
+          UI.RefreshDrive()
+          local crewCard = dp.overviewWrap._children[3]
+          checkChildrenNoOverlap(crewCard, crewCard:GetWidth(), crewCard:GetHeight(), "overviewCrewCard(3crew)")
+
+          -- Switch to Statistics tab via button click + verify /os stats
+          dp.modeStatsBtn._scripts["OnClick"](dp.modeStatsBtn)
+          assert(UI.driveMode == "stats" and dp.statsWrap:IsShown() and not dp.overviewWrap:IsShown(),
+            "17y-3 clicking Statistics tab must show statsWrap and hide overviewWrap")
+          checkChildrenNoOverlap(dp, 480, 462, "drivePanel(stats)")
+          checkChildrenNoOverlap(dp.statsWrap, 464, 422, "statsWrap")
+          checkChildrenNoOverlap(dp.statsWrap.card1, 464, 162, "statsCard1")
+          checkChildrenNoOverlap(dp.statsWrap.card2, 464, 214, "statsCard2")
+          for i = 1, #dp.statsPeriodRows do
+            checkChildrenNoOverlap(dp.statsPeriodRows[i], 444, 24, "statsPeriodRow#" .. i)
+          end
+          for i = 1, #dp.statsServiceRows do
+            checkChildrenNoOverlap(dp.statsServiceRows[i], 444, 23, "statsServiceRow#" .. i)
+          end
+
+          -- Verify All Time values & clicking Today/7d/30d/All period rows updates Card 2
+          assert(dp.statsPeriodRows[4].ridesText:GetText() == "8" and dp.statsPeriodRows[4].goldText:GetText() == "8g" and dp.statsPeriodRows[4].timeText:GetText() == "45m",
+            "17y-3 All Time row text mismatch: r=" .. dp.statsPeriodRows[4].ridesText:GetText() .. " g=" .. dp.statsPeriodRows[4].goldText:GetText() .. " t=" .. dp.statsPeriodRows[4].timeText:GetText())
+          dp.statsPeriodRows[1]._scripts["OnClick"](dp.statsPeriodRows[1])
+          assert(UI.statsPeriod == "today" and dp.statsWrap.card2Title:GetText():find("Today", 1, true) ~= nil and dp.statsServiceRows[1].shareText:GetText() == "--",
+            "17y-3 Today period row click must show '--' share when totalGold==0")
+          dp.statsPeriodRows[3]._scripts["OnClick"](dp.statsPeriodRows[3])
+          assert(UI.statsPeriod == "30d" and dp.statsWrap.card2Title:GetText():find("30 Days", 1, true) ~= nil and dp.statsServiceRows[6].shareText:GetText() == "100%",
+            "17y-3 30 Days period row click must show 100% share for mage")
+          dp.statsPeriodRows[4]._scripts["OnClick"](dp.statsPeriodRows[4])
+          assert(UI.statsPeriod == "all" and dp.statsServiceRows[5].shareText:GetText() == "38%",
+            "17y-3 All Time whisper share (30000/80000=37.5->38%) mismatch, got " .. tostring(dp.statsServiceRows[5].shareText:GetText()))
+
+          -- Switch Overview <-> Statistics via buttons & /os stats -> 0 post-build SetBackdrop calls
+          dp.modeOverviewBtn._scripts["OnClick"](dp.modeOverviewBtn)
+          assert(UI.driveMode == "overview" and dp.overviewWrap:IsShown() and not dp.statsWrap:IsShown())
+          SlashCmdList.OPENSUMMON("stats")
+          assert(UI.driveMode == "stats" and dp.statsWrap:IsShown() and not dp.overviewWrap:IsShown(),
+            "17y-3 /os stats must open Drive Statistics tab")
+          assert(MockState.setBackdropCalls == bdAfterDriveBuild,
+            "17y-3 Drive Overview <-> Statistics tab switching must do 0 post-build SetBackdrop calls, delta=" .. tostring(MockState.setBackdropCalls - bdAfterDriveBuild))
+
+          -- Reset Stats confirmation popup -> Cancel keeps stats, "Yes, reset" clears stats, 0 post-build SetBackdrop calls
+          local rb = dp.resetStatsBtn
+          assert(rb.text:GetText() == "Reset Stats")
+          rb._scripts["OnClick"](rb)
+          local rm = UI.resetStatsModal
+          assert(rm ~= nil and rm:IsShown(), "17y-3 clicking Reset Stats must open confirmation popup")
+          assert(rm.promptText:GetText() == "Are you sure you want to reset your statistics?", "17y-3 reset popup prompt mismatch: " .. tostring(rm.promptText:GetText()))
+          assert(rm.confirmBtn.text:GetText() == "Yes, reset" and rm.cancelBtn.text:GetText() == "Cancel")
+          assert(OS.GetDriverStats().all.rides == 8, "17y-3 opening reset popup must not clear data")
+          local bdReset = MockState.setBackdropCalls
+          rm.cancelBtn._scripts["OnClick"](rm.cancelBtn)
+          assert(not rm:IsShown() and OS.GetDriverStats().all.rides == 8, "17y-3 Cancel must close popup without clearing stats")
+          rb._scripts["OnClick"](rb)
+          assert(rm:IsShown())
+          rm.confirmBtn._scripts["OnClick"](rm.confirmBtn)
+          assert(not rm:IsShown() and OS.GetDriverStats().all.rides == 0 and OS.GetDriverStats().all.gold == 0 and OS.GetDriverStats().all.secs == 0,
+            "17y-3 Yes, reset must close popup and clear all driverLog stats")
+          assert(MockState.setBackdropCalls == bdReset, "17y-3 reset popup reopen/cancel/confirm must do 0 post-build SetBackdrop calls")
+          assert(dp.statsPeriodRows[4].ridesText:GetText() == "0" and dp.statsPeriodRows[4].avgText:GetText() == "--")
+        `, "17y-3 #15 Driver Statistics, 6-service rollup, double-count & paused-time exclusion, TestMode isolation, 31d prune & Drive Overview/Stats geometry");
+
+        // 17y-4 (#17 Post Ad General + Anti-Spam): /General resolution, >=600s cooldown persisted across reload, >=60s cross-channel burst guard, general_only error, /Services preserved & Mini HUD postAdBtn
+        const L4 = createLuaState(`
+          MockState.playerName = "Ad Lock"
+          MockState.playerClass = "WARLOCK"
+          MockState.shards = 10
+          MockState.epoch = 1735500000
+        `);
+        runLua(L4, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          local chat = OS.AdapterHost.Get("chat")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          assert(chat.GetAdChannel() == "services", "17y-4 default adChannel must be 'services'")
+          assert(OS.Driver.Open("Orgrimmar", 20000, 3) == "open")
+          UI.SyncCastButton()
+          local mh = UI.miniHud
+          assert(mh ~= nil and mh:IsShown() and mh.postAdBtn.text:GetText() == "Post ad Services",
+            "17y-4 Mini HUD postAdBtn must show 'Post ad Services' in Services mode, got " .. tostring(mh and mh.postAdBtn.text:GetText()))
+          assert(mh.postAdBtn._osTipBody():find("switch to General in Drive setup", 1, true) ~= nil,
+            "17y-4 Services Post ad tooltip must mention switching to General in Drive setup")
+
+          -- Post to /Services -> sends to channel 4, sets 300s Services cooldown when adCooldown=300
+          OS.db.driver.adCooldown = 300
+          MockState.sentChat = {}
+          mh.postAdBtn._scripts["OnClick"](mh.postAdBtn)
+          assert(#MockState.sentChat == 1 and MockState.sentChat[1].chatType == "CHANNEL" and MockState.sentChat[1].chanId == 4,
+            "17y-4 Services PostAd must post to channel 4")
+          assert(OS.db.stats.servicesPosts == 1 and chat.ServicesCooldownRemaining() == 300)
+          assert(mh.postAdBtn.text:GetText() == "Wait 05:00",
+            "17y-4 Mini HUD postAdBtn must display 'Wait 05:00' after Services post, got " .. tostring(mh.postAdBtn.text:GetText()))
+
+          -- Switch to General via Drive Setup adChannelBtn -> enforces >=60s cross-channel burst guard
+          UI.ShowTab("drive")
+          local dp = UI.panels.drive
+          dp.adChannelBtn._scripts["OnClick"](dp.adChannelBtn)
+          assert(OS.db.driver.adChannel == "general" and chat.GetAdChannel() == "general" and dp.adChannelBtn.text:GetText() == "General")
+          assert(chat.GeneralCooldownRemaining() == 60 and chat.AdCooldownRemaining() == 60,
+            "17y-4 switching Services->General right after post must enforce 60s burst guard, got " .. tostring(chat.GeneralCooldownRemaining()))
+          assert(mh.postAdBtn.text:GetText() == "Wait 01:00",
+            "17y-4 Mini HUD postAdBtn must show 'Wait 01:00' during 60s cross-channel guard, got " .. tostring(mh.postAdBtn.text:GetText()))
+          local gOk0, gErr0, gRem0 = chat.PostAd()
+          assert(gOk0 == false and gErr0 == "cooldown" and gRem0 == 60)
+
+          -- After 61s, cross-channel burst guard clears -> Mini HUD switches to "Post ad General"
+          MockState.epoch = MockState.epoch + 61
+          MockState.time = MockState.time + 2
+          OS.RunTickers()
+          assert(chat.GeneralCooldownRemaining() == 0 and mh.postAdBtn.text:GetText() == "Post ad General",
+            "17y-4 Mini HUD postAdBtn must switch to 'Post ad General' once ready, got " .. tostring(mh.postAdBtn.text:GetText()))
+          assert(mh.postAdBtn._osTipBody():find("switch to Services in Drive setup", 1, true) ~= nil,
+            "17y-4 General Post ad tooltip must mention switching to Services in Drive setup")
+
+          -- Post to /General -> posts formatted ad to channel 1, increments generalPosts, enforces >=600s floor despite adCooldown=300
+          MockState.sentChat = {}
+          mh.postAdBtn._scripts["OnClick"](mh.postAdBtn)
+          assert(#MockState.sentChat == 1 and MockState.sentChat[1].chatType == "CHANNEL" and MockState.sentChat[1].chanId == 1,
+            "17y-4 General PostAd must post to channel 1 (/General)")
+          assert(MockState.sentChat[1].msg:find("Orgrimmar", 1, true) ~= nil and MockState.sentChat[1].msg:find("2g", 1, true) ~= nil,
+            "17y-4 General ad must format {dest} & {price}, got " .. tostring(MockState.sentChat[1].msg))
+          assert(OS.db.stats.generalPosts == 1 and OS.db.stats.lastGeneralPostAt == MockState.epoch)
+          assert(chat.GeneralCooldownRemaining() == 600,
+            "17y-4 /General anti-spam floor must enforce >=600s even with adCooldown=300, got " .. tostring(chat.GeneralCooldownRemaining()))
+          assert(mh.postAdBtn.text:GetText() == "Wait 10:00",
+            "17y-4 Mini HUD postAdBtn must show 'Wait 10:00' after /General post, got " .. tostring(mh.postAdBtn.text:GetText()))
+          local gOk1, gErr1, gRem1 = chat.PostAd()
+          assert(gOk1 == false and gErr1 == "cooldown" and gRem1 == 600)
+
+          -- Networks panel chat meta shows "Gen: 1"
+          UI.ShowTab("networks")
+          local foundGenMeta = false
+          for i = 1, #UI.panels.networks.rows do
+            local r = UI.panels.networks.rows[i]
+            if r and r.aid == "chat" and r.meta:GetText():find("Gen: 1", 1, true) then foundGenMeta = true end
+          end
+          assert(foundGenMeta, "17y-4 Networks chat row must append 'Gen: 1'")
+
+          -- Cross-channel burst guard in reverse (General -> Services): advance past Services own CD, post General, then immediately try Services -> blocked for 60s
+          MockState.epoch = MockState.epoch + 700
+          assert(chat.GeneralCooldownRemaining() == 0 and chat.ServicesCooldownRemaining() == 0)
+          local gOk2 = chat.PostAd()
+          assert(gOk2 == true and OS.db.stats.generalPosts == 2)
+          OS.db.driver.adChannel = "services"
+          assert(chat.ServicesCooldownRemaining() == 60 and chat.AdCooldownRemaining() == 60,
+            "17y-4 General->Services burst guard must enforce 60s cooldown, got " .. tostring(chat.ServicesCooldownRemaining()))
+          local sOk0, sErr0, sRem0 = chat.PostAd()
+          assert(sOk0 == false and sErr0 == "cooldown" and sRem0 == 60)
+          MockState.epoch = MockState.epoch + 60
+          assert(chat.ServicesCooldownRemaining() == 0)
+          MockState.sentChat = {}
+          local sOk1 = chat.PostAd()
+          assert(sOk1 == true and #MockState.sentChat == 1 and MockState.sentChat[1].chanId == 4 and OS.db.stats.servicesPosts == 2,
+            "17y-4 Services behavior preserved after 60s cross-channel gap")
+
+          -- Absent /General returns "general_only"
+          OS.db.driver.adChannel = "general"
+          MockState.epoch = MockState.epoch + 700
+          MockState.channels["General"] = nil
+          MockState.channelById[1] = nil
+          MockState.sentChat = {}
+          local noGenOk, noGenErr = chat.PostAd()
+          assert(noGenOk == false and noGenErr == "general_only" and #MockState.sentChat == 0,
+            "17y-4 missing /General must return false, 'general_only', got " .. tostring(noGenErr))
+
+          -- Localized /General fallback (e.g. "Algemeen - Orgrimmar") resolves & posts cleanly
+          MockState.channels["Algemeen - Orgrimmar"] = 1
+          MockState.channelById[1] = "Algemeen - Orgrimmar"
+          local locOk = chat.PostAd()
+          assert(locOk == true and #MockState.sentChat == 1 and MockState.sentChat[1].chanId == 1 and OS.db.stats.generalPosts == 3,
+            "17y-4 localized /General channel must resolve and post")
+          OS.Driver.Close()
+        `, "17y-4a #17 Post Ad General, 600s floor, 60s cross-channel burst guard, general_only, Services preserved & Mini HUD postAdBtn");
+
+        // 17y-4b: /General 600s anti-spam cooldown persists across /reload
+        const L4Reload = createLuaState(`
+          MockState.epoch = 1735500200
+          OpenSummonDB = {
+            schemaVersion = 2,
+            driver = { adChannel = "general", adCooldown = 300, dest = "Orgrimmar", price = 20000 },
+            stats = { lastGeneralPostAt = 1735500000, generalPosts = 1 },
+          }
+        `);
+        runLua(L4Reload, `
+          local OS = OpenSummon
+          local chat = OS.AdapterHost.Get("chat")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          assert(chat.GetAdChannel() == "general")
+          assert(chat.GeneralCooldownRemaining() == 400,
+            "17y-4b reloaded client must persist remaining 400s of 600s /General cooldown, got " .. tostring(chat.GeneralCooldownRemaining()))
+          local ok0, err0, rem0 = chat.PostAd()
+          assert(ok0 == false and err0 == "cooldown" and rem0 == 400)
+
+          MockState.epoch = MockState.epoch + 400
+          assert(chat.GeneralCooldownRemaining() == 0)
+          local ok1 = chat.PostAd()
+          assert(ok1 == true and OS.db.stats.generalPosts == 2,
+            "17y-4b after persisted 600s expires, PostAd() must succeed and increment generalPosts to 2")
+        `, "17y-4b #17 /General 600s anti-spam cooldown persists across reload");
+
+        // 17y-5a (Review fixes P0 #1, P1 #2, P1 #3, P1 #4, P1 #8, P2 #10): Bridge silence & mid-shift close, PLAYER_LOGOUT safety, Native paused MO & mPrc clamp, FairSort.o guards, non-Warlock default shift & N/A toggle, TryWhisperBack, autoPause=false halt
+        const L5a = createLuaState(`
+          MockState.playerName = "Dual Lock"
+          MockState.playerClass = "WARLOCK"
+          MockState.playerLevel = 60
+          MockState.shards = 10
+          MockState.resting = true
+          MockState.channels["WyftRideH"] = 9
+          MockState.channelById[9] = "WyftRideH"
+        `);
+        runLua(L5a, `
+          local OS = OpenSummon
+          local H = OS.AdapterHost
+          local chat = H.Get("chat")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          H.SetEnabled("wuber", true)
+          H.SetEnabled("wyft", true)
+          H.SetEnabled("sumunion", true)
+          H.SetEnabled("native", true)
+          OS.Driver.SetWarlockEnabled(true)
+          OS.Driver.SetMageScrollEnabled(true)
+          OS.Driver.SetMageScrollPrice(0)
+
+          -- Open dual shift: Wuber, Wyft, Union & Native all broadcast
+          OS.ChannelOutbox.Reset()
+          MockState.sentAddon = {}
+          assert(OS.Driver.Open("Orgrimmar", 20000, 3) == "open")
+
+          -- P0 #1: Toggling Warlock OFF mid-shift sends X to wuber & wyft and 1~S~off to sumunion (after SU 1.2s pacer gap)
+          MockState.time = MockState.time + 2
+          OS.ChannelOutbox.Reset()
+          MockState.sentAddon = {}
+          OS.Driver.SetWarlockEnabled(false)
+          local sawWubX, sawWyfX, sawSuOff = false, false, false
+          for i = 1, #MockState.sentAddon do
+            local m = MockState.sentAddon[i]
+            if m.prefix == "WUBER" and m.msg:sub(1, 4) == "X~1~" then
+              if m.target == 8 then sawWubX = true end
+              if m.target == 9 then sawWyfX = true end
+            elseif m.prefix == "SUMUNION" and m.msg:sub(1, 7) == "1~S~off" then
+              sawSuOff = true
+            end
+          end
+          assert(sawWubX and sawWyfX and sawSuOff,
+            string.format("17y-5a mid-shift SetWarlockEnabled(false) must send X to wuber(%s)/wyft(%s) and 1~S~off to sumunion(%s)",
+              tostring(sawWubX), tostring(sawWyfX), tostring(sawSuOff)))
+
+          -- While in Mage-only shift: tickers/zone/roster stay silent on wuber/wyft/sumunion, and incoming Union req is rejected
+          OS.ChannelOutbox.Reset()
+          MockState.sentAddon = {}
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.FireWowEvent("ZONE_CHANGED_NEW_AREA")
+          MockState.time = MockState.time + 35
+          OS.RunTickers()
+          OS.FireWowEvent("CHAT_MSG_ADDON", "SUMUNION", "1~S~req~Orgrimmar", "WHISPER", "Union Caller")
+          assert(#OS.Driver.queue == 0, "17y-5a Union req must be rejected on Mage-only shift")
+          for i = 1, #MockState.sentAddon do
+            local m = MockState.sentAddon[i]
+            assert(m.prefix ~= "WUBER" and m.prefix ~= "SUMUNION",
+              "17y-5a Mage-only shift must emit 0 WUBER/SUMUNION traffic, got " .. tostring(m.prefix) .. ":" .. tostring(m.msg))
+          end
+
+          -- P1 #8: PublicChat.TryWhisperBack returns false, "warlock_disabled" on Mage-only shift
+          OS.db.driver.whisperBack = true
+          local wbOk, wbErr = chat.TryWhisperBack("Demand Rider", "orgrimmar")
+          assert(wbOk == false and wbErr == "warlock_disabled",
+            "17y-5a TryWhisperBack on Mage-only shift must return false,'warlock_disabled', got " .. tostring(wbOk) .. "," .. tostring(wbErr))
+
+          -- P2 #10: autoPause=false non-resting Mage-only halts _openSince and shows "Not resting — enter a City or Inn"
+          OS.db.driver.autoPause = false
+          OS.ResetDriverStats()
+          MockState.time = MockState.time + 20
+          assert(OS.GetDriverStats().all.secs == 20, "17y-5a resting autoPause=false must accrue 20s")
+          MockState.resting = false
+          OS.FireWowEvent("PLAYER_UPDATE_RESTING")
+          assert(OS.Driver.state == "open" and OS.Driver._openSince == nil,
+            "17y-5a autoPause=false non-resting Mage-only must stay open but halt _openSince=nil")
+          local nrPlan = OS.Driver.NextButtonPlan()
+          assert(nrPlan.sub == "Not resting — enter a City or Inn",
+            "17y-5a autoPause=false non-resting idle subtext mismatch: " .. tostring(nrPlan.sub))
+          MockState.time = MockState.time + 120
+          assert(OS.GetDriverStats().all.secs == 20, "17y-5a halted _openSince must accrue 0s while non-resting")
+          MockState.resting = true
+          OS.FireWowEvent("PLAYER_UPDATE_RESTING")
+          assert(OS.Driver._openSince ~= nil)
+          MockState.time = MockState.time + 15
+          assert(OS.GetDriverStats().all.secs == 35, "17y-5a returning to Inn must resume _openSince accrual")
+
+          -- P1 #2: Native paused Mage-only MO decode + mPrc clamped at 999999999 (no sci notation)
+          OS.db.driver.autoPause = true
+          MockState.sentAddon = {}
+          OS.ChannelOutbox.Reset()
+          OS.Driver.SetMageScrollPrice(1e15)
+          local bigD = nil
+          for i = 1, #MockState.sentAddon do
+            local m = MockState.sentAddon[i]
+            if m.prefix == "OPENSUM" and m.msg:sub(1, 4) == "D~1~" then bigD = m.msg end
+          end
+          assert(bigD ~= nil and bigD:find("M:999999999~MO", 1, true) ~= nil and not bigD:find("e+", 1, true),
+            "17y-5a mPrc >=1e14 must clamp to M:999999999 without scientific notation, got " .. tostring(bigD))
+          H.ClearSightings()
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "D~1~Orgrimmar~1454~500~500~20000~paused~3~0~H~0.4.6~Inn~EU-PvE~~~~~~M:999999999~MO", "CHANNEL", "MaxPrice Host", "", 0, 7, "OpenSummonH")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "D~1~Orgrimmar~1454~500~500~20000~paused~3~0~H~0.4.6~Inn~EU-PvE~~~~~~~MO", "CHANNEL", "PausedMo Host", "", 0, 7, "OpenSummonH")
+          local parsed = H.GetDrivers("Orgrimmar", true)
+          local pMap = {}
+          for i = 1, #parsed do pMap[parsed[i].name] = parsed[i] end
+          assert(pMap["MaxPrice Host"] and pMap["MaxPrice Host"].magePrice == 999999999 and pMap["MaxPrice Host"].warlockOpen == false and pMap["MaxPrice Host"].state == "open",
+            "17y-5a MaxPrice Host decode mismatch")
+          assert(pMap["PausedMo Host"] and pMap["PausedMo Host"].state == "paused" and pMap["PausedMo Host"].warlockOpen == false and pMap["PausedMo Host"].mageScroll == false,
+            "17y-5a PausedMo Host must decode as state=='paused', warlockOpen==false, mageScroll==false")
+
+          -- P1 #3: FairSort.o never flips warlockOpen=false back to true, and never copies mageScroll onto paused/readOnly winners
+          H.ClearSightings()
+          H.ReportDriver("chat", { name = "Merge One", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", readOnly = true, ts = 1000 })
+          H.ReportDriver("native", { name = "Merge One", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", warlockOpen = false, mageScroll = true, magePrice = 0, resting = true, readOnly = false, ts = 1010 })
+          H.ReportDriver("native", { name = "Merge Two", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", warlockOpen = true, mageScroll = true, magePrice = 0, resting = true, ts = 1000 })
+          H.ReportDriver("wuber", { name = "Merge Two", dest = "Orgrimmar", price = 20000, state = "paused", faction = "H", warlockOpen = true, mageScroll = false, ts = 1020 })
+          H.ReportDriver("chat", { name = "Merge Three", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", readOnly = true, ts = 1020 })
+          local merged = H.GetDrivers("Orgrimmar", true)
+          local mBy = {}
+          for i = 1, #merged do mBy[merged[i].name] = merged[i] end
+          assert(mBy["Merge One"] and mBy["Merge One"].warlockOpen == false and mBy["Merge One"].mageScroll == true,
+            "17y-5a FairSort.o must NOT flip warlockOpen=false back to true from [Chat] sighting")
+          assert(mBy["Merge Two"] and mBy["Merge Two"].state == "paused" and mBy["Merge Two"].mageScroll == true and mBy["Merge Two"].magePrice == 0 and mBy["Merge Two"].resting == true,
+            "17y-5a FairSort.o must preserve open native mageScroll=true onto non-native paused winner")
+          assert(mBy["Merge Three"] and mBy["Merge Three"].readOnly == true and mBy["Merge Three"].mageScroll ~= true)
+
+          -- P0 #1 / P2 #9: PLAYER_LOGOUT makes 0 IsResting, 0 Driver.GetShift, and 0 JoinTemporaryChannel/JoinChannelByName calls
+          OS.Driver.SetWarlockEnabled(true)
+          local restCalls, shiftCalls, joinCalls = 0, 0, 0
+          local origRest, origShift, origJTC, origJCBN = IsResting, OS.Driver.GetShift, JoinTemporaryChannel, JoinChannelByName
+          IsResting = function(...) restCalls = restCalls + 1; return origRest(...) end
+          OS.Driver.GetShift = function(...) shiftCalls = shiftCalls + 1; return origShift(...) end
+          JoinTemporaryChannel = function(...) joinCalls = joinCalls + 1; return origJTC(...) end
+          JoinChannelByName = function(...) joinCalls = joinCalls + 1; return origJCBN(...) end
+          OS.FireWowEvent("PLAYER_LOGOUT")
+          IsResting, OS.Driver.GetShift, JoinTemporaryChannel, JoinChannelByName = origRest, origShift, origJTC, origJCBN
+          assert(restCalls == 0 and shiftCalls == 0 and joinCalls == 0,
+            string.format("17y-5a PLAYER_LOGOUT must make 0 IsResting(%d)/GetShift(%d)/JoinChan(%d) calls", restCalls, shiftCalls, joinCalls))
+        `, "17y-5a P0 #1 bridge silence/close & PLAYER_LOGOUT, P1 #2 MO/mPrc clamp, P1 #3 FairSort.o, P1 #8 TryWhisperBack, P2 #10 autoPause=false");
+
+        // 17y-5a2 (P1 #4 & P2 #11 ConnectionHealth): Non-Warlock PRIEST with default warlockEnabled=true runs Mage-only without shards pause & preserves db.driver.warlockEnabled; warlockToggleBtn disabled N/A
+        const L5a2 = createLuaState(`
+          MockState.playerName = "Holy Host"
+          MockState.playerClass = "PRIEST"
+          MockState.playerLevel = 60
+          MockState.shards = 0
+          MockState.resting = true
+        `);
+        runLua(L5a2, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          assert(OS.db.driver.warlockEnabled == true, "17y-5a2 default warlockEnabled must start true")
+          MockState.prints = {}
+          assert(OS.Driver.Open("Orgrimmar", 0, 3) == "closed",
+            "17y-5a2 PRIEST with mageScrollEnabled=false must refuse Open()")
+          local sawClassMsg = false
+          for i = 1, #MockState.prints do
+            if MockState.prints[i]:find("Warlock (level 20+)", 1, true) then sawClassMsg = true end
+          end
+          assert(sawClassMsg, "17y-5a2 PRIEST Open() refusal must print Warlock level 20+ message")
+
+          -- Enable Mage Scroll ONLY (keep warlockEnabled=true untouched for Warlock alts!)
+          OS.Driver.SetMageScrollEnabled(true)
+          OS.Driver.SetMageScrollPrice(0)
+          assert(OS.Driver.Open("Orgrimmar", 0, 3) == "open" and OS.Driver.pauseReason == nil,
+            "17y-5a2 PRIEST with default warlockEnabled=true + mageScrollEnabled=true must open cleanly without PAUSED (shards)")
+          assert(OS.db.driver.warlockEnabled == true, "17y-5a2 PRIEST Mage-only shift must preserve db.driver.warlockEnabled==true for Warlock alts")
+          assert(OS.Driver.GetShift().warlockOpen == false and OS.Driver.GetShift().mageScroll == true)
+
+          -- Drive UI warlockToggleBtn is disabled "N/A" and clicking it does not mutate db.driver.warlockEnabled
+          UI.ShowTab("drive")
+          local dp = UI.panels.drive
+          assert(dp.warlockToggleBtn.text:GetText() == "N/A" and dp.warlockToggleBtn:IsEnabled() == false,
+            "17y-5a2 non-Warlock warlockToggleBtn must be disabled 'N/A', got " .. tostring(dp.warlockToggleBtn.text:GetText()) .. "/" .. tostring(dp.warlockToggleBtn:IsEnabled()))
+          dp.warlockToggleBtn._scripts["OnClick"](dp.warlockToggleBtn)
+          assert(OS.db.driver.warlockEnabled == true)
+
+          -- ConnectionHealth skips Wuber <1g error on Mage-only and reports Shift price: Mage Scroll only (ok)
+          local ch = OS.AdapterHost.ConnectionHealth()
+          local foundShiftRow = false
+          for i = 1, #ch.rows do
+            local r = ch.rows[i]
+            assert(not tostring(r.value or ""):find("Wuber min", 1, true), "17y-5a2 ConnectionHealth must skip Wuber <1g error on Mage-only")
+            if r.label == "Shift price" then
+              assert(r.level == "ok" and r.value:find("MageSS only", 1, true) ~= nil,
+                "17y-5a2 ConnectionHealth Shift price row mismatch: " .. tostring(r.level) .. "/" .. tostring(r.value))
+              foundShiftRow = true
+            end
+          end
+          assert(foundShiftRow, "17y-5a2 ConnectionHealth must show 'Shift price' ok row for Mage-only")
+          OS.Driver.Close()
+        `, "17y-5a2 P1 #4 non-Warlock default warlockEnabled=true, disabled N/A button & ConnectionHealth");
+
+        // 17y-5b (P1 #5, P1 #6, P1 #7): Big Button passive Mage yield, Aggressive Whispers +1/non-ASCII Cyrillic, Trade 0g/split/tip/unpaid-leaver
+        const L5b = createLuaState(`
+          MockState.playerName = "Edge Lock"
+          MockState.playerClass = "WARLOCK"
+          MockState.playerLevel = 60
+          MockState.shards = 20
+          MockState.resting = true
+        `);
+        runLua(L5b, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          OS.Driver.SetWarlockEnabled(true)
+          OS.Driver.SetMageScrollEnabled(true)
+          OS.Driver.SetMageScrollPrice(5000)
+          assert(OS.Driver.Open("Orgrimmar", 100000, 3) == "open")
+
+          -- P1 #5: Passive joined/invited Mage Scroll rider yields OpenSummonCastButton to queued Invite, 5s Quick Ride, arrived Trade, arrived Finish (explicit selection still shows Mage wait)
+          local msJoined = { id = "MsJoin", rider = "Mage Wait", rawRider = "Mage Wait", key = "mage wait", adapterId = "native", dest = "Orgrimmar", price = 5000, isMageScroll = true, status = "accepted", stage = "joined" }
+          local normQ    = { id = "NormQu", rider = "Norm Queued", rawRider = "Norm Queued", key = "norm queued", adapterId = "native", dest = "Orgrimmar", price = 20000, isMageScroll = false, status = "pending", stage = "queued" }
+          local qrQ      = { id = "QrFast", rider = "Qr Rider", rawRider = "Qr Rider", key = "qr rider", adapterId = "native", dest = "Orgrimmar", price = 10000, isQuickRide = true, isMageScroll = false, qrExpiresAt = MockState.time + 5, status = "pending", stage = "queued" }
+          local arrTrade = { id = "ArrTrd", rider = "Arr Paid", rawRider = "Arr Paid", key = "arr paid", adapterId = "native", dest = "Orgrimmar", price = 20000, isMageScroll = false, status = "accepted", stage = "arrived" }
+          local arrFree  = { id = "ArrFre", rider = "Arr Free", rawRider = "Arr Free", key = "arr free", adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true, status = "accepted", stage = "arrived" }
+
+          OS.Driver.queue = { msJoined, normQ }
+          local p1 = OS.Driver.NextButtonPlan()
+          assert(p1.mode == "invite" and p1.reqId == "NormQu", "17y-5b passive joined Mage must yield to queued Invite, got " .. tostring(p1.mode) .. "/" .. tostring(p1.reqId))
+          local pSel = OS.Driver.NextButtonPlan(nil, "MsJoin")
+          assert(pSel.mode == "wait" and pSel.reqId == "MsJoin", "17y-5b explicit selection of joined Mage must still show Mage wait")
+
+          OS.Driver.queue = { msJoined, qrQ, normQ }
+          local p2 = OS.Driver.NextButtonPlan()
+          assert(p2.mode == "invite" and p2.reqId == "QrFast" and p2.isQuickRide == true, "17y-5b passive joined Mage must yield to 5s Quick Ride")
+
+          OS.Driver.queue = { msJoined, arrTrade, qrQ }
+          local p3 = OS.Driver.NextButtonPlan()
+          assert(p3.mode == "trade" and p3.reqId == "ArrTrd", "17y-5b passive joined Mage must yield to arrived Trade")
+
+          OS.Driver.queue = { msJoined, arrFree }
+          local p4 = OS.Driver.NextButtonPlan()
+          assert(p4.mode == "wait" and p4.reqId == "MsJoin",
+            "17y-5b All-in-One unselected free MageSS (arrFree) must NOT hijack Big Button, got " .. tostring(p4.mode) .. "/" .. tostring(p4.reqId))
+          local p4Sel = OS.Driver.NextButtonPlan(nil, "ArrFre")
+          assert(p4Sel.mode == "thanks" and p4Sel.reqId == "ArrFre" and p4Sel.isMageScroll == true,
+            "17y-5b All-in-One explicitly selected free MageSS must return thanks, got " .. tostring(p4Sel.mode) .. "/" .. tostring(p4Sel.reqId))
+          OS.db.driver.hudLayout = "split"
+          local p4Split = OS.Driver.NextButtonPlan(nil, nil, "mss")
+          assert(p4Split.mode == "thanks" and p4Split.reqId == "ArrFre" and p4Split.isMageScroll == true,
+            "17y-5b Split Mode (H='mss') free MageSS must return thanks, got " .. tostring(p4Split.mode) .. "/" .. tostring(p4Split.reqId))
+          OS.db.driver.hudLayout = "allinone"
+          local arrFreeSum = { id = "ArrFrW", rider = "Arr FreeW", rawRider = "Arr FreeW", key = "arr freew", adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = false, status = "accepted", stage = "arrived" }
+          OS.Driver.queue = { msJoined, arrFreeSum }
+          local p4Sum = OS.Driver.NextButtonPlan()
+          assert(p4Sum.mode == "thanks" and p4Sum.reqId == "ArrFrW",
+            "17y-5b passive joined Mage must still yield to arrived free Warlock Finish, got " .. tostring(p4Sum.mode) .. "/" .. tostring(p4Sum.reqId))
+
+          local msInv = { id = "MsInv1", rider = "Mage Inv", rawRider = "Mage Inv", key = "mage inv", adapterId = "native", dest = "Orgrimmar", price = 5000, isMageScroll = true, status = "accepted", stage = "invited" }
+          OS.Driver.queue = { msInv, normQ }
+          local p5 = OS.Driver.NextButtonPlan()
+          assert(p5.mode == "invite" and p5.reqId == "NormQu", "17y-5b passive invited Mage must also yield to queued Invite")
+          OS.Driver.queue = {}
+
+          -- P1 #6: "+1" literal matching (rejects "wait 1 min"/"1g"/"slot 1") & non-ASCII Cyrillic "сум"/"СУМ!"
+          OS.db.driver.aggressiveWhispers = true
+          OS.db.driver.aggressiveWords = "+1, сум"
+          for _, spec in ipairs({ { "P1A", "+1" }, { "P1B", "+1 pls" }, { "P1C", "hey +1 now" }, { "Cyr1", "сум" }, { "Cyr2", "СУМ!" }, { "Cyr3", "дай СУМ плз" } }) do
+            OS.FireWowEvent("CHAT_MSG_WHISPER", spec[2], spec[1])
+            assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].rider == spec[1],
+              "17y-5b aggressive whisper '" .. spec[2] .. "' must match " .. spec[1])
+            OS.Driver.Decline(OS.Driver.queue[1].id, "busy")
+          end
+          for _, spec in ipairs({ { "Rej1", "wait 1 min" }, { "Rej2", "1g" }, { "Rej3", "slot 1" }, { "Rej4", "1" } }) do
+            OS.FireWowEvent("CHAT_MSG_WHISPER", spec[2], spec[1])
+            assert(#OS.Driver.queue == 0, "17y-5b '+1' must NOT match '" .. spec[2] .. "'")
+          end
+
+          -- P1 #7: 0g item trade preserves paidAmount, split trade 6g+4g=10g, post-payment tip no short warning, unpaid leaver records 0c
+          OS.ResetDriverStats()
+          OS.Emit("RIDE_REQUEST", { id = "Split1", rider = "Split Rider", rawRider = "Split Rider", adapterId = "native", dest = "Orgrimmar", price = 100000 })
+          local q = OS.Driver.queue[1]
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "Split Rider", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          q.stage = "arrived"
+
+          local function doTrade(riderName, copper)
+            MockState.npcName = riderName
+            OS.FireWowEvent("TRADE_SHOW")
+            MockState.targetTradeMoney = copper
+            MockState.playerTradeMoney = 0
+            OS.FireWowEvent("TRADE_MONEY_CHANGED")
+            OS.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+          end
+
+          -- 0g water trade must NOT write paidAmount=0
+          doTrade("Split Rider", 0)
+          assert(q.paidAmount == nil and not q.paid, "17y-5b 0g trade must NOT zero out paidAmount")
+
+          -- Split trade: 6g (short) + 4g (reaches 10g -> paid!)
+          doTrade("Split Rider", 60000)
+          assert(q.paidAmount == 60000 and not q.paid and q.stage == "arrived", "17y-5b 6g of 10g must record paidAmount=60000 unpaid")
+          doTrade("Split Rider", 40000)
+          assert(q.paidAmount == 100000 and q.paid == true and q.stage == "paid", "17y-5b 6g+4g split must mark paid at 100000c")
+
+          -- Post-payment 50s tip must NOT print false "short of" warning, and must accumulate to 105000c
+          MockState.prints = {}
+          doTrade("Split Rider", 5000)
+          for i = 1, #MockState.prints do
+            assert(not MockState.prints[i]:find("short of", 1, true),
+              "17y-5b post-payment tip must NOT print false short warning: " .. tostring(MockState.prints[i]))
+          end
+          assert(q.paidAmount == 105000 and OS.Driver.MarkDone("Split1") == true)
+          assert(OS.GetDriverStats().all.rides == 1 and OS.GetDriverStats().all.gold == 105000,
+            "17y-5b split+tip ride must record 105000c, got " .. tostring(OS.GetDriverStats().all.gold))
+          MockState.inGroup = false; MockState.groupMembers = {}; OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+
+          -- Unpaid leaver records 0 rides / 0c (zero phantom gold)
+          OS.Emit("RIDE_REQUEST", { id = "Ditch1", rider = "Ditch Rider", rawRider = "Ditch Rider", adapterId = "native", dest = "Orgrimmar", price = 20000 })
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "Ditch Rider", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.Driver.queue[1].stage = "arrived"
+          MockState.inGroup = false; MockState.groupMembers = {}
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(#OS.Driver.queue == 0 and OS.GetDriverStats().all.rides == 1 and OS.GetDriverStats().all.gold == 105000,
+            "17y-5b unpaid leaver must record ZERO phantom rides/gold, got r=" .. tostring(OS.GetDriverStats().all.rides) .. " g=" .. tostring(OS.GetDriverStats().all.gold))
+          OS.Driver.Close()
+        `, "17y-5b P1 #5 passive Mage Big Button yield, P1 #6 +1 & Cyrillic whispers, P1 #7 0g/split/tip/unpaid-leaver");
+
+        // 17y-5c (P1 #5 / P2 #12 PublicChat): Clock-skew/future timestamp guard, localized/uppercase GENERAL_BASES, corrupt stats clamps, Mage-only {price}, aligned return signatures
+        const L5c = createLuaState(`
+          MockState.playerName = "Chat Lock"
+          MockState.playerClass = "WARLOCK"
+          MockState.playerLevel = 60
+          MockState.shards = 10
+          MockState.resting = true
+          MockState.epoch = 1735500000
+        `);
+        runLua(L5c, `
+          local OS = OpenSummon
+          local chat = OS.AdapterHost.Get("chat")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          OS.db.driver.adChannel = "general"
+          OS.db.driver.adCooldown = 300
+
+          -- Backward NTP clock skew (+120s in future): returns du (600), NEVER 0
+          OS.db.stats.lastGeneralPostAt = MockState.epoch + 120
+          assert(chat.GeneralCooldownRemaining() == 600 and OS.db.stats.lastGeneralPostAt == MockState.epoch + 120,
+            "17y-5c near-future clock skew must return du=600 without resetting")
+
+          -- Far-future corrupt timestamp (+999999s): returns du=600 AND clamps lastGeneralPostAt=epoch so it recovers cleanly
+          OS.db.stats.lastGeneralPostAt = MockState.epoch + 999999
+          assert(chat.GeneralCooldownRemaining() == 600 and OS.db.stats.lastGeneralPostAt == MockState.epoch,
+            "17y-5c far-future corrupt timestamp must return du=600 and clamp to epoch")
+          MockState.epoch = MockState.epoch + 600
+          assert(chat.GeneralCooldownRemaining() == 0, "17y-5c clamped timestamp must recover cleanly after 600s")
+
+          -- Test Mode PostGeneralAd returns false, "test_mode" (aligned with PostServicesAd)
+          OS.TestMode.SetEnabled(true)
+          local tmOk, tmErr = chat.PostGeneralAd()
+          assert(tmOk == false and tmErr == "test_mode",
+            "17y-5c Test Mode PostGeneralAd must return false,'test_mode', got " .. tostring(tmOk) .. "," .. tostring(tmErr))
+          OS.TestMode.SetEnabled(false)
+
+          -- Corrupt negative/string generalPosts/servicesPosts clamp cleanly & PostGeneralAd returns true, chanId
+          OS.db.stats.generalPosts = -5
+          OS.db.stats.servicesPosts = "corrupt"
+          local gOk, gCid = chat.PostGeneralAd()
+          assert(gOk == true and gCid == 1 and OS.db.stats.generalPosts == 1,
+            "17y-5c PostGeneralAd must return true,chanId and clamp negative generalPosts to 1, got " .. tostring(gOk) .. "," .. tostring(gCid) .. "," .. tostring(OS.db.stats.generalPosts))
+          MockState.epoch = MockState.epoch + 700
+          local sOk, sCid = chat.PostServicesAd()
+          assert(sOk == true and sCid == 4 and OS.db.stats.servicesPosts == 1,
+            "17y-5c PostServicesAd must clamp string servicesPosts to 1")
+
+          -- Localized & uppercase non-ASCII GENERAL_BASES ("Geral", "Generale", "GÉNÉRAL", "Общий", "ОБЩИЙ")
+          local locChans = { "Geral - Orgrimmar", "Generale - Orgrimmar", "GÉNÉRAL - Orgrimmar", "Общий - Оргриммар", "ОБЩИЙ - Оргриммар" }
+          MockState.channels["General"] = nil; MockState.channelById[1] = nil
+          for i = 1, #locChans do
+            local cname = locChans[i]
+            MockState.epoch = MockState.epoch + 700
+            MockState.channels[cname] = 1; MockState.channelById[1] = cname
+            MockState.sentChat = {}
+            local ok, cid = chat.PostGeneralAd()
+            assert(ok == true and cid == 1 and #MockState.sentChat == 1 and MockState.sentChat[1].chanId == 1,
+              "17y-5c localized General channel '" .. cname .. "' must resolve and post")
+            MockState.channels[cname] = nil; MockState.channelById[1] = nil
+          end
+
+          -- Mage-only shift formats {price} using magePrice (Free / 50s) instead of Warlock price (5g)
+          MockState.channels["General"] = 1; MockState.channelById[1] = "General"
+          OS.Driver.SetWarlockEnabled(false)
+          OS.Driver.SetMageScrollEnabled(true)
+          OS.Driver.SetMageScrollPrice(0)
+          assert(OS.Driver.Open("Orgrimmar", 50000, 3) == "open")
+          MockState.epoch = MockState.epoch + 700
+          MockState.sentChat = {}
+          local moOk = chat.PostGeneralAd()
+          assert(moOk == true and MockState.sentChat[1].msg:find("Free", 1, true) ~= nil and not MockState.sentChat[1].msg:find("5g", 1, true),
+            "17y-5c Mage-only ad must format Free magePrice instead of 5g Warlock price, got " .. tostring(MockState.sentChat[1].msg))
+          OS.Driver.Close()
+        `, "17y-5c P1 #5/P2 #12 PublicChat clock-skew, UTF-8 GENERAL_BASES, stats clamps, Mage-only {price} & return signatures");
+
+        // 17y-5d (P2 #11, P2 #13): Rider NextButtonPlan live CanUseMageScroll, WorldMapPins Mage tooltip + OpenDriversFiltered 3rd arg, MainWindow magePriceBox/shardsText/filterCard, ResetDriverStats <1s remainder
+        const L5d = createLuaState(`
+          MockState.playerName = "Polish Mage"
+          MockState.playerClass = "MAGE"
+          MockState.playerLevel = 60
+          MockState.resting = true
+          MockState.liminalScrolls = 2
+          MockState.time = 1000
+        `);
+        runLua(L5d, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          local WMP = OS.WorldMapPins
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- P2 #11: Rider.NextButtonPlan() in ingroup re-checks CanUseMageScroll() live across all 5 states
+          OS.Rider.active = { id = "MsPlan", driver = "Inn Host", dest = "Orgrimmar", price = 0, isMageScroll = true, stage = "ingroup", status = "accepted" }
+          local mpOk = OS.Rider.NextButtonPlan()
+          assert(mpOk.kind == "mage_scroll" and mpOk.enabled == true and mpOk.isMageScroll == true and mpOk.sub:find("Scroll of Liminal Passage", 1, true) ~= nil and mpOk.macro:find("/use item:213548", 1, true) ~= nil,
+            "17y-5d ready MageSS NextButtonPlan must return enabled mage_scroll macro plan")
+          MockState.resting = false
+          assert(OS.Rider.NextButtonPlan().sub == "Return to a City or Inn (must be Resting)")
+          MockState.resting = true; MockState.liminalScrolls = 0
+          assert(OS.Rider.NextButtonPlan().sub == "No Scroll of Liminal Passage in bags")
+          MockState.liminalScrolls = 1; MockState.liminalScrollCdStart = MockState.time - 25; MockState.liminalScrollCdDur = 60
+          assert(OS.Rider.NextButtonPlan().sub == "Scroll on cooldown (35s left)")
+          MockState.playerClass = "WARRIOR"
+          assert(OS.Rider.NextButtonPlan().sub == "Scroll of Liminal Passage requires Mage class")
+          OS.Rider.active = nil
+          MockState.playerClass = "WARLOCK"; MockState.shards = 10; MockState.liminalScrollCdStart = 0; MockState.liminalScrollCdDur = 0
+
+          -- P2 #11 WorldMapPins: pin hover tooltip shows FREE/50s [Mage] (not Warlock price), onlyMage reqBtn.sub shortened, browseBtn passes o.onlyMage to OpenDriversFiltered
+          local fakeChild = CreateFrame("Frame", nil, UIParent); fakeChild:SetSize(1000, 500); fakeChild:SetScale(0.5)
+          WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent)
+          WorldMapFrame.ScrollContainer = { Child = fakeChild }
+          WorldMapFrame.GetMapID = function() return 1454 end
+          WorldMapFrame:Show()
+          OS.AdapterHost.ClearSightings()
+          OS.AdapterHost.ReportDriver("native", { name = "FreeMo", dest = "Crossroads", mapID = 1454, x = 0.45, y = 0.45, price = 90000, state = "open", seats = 3, warlockOpen = false, mageScroll = true, magePrice = 0, resting = true, faction = "H" })
+          OS.AdapterHost.ReportDriver("native", { name = "PaidMo", dest = "Ratchet", mapID = 1454, x = 0.72, y = 0.55, price = 90000, state = "open", seats = 3, warlockOpen = false, mageScroll = true, magePrice = 5000, resting = true, faction = "H" })
+          OS.AdapterHost.ReportDriver("native", { name = "LockHost", dest = "Orgrimmar", mapID = 1454, x = 0.25, y = 0.45, price = 20000, state = "open", seats = 3, warlockOpen = true, mageScroll = false, faction = "H" })
+          WMP.Refresh()
+          local pFreeMo, pPaidMo, pLock
+          for i = 1, #WMP.pins do
+            local pn = WMP.pins[i]
+            if pn and pn:IsShown() and pn._offer then
+              if pn._offer.dest == "Crossroads" then pFreeMo = pn
+              elseif pn._offer.dest == "Ratchet" then pPaidMo = pn
+              elseif pn._offer.dest == "Orgrimmar" then pLock = pn end
+            end
+          end
+          assert(pFreeMo and pPaidMo and pLock)
+          pFreeMo._scripts["OnEnter"](pFreeMo)
+          local sawFreeLine = false
+          for i = 1, #GameTooltip._lines do
+            if GameTooltip._lines[i]:find("FreeMo", 1, true) and GameTooltip._lines[i]:find("FREE", 1, true) and GameTooltip._lines[i]:find("[MageSS]", 1, true) and not GameTooltip._lines[i]:find("9g", 1, true) then sawFreeLine = true end
+          end
+          assert(sawFreeLine, "17y-5d Mage-only FREE pin tooltip must show FREE [MageSS] and NOT unused 9g Warlock price")
+          pPaidMo._scripts["OnEnter"](pPaidMo)
+          local sawPaidLine = false
+          for i = 1, #GameTooltip._lines do
+            if GameTooltip._lines[i]:find("PaidMo", 1, true) and GameTooltip._lines[i]:find("50s", 1, true) and GameTooltip._lines[i]:find("[MageSS]", 1, true) and not GameTooltip._lines[i]:find("9g", 1, true) then sawPaidLine = true end
+          end
+          assert(sawPaidLine, "17y-5d Mage-only 50s pin tooltip must show 50s [MageSS] and NOT unused 9g Warlock price")
+
+          WMP.ShowPopover(pFreeMo)
+          local pop = WMP.popover
+          assert(pop.reqBtn.sub:GetText() == "MageSS only — use blue button",
+            "17y-5d shortened onlyMage reqBtn.sub mismatch: " .. tostring(pop.reqBtn.sub:GetText()))
+          pop.browseBtn._scripts["OnClick"](pop.browseBtn)
+          assert(UI.mageOnlyFilter == true, "17y-5d browseBtn on Mage-only pin must set UI.mageOnlyFilter=true")
+          WMP.ShowPopover(pLock)
+          pop.browseBtn._scripts["OnClick"](pop.browseBtn)
+          assert(UI.mageOnlyFilter == false, "17y-5d browseBtn on Warlock pin must reset UI.mageOnlyFilter=false")
+          WorldMapFrame:Hide(); WorldMapFrame = nil
+
+          -- P2 #11 MainWindow: magePriceBox Enter/FocusLost/Escape/invalid, shardsText 196px & SetWordWrap(false), filterCard hides mageFilterBtn in qb_list/qb_map
+          UI.ShowTab("drive")
+          local dp = UI.panels.drive
+          dp.magePriceBox:SetFocus(); dp.magePriceBox:SetText("50s"); dp.magePriceBox._scripts["OnEnterPressed"](dp.magePriceBox)
+          assert(OS.db.driver.mageScrollPrice == 5000 and dp.magePriceBox:GetText() == "50s", "17y-5d magePriceBox Enter must commit 50s")
+          dp.magePriceBox:SetFocus(); dp.magePriceBox:SetText("1g"); dp.magePriceBox:ClearFocus()
+          assert(OS.db.driver.mageScrollPrice == 10000 and dp.magePriceBox:GetText() == "1g", "17y-5d magePriceBox FocusLost must commit 1g")
+          dp.magePriceBox:SetFocus(); dp.magePriceBox:SetText("99g"); dp.magePriceBox._scripts["OnEscapePressed"](dp.magePriceBox)
+          assert(OS.db.driver.mageScrollPrice == 10000 and dp.magePriceBox:GetText() == "1g", "17y-5d magePriceBox Escape must revert without mutating DB")
+          dp.magePriceBox:SetFocus(); dp.magePriceBox:SetText("bogus"); dp.magePriceBox._scripts["OnEnterPressed"](dp.magePriceBox)
+          assert(OS.db.driver.mageScrollPrice == 10000 and dp.magePriceBox:GetText() == "1g", "17y-5d invalid magePriceBox must revert to saved value")
+          dp.mageFreeBtn._scripts["OnClick"](dp.mageFreeBtn)
+          assert(OS.db.driver.mageScrollPrice == 0 and dp.magePriceBox:GetText() == "FREE", "17y-5d mageFreeBtn must set 0/FREE")
+
+          -- filterCard hides mageFilterBtn in qb_list & qb_map, widens countLabel to 176px, restores in drivers
+          UI.SetRideMode("qb_list")
+          local rp = UI.panels.ride
+          assert(not rp.mageFilterBtn:IsShown() and (rp.countLabel:GetRight() - rp.countLabel:GetLeft()) == 176,
+            "17y-5d qb_list must hide mageFilterBtn and widen countLabel to 176px, got " .. tostring(rp.countLabel:GetRight() - rp.countLabel:GetLeft()))
+          UI.SetRideMode("qb_map")
+          assert(not rp.mageFilterBtn:IsShown())
+          UI.SetRideMode("drivers")
+          assert(rp.mageFilterBtn:IsShown() and (rp.countLabel:GetRight() - rp.countLabel:GetLeft()) == 98)
+
+          -- Mini HUD shardsText 196px & SetWordWrap(false), plus P2 #13 ResetDriverStats() clears <1s _openSince remainder
+          assert(OS.Driver.Open("Orgrimmar", 20000, 3) == "open")
+          UI.SyncCastButton()
+          local mh = UI.miniHud
+          assert(mh.pauseBtn:GetWidth() == 84 and mh.stopBtn:GetWidth() == 108 and mh.shardsText._wordWrap == false,
+            "17y-5d Mini HUD pause/stop widths & shardsText SetWordWrap(false) mismatch")
+          assert((mh.shardsText:GetRight() - mh.shardsText:GetLeft()) == 196,
+            "17y-5d Mini HUD shardsText width must be 196px, got " .. tostring(mh.shardsText:GetRight() - mh.shardsText:GetLeft()))
+
+          MockState.time = 1005.8
+          OS.ResetDriverStats()
+          assert(OS.Driver._openSince == 1005.8, "17y-5d ResetDriverStats must advance _openSince to OS.Now() clearing <1s remainder")
+          MockState.time = 1006.3
+          assert(OS.GetDriverStats().all.secs == 0, "17y-5d +0.5s after ResetDriverStats must remain 0s, got " .. tostring(OS.GetDriverStats().all.secs))
+          MockState.time = 1006.8
+          assert(OS.GetDriverStats().all.secs == 1, "17y-5d +1.0s after ResetDriverStats must accrue 1s, got " .. tostring(OS.GetDriverStats().all.secs))
+          OS.Driver.Close()
+        `, "17y-5d P2 #11 Rider NextButtonPlan/WorldMapPins/MainWindow & P2 #13 ResetDriverStats <1s remainder");
+
+        // 17y-5e: World Map cheapest-first selection across Quick Ride & normal open drivers
+        const L5e = createLuaState(`
+          MockState.playerName = "Map Cheapest"
+          MockState.playerClass = "WARLOCK"
+          MockState.playerLevel = 60
+          MockState.faction = "Horde"
+        `);
+        runLua(L5e, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.EnsureDB()
+            MockState.playerName = "Map Cheapest"
+            MockState.playerClass = "WARLOCK"
+            MockState.playerLevel = 60
+            MockState.faction = "Horde"
+            WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent)
+            WorldMapFrame:SetSize(800, 600)
+            WorldMapFrame.GetMapID = function() return 1454 end
+            WorldMapFrame.ScrollContainer = {
+              Child = CreateFrame("Frame", "WMChildCheap", WorldMapFrame),
+              GetCanvasScale = function() return 1 end,
+            }
+            WorldMapFrame.ScrollContainer.Child:SetSize(800, 600)
+            WorldMapFrame:Show()
+
+            local WMP = OS.WorldMapPins
+            local function checkCase(label, setupFn, checkFn)
+              OS.AdapterHost.ClearSightings()
+              OS.db.rider.favs = {}
+              OS.db.rider.freeCooldown = {}
+              if OS.Rider.active then OS.Rider.Cancel() end
+              WMP.HidePopover()
+              setupFn()
+              WMP.Refresh()
+              local p = WMP.pins[1]
+              assert(p and p:IsShown(), label .. ": pin must be shown")
+              WMP.ShowPopover(p)
+              local pop = WMP.popover
+              assert(pop and pop:IsShown(), label .. ": popover must open")
+              checkFn(pop, p)
+              WMP.HidePopover()
+            end
+
+            -- 1) Paid Quick Ride 2g + normal open 1g -> picks normal 1g and books it
+            checkCase("case1_qr2g_norm1g", function()
+              OS.AdapterHost.ReportDriver("native", { name = "QrTwo", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 20000, state = "open", seats = 2, queue = 0, quickRide = true, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+              OS.AdapterHost.ReportDriver("native", { name = "NormOne", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 10000, state = "open", seats = 2, queue = 0, quickRide = false, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+            end, function(pop)
+              assert(pop.offer.isQuick == false and pop.offer.price == 10000 and pop.offer.driver.name == "NormOne",
+                "case1 must pick normal 1g over 2g QR")
+              assert(pop._osChrome._accent == "purple" and pop.reqBtn._osAccent == "purple")
+              pop.reqBtn._scripts["OnClick"](pop.reqBtn)
+              assert(OS.Rider.active ~= nil and OS.Rider.active.isQuickRide == false and OS.Rider.active.driver == "NormOne" and OS.Rider.active.price == 10000,
+                "case1 click must book normal 1g driver")
+              OS.Rider.Cancel()
+            end)
+
+            -- 2) Paid Quick Ride 2g + normal Free [U] (sumunion, 0c) -> picks Free [U] and displays Free
+            checkCase("case2_qr2g_unionFree", function()
+              OS.AdapterHost.ReportDriver("native", { name = "QrTwoU", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 20000, state = "open", seats = 2, queue = 0, quickRide = true, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+              OS.AdapterHost.ReportDriver("sumunion", { name = "UnionFree", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 0, state = "open", seats = 2, queue = 0, driverLevel = 60, faction = "H" })
+            end, function(pop, p)
+              assert(pop.offer.isQuick == false and pop.offer.isFree == true and pop.offer.price == 0 and pop.offer.driver.name == "UnionFree",
+                "case2 must pick Free [U] over 2g QR")
+              assert(pop.priceTxt:GetText():find("Free", 1, true) ~= nil, "case2 popover price must show Free, got " .. tostring(pop.priceTxt:GetText()))
+              assert(p.priceText:GetText():find("Free", 1, true) ~= nil, "case2 pin pill must show Free, got " .. tostring(p.priceText:GetText()))
+            end)
+
+            -- 3) Paid Quick Ride 1g + normal open 2g -> picks Quick Ride 1g (gold)
+            checkCase("case3_qr1g_norm2g", function()
+              OS.AdapterHost.ReportDriver("native", { name = "QrOne", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 10000, state = "open", seats = 2, queue = 0, quickRide = true, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+              OS.AdapterHost.ReportDriver("native", { name = "NormTwo", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 20000, state = "open", seats = 2, queue = 0, quickRide = false, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+            end, function(pop)
+              assert(pop.offer.isQuick == true and pop.offer.price == 10000 and pop._osChrome._accent == "gold",
+                "case3 must pick 1g QR over 2g normal")
+            end)
+
+            -- 4) Tie: Paid Quick Ride 1g + normal open 1g -> picks Quick Ride 1g
+            checkCase("case4_tie_1g", function()
+              OS.AdapterHost.ReportDriver("native", { name = "QrTie", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 10000, state = "open", seats = 2, queue = 0, quickRide = true, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+              OS.AdapterHost.ReportDriver("native", { name = "NormTie", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 10000, state = "open", seats = 2, queue = 0, quickRide = false, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+            end, function(pop)
+              assert(pop.offer.isQuick == true and pop.offer.price == 10000, "case4 tie must go to Quick Ride")
+            end)
+
+            -- 5) Free Quick Ride 0c + normal 50s -> picks Free Quick Ride
+            checkCase("case5_qrFree_norm50s", function()
+              OS.AdapterHost.ReportDriver("native", { name = "QrFree", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 0, state = "open", seats = 2, queue = 0, quickRide = true, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+              OS.AdapterHost.ReportDriver("native", { name = "NormFifty", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 5000, state = "open", seats = 2, queue = 0, quickRide = false, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+            end, function(pop)
+              assert(pop.offer.isQuick == true and pop.offer.price == 0, "case5 must pick Free QR over 50s normal")
+            end)
+
+            -- 6) Paid Quick Ride 1g + normal Ask (0c native) -> picks Quick Ride 1g
+            checkCase("case6_qr1g_normAsk", function()
+              OS.AdapterHost.ReportDriver("native", { name = "QrAsk", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 10000, state = "open", seats = 2, queue = 0, quickRide = true, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+              OS.AdapterHost.ReportDriver("native", { name = "NormAsk", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 0, state = "open", seats = 2, queue = 0, quickRide = false, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+            end, function(pop)
+              assert(pop.offer.isQuick == true and pop.offer.price == 10000, "case6 Ask (0c) must not beat priced 1g QR")
+            end)
+
+            -- 7) Favorite open 3g + non-Favorite open 1g -> picks cheapest 1g
+            checkCase("case7_fav3g_nonfav1g", function()
+              OS.db.rider.favs[OS.Key("FavThree")] = true
+              OS.AdapterHost.ReportDriver("native", { name = "FavThree", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 30000, state = "open", seats = 2, queue = 0, quickRide = false, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+              OS.AdapterHost.ReportDriver("native", { name = "CheapOne", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 10000, state = "open", seats = 2, queue = 0, quickRide = false, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+            end, function(pop)
+              assert(pop.offer.isQuick == false and pop.offer.price == 10000 and pop.offer.driver.name == "CheapOne",
+                "case7 must pick cheapest 1g over 3g Favorite")
+            end)
+
+            WorldMapFrame:Hide(); WorldMapFrame = nil
+        `, "17y-5e World Map cheapest-first selection");
+
+        // 17y-5f: Auto-open trade (Driver & Rider, open-only, circuit breaker, Test Mode)
+        const L5f = createLuaState(`
+          MockState.playerName = "AutoTrade Lock"
+          MockState.playerClass = "WARLOCK"
+          MockState.playerLevel = 60
+          MockState.faction = "Horde"
+          MockState.interactInRange = true
+          function UnitIsVisible(u) return MockState.visibleUnits == nil or MockState.visibleUnits[u] == true end
+        `);
+        runLua(L5f, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.EnsureDB()
+          OS.MainWindow.Create()
+
+          local function stepTo(t)
+            MockState.time = t
+            OS.RunTickers()
+          end
+
+          -- 1. Defaults & Settings toggles
+          assert(OS.db.driver.autoTrade == true and OS.db.rider.autoTrade == true, "17y-5f defaults must be true")
+          OS.MainWindow.ShowTab("settings")
+          local sp = OS.MainWindow.panels.settings
+          assert(sp.driverAutoTradeBtn and sp.riderAutoTradeBtn, "17y-5f settings toggles must exist")
+          sp.driverAutoTradeBtn._scripts["OnClick"](sp.driverAutoTradeBtn)
+          assert(OS.db.driver.autoTrade == false, "17y-5f driver toggle must flip false")
+          sp.driverAutoTradeBtn._scripts["OnClick"](sp.driverAutoTradeBtn)
+          assert(OS.db.driver.autoTrade == true, "17y-5f driver toggle must flip true")
+          sp.riderAutoTradeBtn._scripts["OnClick"](sp.riderAutoTradeBtn)
+          assert(OS.db.rider.autoTrade == false, "17y-5f rider toggle must flip false")
+          sp.riderAutoTradeBtn._scripts["OnClick"](sp.riderAutoTradeBtn)
+          assert(OS.db.rider.autoTrade == true, "17y-5f rider toggle must flip true")
+          OS.MainWindow.frame:Hide()
+
+          -- 2. Driver side: 1.05s landing delay, max 3 retries spaced 2.5s apart, no reopen after TRADE_SHOW
+          OS.ResetAutoTradeBlocked()
+          MockState.initiatedTrade = {}
+          MockState.shards = 10
+          OS.Driver.Open("Orgrimmar", 20000, 3, "")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~AtDrvA~Orgrimmar~20000~~0.4.6~", "WHISPER", "Rider One")
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "Rider One", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~AtDrvA", "WHISPER", "Rider One")
+          assert(OS.Driver.queue[1] ~= nil, "17y-5f queue[1] missing! state=" .. tostring(OS.Driver.state) .. " reason=" .. tostring(OS.Driver.pauseReason) .. " q=" .. tostring(#OS.Driver.queue) .. " prints=" .. table.concat(MockState.prints, "|"))
+          assert(OS.Driver.queue[1].stage == "arrived", "17y-5f expected arrived, got " .. tostring(OS.Driver.queue[1].stage))
+          local t0 = MockState.time
+          stepTo(t0 + 0.5)
+          assert(#MockState.initiatedTrade == 0, "17y-5f driver must NOT initiate trade at +0.5s")
+          stepTo(t0 + 1.05)
+          assert(#MockState.initiatedTrade == 1 and MockState.initiatedTrade[1] == "party1", "17y-5f driver must initiate trade at +1.05s, got " .. #MockState.initiatedTrade)
+          -- Retry 2 at +2.5s past first try, Retry 3 at +5.0s past first try, then stop
+          stepTo(t0 + 3.0)
+          assert(#MockState.initiatedTrade == 1, "17y-5f driver must wait 2.5s before retry 2")
+          stepTo(t0 + 4.1)
+          assert(#MockState.initiatedTrade == 2, "17y-5f driver retry 2 expected after +2.5s on 1s ticker")
+          stepTo(t0 + 6.7)
+          assert(#MockState.initiatedTrade == 3, "17y-5f driver retry 3 expected after +2.5s on 1s ticker")
+          stepTo(t0 + 12.0)
+          assert(#MockState.initiatedTrade == 3, "17y-5f driver must stop after 3 tries")
+
+          -- Reset tries by adding fresh rider and verifying TRADE_SHOW suppresses reopen after close
+          MockState.initiatedTrade = {}
+          OS.Driver.MarkDone("AtDrvA")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~AtDrvB~Orgrimmar~20000~~0.4.6~", "WHISPER", "Rider Two")
+          MockState.groupMembers = { { unit = "party1", name = "Rider Two", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~AtDrvB", "WHISPER", "Rider Two")
+          local t2 = MockState.time
+          stepTo(t2 + 1.1)
+          assert(#MockState.initiatedTrade == 1)
+          MockState.npcName = "Rider Two"
+          OS.FireWowEvent("TRADE_SHOW")
+          OS.FireWowEvent("TRADE_CLOSED")
+          MockState.npcName = nil
+          stepTo(t2 + 10.0)
+          assert(#MockState.initiatedTrade == 1, "17y-5f driver must NOT reopen trade after TRADE_SHOW + close without payment")
+          OS.Driver.MarkDone("AtDrvB")
+
+          -- 3. Driver: out-of-range, dead target, combat do NOT burn tries
+          MockState.initiatedTrade = {}
+          MockState.interactInRange = false
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~AtDrvC~Orgrimmar~20000~~0.4.6~", "WHISPER", "Rider Three")
+          MockState.groupMembers = { { unit = "party1", name = "Rider Three", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~AtDrvC", "WHISPER", "Rider Three")
+          local t3 = MockState.time
+          stepTo(t3 + 5.0)
+          assert(#MockState.initiatedTrade == 0 and (OS.Driver.queue[1]._atTries or 0) == 0, "17y-5f out-of-range must not burn tries")
+          MockState.interactInRange = true
+          MockState.groupMembers[1].dead = true
+          stepTo(t3 + 7.0)
+          assert(#MockState.initiatedTrade == 0 and (OS.Driver.queue[1]._atTries or 0) == 0, "17y-5f dead target must not burn tries")
+          MockState.groupMembers[1].dead = false
+          MockState.combat = true
+          stepTo(t3 + 9.0)
+          assert(#MockState.initiatedTrade == 0 and (OS.Driver.queue[1]._atTries or 0) == 0, "17y-5f combat must skip auto-trade")
+          MockState.combat = false
+          stepTo(t3 + 10.0)
+          assert(#MockState.initiatedTrade == 1, "17y-5f exiting combat/range/dead must trigger auto-trade")
+          OS.Driver.MarkDone("AtDrvC")
+
+          -- 4. Driver: driver.autoTrade=false skips; Free rides skip; paid Mage Scroll triggers; pre-paid skips; paused driver still triggers
+          MockState.initiatedTrade = {}
+          OS.db.driver.autoTrade = false
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~AtOffA~Orgrimmar~20000~~0.4.6~", "WHISPER", "Rider Off")
+          MockState.groupMembers = { { unit = "party1", name = "Rider Off", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~AtOffA", "WHISPER", "Rider Off")
+          stepTo(MockState.time + 5.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f driver.autoTrade=false must skip")
+          OS.db.driver.autoTrade = true
+          OS.Driver.MarkDone("AtOffA")
+
+          -- Free 0c Quick Ride skipped
+          OS.Driver.SetPrice(0)
+          OS.Driver.SetAcceptQuickRides(true)
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~AtFree~Orgrimmar~0~~0.4.6~qr", "WHISPER", "Rider Free")
+          OS.Driver.AcceptById("AtFree")
+          MockState.groupMembers = { { unit = "party1", name = "Rider Free", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~AtFree", "WHISPER", "Rider Free")
+          stepTo(MockState.time + 5.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f Free 0c ride must never trigger auto-trade")
+          OS.Driver.MarkDone("AtFree")
+          OS.Driver.SetAcceptQuickRides(false)
+
+          -- Free Mage Scroll skipped; Paid Mage Scroll (5000) triggers
+          MockState.resting = true
+          OS.Driver.SetPrice(20000)
+          OS.Driver.SetMageScrollEnabled(true)
+          OS.Driver.SetMageScrollPrice(0)
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~AtMsFr~Orgrimmar~0~~0.4.6~ms", "WHISPER", "Mage Free")
+          MockState.groupMembers = { { unit = "party1", name = "Mage Free", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~AtMsFr", "WHISPER", "Mage Free")
+          stepTo(MockState.time + 5.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f Free Mage Scroll must not trigger auto-trade")
+          OS.Driver.MarkDone("AtMsFr")
+
+          OS.Driver.SetMageScrollPrice(5000)
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~AtMsPd~Orgrimmar~5000~~0.4.6~ms", "WHISPER", "Mage Paid")
+          MockState.groupMembers = { { unit = "party1", name = "Mage Paid", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~AtMsPd", "WHISPER", "Mage Paid")
+          stepTo(MockState.time + 1.5)
+          assert(#MockState.initiatedTrade == 1, "17y-5f Paid Mage Scroll must trigger auto-trade")
+          OS.Driver.MarkDone("AtMsPd")
+          OS.Driver.SetMageScrollEnabled(false)
+          MockState.resting = false
+
+          -- Pre-paid skipped
+          MockState.initiatedTrade = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~AtPreA~Orgrimmar~20000~~0.4.6~", "WHISPER", "Rider Pre")
+          MockState.groupMembers = { { unit = "party1", name = "Rider Pre", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.Driver.MarkPaid("AtPreA")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~AtPreA", "WHISPER", "Rider Pre")
+          stepTo(MockState.time + 5.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f pre-paid rider must not trigger auto-trade")
+          OS.Driver.MarkDone("AtPreA")
+
+          -- Paused driver (shards) still auto-opens trade on arrival
+          MockState.initiatedTrade = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~AtPauA~Orgrimmar~20000~~0.4.6~", "WHISPER", "Rider Pause")
+          MockState.groupMembers = { { unit = "party1", name = "Rider Pause", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.Driver.Pause("shards")
+          assert(OS.Driver.state == "paused")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~AtPauA", "WHISPER", "Rider Pause")
+          stepTo(MockState.time + 1.5)
+          assert(#MockState.initiatedTrade == 1, "17y-5f paused driver must still auto-open trade")
+          OS.Driver.MarkDone("AtPauA")
+
+          -- 5. Driver: post-trade-close 3s grace period respected
+          OS.Driver.Resume()
+          MockState.initiatedTrade = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~AtGraA~Orgrimmar~20000~~0.4.6~", "WHISPER", "Grace One")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~AtGraB~Orgrimmar~20000~~0.4.6~", "WHISPER", "Grace Two")
+          MockState.groupMembers = {
+            { unit = "party1", name = "Grace One", connected = true },
+            { unit = "party2", name = "Grace Two", connected = true },
+          }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~AtGraA", "WHISPER", "Grace One")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~AtGraB", "WHISPER", "Grace Two")
+          local tg = MockState.time
+          stepTo(tg + 1.1)
+          assert(#MockState.initiatedTrade == 1 and MockState.initiatedTrade[1] == "party1")
+          MockState.npcName = "Grace One"
+          OS.FireWowEvent("TRADE_SHOW")
+          OS.FireWowEvent("TRADE_CLOSED")
+          local tClose = MockState.time
+          MockState.npcName = nil
+          stepTo(tClose + 1.5)
+          assert(#MockState.initiatedTrade == 1, "17y-5f driver must respect 3s post-trade-close grace period")
+          stepTo(tClose + 3.2)
+          assert(#MockState.initiatedTrade == 2 and MockState.initiatedTrade[2] == "party2", "17y-5f second rider trade expected after 3s grace")
+          OS.Driver.Close()
+          MockState.inGroup = false
+          MockState.groupMembers = {}
+
+          -- 6. Rider side: staggered 2.5s behind driver, cancels if driver opens first, payee-only targeting
+          local function startRiderRide(name, price, opts)
+            opts = opts or {}
+            MockState.inGroup = false
+            MockState.groupMembers = {}
+            MockState.initiatedTrade = {}
+            OS.AdapterHost.ClearSightings()
+            OS.AdapterHost.ReportDriver("native", { name = name, dest = "Orgrimmar", price = price, state = "open", seats = 3, faction = "H", quickRide = opts.qr == true })
+            assert(OS.Rider.BookDriver(OS.AdapterHost.GetDrivers("Orgrimmar")[1]) == true)
+            local rid = OS.Rider.active.id
+            MockState.inGroup = true
+            MockState.groupMembers = opts.members or { { unit = "party1", name = name, connected = true } }
+            OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+            if opts.payee then
+              OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "S~1~" .. rid .. "~ingroup~" .. opts.payee .. "~" .. (opts.crew or ""), "WHISPER", name)
+            end
+            if not opts.noSummon then
+              OS.FireWowEvent("CONFIRM_SUMMON")
+              OS.Rider.AcceptPendingSummon()
+            end
+            OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "S~1~" .. rid .. "~arrived", "WHISPER", name)
+            return rid
+          end
+
+          startRiderRide("DrvStag", 20000)
+          local tr0 = MockState.time
+          stepTo(tr0 + 1.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f rider must NOT initiate trade at +1.0s")
+          stepTo(tr0 + 2.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f rider must NOT initiate trade at +2.0s")
+          stepTo(tr0 + 2.6)
+          assert(#MockState.initiatedTrade == 1 and MockState.initiatedTrade[1] == "party1", "17y-5f rider must initiate trade at +2.5s")
+          -- Retries up to 3 times then stops
+          stepTo(tr0 + 5.2)
+          assert(#MockState.initiatedTrade == 2, "17y-5f rider retry 2 expected")
+          stepTo(tr0 + 7.8)
+          assert(#MockState.initiatedTrade == 3, "17y-5f rider retry 3 expected")
+          stepTo(tr0 + 15.0)
+          assert(#MockState.initiatedTrade == 3, "17y-5f rider must stop after 3 tries")
+          OS.Rider.EndRide()
+
+          -- Driver opens first at +1.0s -> Rider does nothing at +2.5s
+          startRiderRide("DrvFirst", 20000)
+          local tr1 = MockState.time
+          stepTo(tr1 + 1.0)
+          MockState.npcName = "DrvFirst"
+          OS.FireWowEvent("TRADE_SHOW")
+          OS.FireWowEvent("TRADE_CLOSED")
+          MockState.npcName = nil
+          stepTo(tr1 + 5.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f rider must skip when driver already opened trade")
+          OS.Rider.EndRide()
+
+          -- Payee-only rule: never auto-trade random crew when payee is absent
+          startRiderRide("DrvLead", 20000, {
+            payee = "Payee Alt",
+            crew = "Clicker Alt",
+            members = { { unit = "party1", name = "Clicker Alt", connected = true } },
+          })
+          stepTo(MockState.time + 5.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f rider must NOT trade random crew when payee is named and absent")
+          MockState.groupMembers = {
+            { unit = "party1", name = "Clicker Alt", connected = true },
+            { unit = "party2", name = "Payee Alt", connected = true },
+          }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          stepTo(MockState.time + 2.0)
+          assert(#MockState.initiatedTrade == 1 and MockState.initiatedTrade[1] == "party2", "17y-5f rider must target payee only (party2)")
+          OS.Rider.EndRide()
+
+          -- Rider skips when autoTrade=false, Free 0c, gifted, paid, combat, out-of-range, and after Cancel()/60s
+          OS.db.rider.autoTrade = false
+          startRiderRide("DrvOff", 20000)
+          stepTo(MockState.time + 5.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f rider.autoTrade=false must skip")
+          OS.Rider.EndRide()
+          OS.db.rider.autoTrade = true
+
+          startRiderRide("DrvZero", 0)
+          stepTo(MockState.time + 5.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f rider Free 0c must skip")
+          OS.Rider.EndRide()
+
+          local gifId = startRiderRide("DrvGift", 20000)
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "S~1~" .. gifId .. "~gift", "WHISPER", "DrvGift")
+          stepTo(MockState.time + 5.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f rider gifted must skip")
+          OS.Rider.EndRide()
+
+          startRiderRide("DrvPaid", 20000)
+          OS.Rider.active.paid = true
+          stepTo(MockState.time + 5.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f rider already paid must skip")
+          OS.Rider.EndRide()
+
+          startRiderRide("DrvRng", 20000)
+          MockState.interactInRange = false
+          stepTo(MockState.time + 6.0)
+          assert(#MockState.initiatedTrade == 0 and (OS.Rider.active._atTries or 0) == 0, "17y-5f rider out-of-range must not burn tries")
+          MockState.interactInRange = true
+          MockState.combat = true
+          stepTo(MockState.time + 2.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f rider combat must skip")
+          MockState.combat = false
+          stepTo(MockState.time + 2.0)
+          assert(#MockState.initiatedTrade == 1, "17y-5f rider must resume once in range and out of combat")
+          OS.Rider.EndRide()
+
+          startRiderRide("DrvCan", 20000)
+          OS.Rider.Cancel()
+          stepTo(MockState.time + 5.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f rider Cancel() must cancel pending auto-trade timer")
+
+          startRiderRide("DrvExp", 20000)
+          local te = MockState.time
+          MockState.time = te + 65
+          assert(OS.Rider.PumpAutoTrade(OS.Rider.active.id) == false and #MockState.initiatedTrade == 0, "17y-5f rider must stop after 60s")
+          OS.Rider.EndRide()
+          MockState.inGroup = false
+          MockState.groupMembers = {}
+
+          -- 7. Circuit-breaker on ADDON_ACTION_BLOCKED
+          OS.ResetAutoTradeBlocked()
+          OS.FireWowEvent("ADDON_ACTION_BLOCKED", "OtherAddon", "InitiateTrade")
+          assert(OS.IsAutoTradeBlocked() == false, "17y-5f OtherAddon block must NOT trip OpenSummons breaker")
+          local origInitTrade = InitiateTrade
+          InitiateTrade = function(u)
+            OS.FireWowEvent("ADDON_ACTION_BLOCKED", "OpenSummon", "InitiateTrade")
+          end
+          local okBlk, errBlk = OS.SafeInitiateTrade("party1", true)
+          assert(okBlk == false and errBlk == "blocked" and OS.IsAutoTradeBlocked() == true, "17y-5f OpenSummon block must trip breaker")
+          InitiateTrade = origInitTrade
+          MockState.initiatedTrade = {}
+          OS.Driver.Open("Orgrimmar", 20000, 3, "")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~AtBlkA~Orgrimmar~20000~~0.4.6~", "WHISPER", "Rider Blk")
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "Rider Blk", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~AtBlkA", "WHISPER", "Rider Blk")
+          stepTo(MockState.time + 5.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f tripped breaker must silence auto-trade")
+          assert(OS.Driver.OpenTradeWith("AtBlkA") == true and #MockState.initiatedTrade == 1, "17y-5f manual OpenTradeWith must still work after auto breaker")
+          OS.Driver.Close()
+          OS.ResetAutoTradeBlocked()
+          MockState.inGroup = false
+          MockState.groupMembers = {}
+
+          -- 8. Test Mode never auto-calls InitiateTrade
+          OS.TestMode.SetEnabled(true)
+          MockState.initiatedTrade = {}
+          OS.Driver.Open("Orgrimmar", 20000, 3, "")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~AtTmAa~Orgrimmar~20000~~0.4.6~", "WHISPER", "Rider Tm")
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "Rider Tm", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~AtTmAa", "WHISPER", "Rider Tm")
+          stepTo(MockState.time + 5.0)
+          assert(#MockState.initiatedTrade == 0, "17y-5f Test Mode must never auto-call InitiateTrade")
+          OS.Driver.Close()
+          OS.TestMode.SetEnabled(false)
+          MockState.inGroup = false
+          MockState.groupMembers = {}
+        `, "17y-5f Auto-open trade (Driver & Rider, open-only, circuit breaker, Test Mode)");
+
+        // 17y-5g: v0.4.7 Review & Helium P1 regressions
+        const L5g = createLuaState(`
+          MockState.playerName = "Regress Lock"
+          MockState.playerClass = "WARLOCK"
+          MockState.playerLevel = 60
+          MockState.faction = "Horde"
+          MockState.interactInRange = true
+          MockState.visibleUnits = {}
+          function UnitIsVisible(u) return MockState.visibleUnits[u] == true end
+        `);
+        runLua(L5g, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.EnsureDB()
+          OS.MainWindow.Create()
+
+          local function stepTo(t) MockState.time = t; OS.RunTickers() end
+
+          -- 1. Init.lua: sync UNKNOWN block trips breaker; manual trade within 0.5s does NOT; secret ut / secret dead fail closed
+          OS.ResetAutoTradeBlocked()
+          local origIT = InitiateTrade
+          InitiateTrade = function() OS.FireWowEvent("ADDON_ACTION_BLOCKED", "UNKNOWN", "UNKNOWN()") end
+          local okU, erU = OS.SafeInitiateTrade("party1", true)
+          assert(okU == false and erU == "blocked" and OS.IsAutoTradeBlocked() == true, "17y-5g sync UNKNOWN block must trip breaker")
+          InitiateTrade = origIT
+          OS.ResetAutoTradeBlocked()
+          assert(OS.SafeInitiateTrade("party1", true) == true)
+          MockState.time = MockState.time + 0.1
+          assert(OS.SafeInitiateTrade("party1", false) == true)
+          OS.FireWowEvent("ADDON_ACTION_BLOCKED", "OpenSummon", "InitiateTrade")
+          assert(OS.IsAutoTradeBlocked() == false, "17y-5g manual trade clears lastAt so block within 0.5s must not trip auto breaker")
+          local sec = "SEC_UT"
+          MockState.secretSet[sec] = true
+          local okS, erS = OS.SafeInitiateTrade(sec, true)
+          assert(okS == false and erS == "restricted", "17y-5g secret ut must fail closed")
+          MockState.secretSet[sec] = nil
+          local origDead = UnitIsDeadOrGhost
+          UnitIsDeadOrGhost = function() local v = "SEC_D"; MockState.secretSet[v] = true; return v end
+          local okD, erD = OS.SafeInitiateTrade("party1", true)
+          assert(okD == false and erD == "target_dead", "17y-5g secret UnitIsDeadOrGhost must fail closed")
+          UnitIsDeadOrGhost = origDead
+
+          -- 2. Driver.lua: spoofed L~ out-of-group/invisible rejected; late TRADE_SHOW sets _atOpened & retries aP; grace on UI_INFO_MESSAGE/CANCEL; clock skew clamp
+          OS.ResetAutoTradeBlocked()
+          MockState.shards = 10
+          OS.Driver.Open("Orgrimmar", 20000, 3, "")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~SpfLng~Orgrimmar~20000~~0.4.6~", "WHISPER", "Spoof Rider")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~SpfLng", "WHISPER", "Spoof Rider")
+          assert(OS.Driver.queue[1].stage ~= "arrived", "17y-5g spoofed L~ out-of-group must be rejected")
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "Spoof Rider", connected = true } }
+          MockState.visibleUnits = {}
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~SpfLng", "WHISPER", "Spoof Rider")
+          assert(OS.Driver.queue[1].stage ~= "arrived", "17y-5g spoofed L~ invisible & un-summoned must be rejected")
+          MockState.visibleUnits = { party1 = true }
+          MockState.initiatedTrade = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~SpfLng", "WHISPER", "Spoof Rider")
+          assert(OS.Driver.queue[1].stage == "arrived", "17y-5g visible L~ must arrive")
+          -- Late TRADE_SHOW sets _atOpened=true
+          stepTo(MockState.time + 1.1)
+          assert(#MockState.initiatedTrade == 1)
+          MockState.npcName = nil
+          OS.FireWowEvent("TRADE_SHOW")
+          assert(OS.Driver.queue[1]._atOpened == true, "17y-5g late NPC TRADE_SHOW must set _atOpened=true")
+          OS.FireWowEvent("TRADE_CLOSED")
+          stepTo(MockState.time + 10.0)
+          assert(#MockState.initiatedTrade == 1, "17y-5g must not reopen after late NPC TRADE_SHOW close")
+          -- Paid ride recorded on Close(), KickRider(), pre-paid MarkDone, partial-pay leaver; TestMode toggle/logout no leak
+          local baseR = OS.GetDriverStats().all.rides
+          local baseG = OS.GetDriverStats().all.gold
+          OS.Driver.MarkPaid("SpfLng")
+          OS.Driver.Close()
+          assert(OS.GetDriverStats().all.rides == baseR + 1 and OS.GetDriverStats().all.gold == baseG + 20000, "17y-5g Close() must record paid ride")
+          -- KickRider records paid ride
+          OS.Driver.Open("Orgrimmar", 30000, 3, "")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~KickPd~Orgrimmar~30000~~0.4.6~", "WHISPER", "Kick Rider")
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.Driver.MarkPaid("KickPd")
+          OS.Driver.KickRider("KickPd")
+          assert(OS.GetDriverStats().all.rides == baseR + 2 and OS.GetDriverStats().all.gold == baseG + 50000, "17y-5g KickRider must record paid ride")
+          -- Pre-paid MarkDone at joined records ride & gold
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~PreDnA~Orgrimmar~15000~~0.4.6~", "WHISPER", "Pre Done")
+          MockState.groupMembers = { { unit = "party1", name = "Pre Done", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.Driver.queue[1].paid, OS.Driver.queue[1].paidAmount = true, 15000
+          OS.Driver.MarkDone("PreDnA")
+          assert(OS.GetDriverStats().all.rides == baseR + 3 and OS.GetDriverStats().all.gold == baseG + 65000, "17y-5g pre-paid MarkDone at joined must record ride")
+          -- Partial-pay leaver records paidAmount
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~PrtLvA~Orgrimmar~20000~~0.4.6~", "WHISPER", "Part Leave")
+          MockState.groupMembers = { { unit = "party1", name = "Part Leave", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.Driver.queue[1].paidAmount = 7000
+          MockState.inGroup, MockState.groupMembers = false, {}
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(OS.GetDriverStats().all.rides == baseR + 4 and OS.GetDriverStats().all.gold == baseG + 72000, "17y-5g partial-pay leaver must record paidAmount")
+          -- Test Mode toggle during open shift does not leak Test Mode seconds
+          local sBefore = OS.GetDriverStats().all.secs
+          OS.TestMode.SetEnabled(true)
+          MockState.time = MockState.time + 120
+          OS.TestMode.SetEnabled(false)
+          assert(OS.GetDriverStats().all.secs == sBefore, "17y-5g TestMode toggle must not leak elapsed seconds into live stats")
+          -- Backward clock skew clamp in Driver.PumpAutoTrade
+          OS.Driver.Close()
+          MockState.inGroup, MockState.groupMembers = true, { { unit = "party1", name = "Skew Rider", connected = true } }
+          MockState.visibleUnits = { party1 = true }
+          OS.Driver.Open("Orgrimmar", 20000, 3, "")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "R~1~SkwDrv~Orgrimmar~20000~~0.4.6~", "WHISPER", "Skew Rider")
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "L~1~SkwDrv", "WHISPER", "Skew Rider")
+          MockState.time = MockState.time - 500
+          MockState.initiatedTrade = {}
+          assert(OS.Driver.PumpAutoTrade() == false)
+          MockState.time = MockState.time + 1.2
+          assert(OS.Driver.PumpAutoTrade() == true and #MockState.initiatedTrade == 1, "17y-5g backward skew must clamp _arrivedAt and recover")
+          -- TRADE_REQUEST_CANCEL preserves 3s grace
+          MockState.npcName = "Skew Rider"
+          OS.FireWowEvent("TRADE_SHOW")
+          OS.FireWowEvent("TRADE_REQUEST_CANCEL")
+          assert(OS.Driver.tradeState.closedAt > 0, "17y-5g Driver TRADE_REQUEST_CANCEL must preserve closedAt grace")
+          OS.Driver.Close()
+          MockState.inGroup, MockState.groupMembers, MockState.npcName = false, {}, nil
+
+          -- 3. Rider.lua: spoofed S~arrived rejected; stranger TRADE_SHOW within 3s ignored; cross-realm (*) fallback works; blank payee skips crewKeys
+          OS.AdapterHost.ClearSightings()
+          OS.AdapterHost.ReportDriver("native", { name = "Honest Lock", dest = "Orgrimmar", price = 20000, state = "open", seats = 3, faction = "H" })
+          assert(OS.Rider.BookDriver(OS.AdapterHost.GetDrivers("Orgrimmar")[1]) == true)
+          local rrId = OS.Rider.active.id
+          MockState.inGroup, MockState.groupMembers = true, { { unit = "party1", name = "Honest Lock", connected = true } }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          MockState.initiatedTrade = {}
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "S~1~" .. rrId .. "~arrived", "WHISPER", "Honest Lock")
+          assert(OS.Rider.active.stage ~= "arrived" and #MockState.initiatedTrade == 0, "17y-5g spoofed S~arrived without summon must be rejected")
+          -- Real summon -> arrived -> stranger TRADE_SHOW within 3s must NOT set _atOpened
+          OS.FireWowEvent("CONFIRM_SUMMON")
+          OS.Rider.AcceptPendingSummon()
+          OS.FireWowEvent("CHAT_MSG_ADDON", "OPENSUM", "S~1~" .. rrId .. "~arrived", "WHISPER", "Honest Lock")
+          stepTo(MockState.time + 2.6)
+          assert(#MockState.initiatedTrade == 1)
+          MockState.npcName = "Evil Stranger"
+          OS.FireWowEvent("TRADE_SHOW")
+          assert(OS.Rider.active._atOpened ~= true, "17y-5g stranger TRADE_SHOW must NOT set _atOpened")
+          OS.FireWowEvent("TRADE_CLOSED")
+          MockState.npcName = nil
+          OS.Rider.EndRide()
+          -- Cross-realm (*) fallback via TradeFrameRecipientNameText
+          MockState.inGroup, MockState.groupMembers = false, {}
+          OS.AdapterHost.ClearSightings()
+          OS.AdapterHost.ReportDriver("native", { name = "DrvLock-OtherRealm", rawName = "DrvLock-OtherRealm", dest = "Orgrimmar", price = 20000, state = "open", seats = 3, faction = "H" })
+          assert(OS.Rider.BookDriver(OS.AdapterHost.GetDrivers("Orgrimmar")[1]) == true)
+          local origTF = _G.TradeFrameRecipientNameText
+          _G.TradeFrameRecipientNameText = { GetText = function() return "DrvLock (*)" end }
+          MockState.npcName = nil
+          OS.FireWowEvent("TRADE_SHOW")
+          assert(OS.Rider.active._atOpened == true, "17y-5g cross-realm (*) TradeFrameRecipientNameText must match driver")
+          OS.FireWowEvent("TRADE_CLOSED")
+          _G.TradeFrameRecipientNameText = origTF
+          OS.Rider.EndRide()
+
+          -- 4. PublicChat.lua: explicit disabled /General rejected; cross-channel skew does not clamp other channel
+          local pc = OS.AdapterHost.Get("chat")
+          MockState.disabledChannels["General"] = true
+          local okG, errG = pc.PostGeneralAd("Test", 1)
+          assert(okG == false and errG == "general_only", "17y-5g explicit disabled /General must reject")
+          MockState.disabledChannels["General"] = nil
+          OS.db.stats.lastGeneralPostAt = MockState.epoch
+          MockState.epoch = MockState.epoch - 120
+          pc.ServicesCooldownRemaining()
+          assert(OS.db.stats.lastGeneralPostAt == MockState.epoch + 120, "17y-5g cross-channel check must NOT clamp lastGeneralPostAt")
+          MockState.epoch = MockState.epoch + 120
+
+          -- 5. AdapterHost.lua: Mage-only ConnectionHealth flags disabled OPENSUM and not_resting
+          MockState.playerClass, MockState.playerLevel, MockState.resting = "MAGE", 60, false
+          OS.db.driver.warlockEnabled, OS.db.driver.mageScrollEnabled, OS.db.driver.autoPause = false, true, false
+          OS.Driver.Open("Orgrimmar", 0, 3, "")
+          local ch = OS.AdapterHost.ConnectionHealth()
+          local sawNR = false
+          for i = 1, #ch.rows do if ch.rows[i].label == "Listed for riders" and ch.rows[i].value == "Not resting" then sawNR = true end end
+          assert(sawNR, "17y-5g Mage-only non-resting ConnectionHealth must show Not resting")
+          OS.AdapterHost.SetEnabled("native", false)
+          local ch2 = OS.AdapterHost.ConnectionHealth()
+          local sawDis = false
+          for i = 1, #ch2.rows do if ch2.rows[i].label == "OpenSummons ch" and ch2.rows[i].level == "error" then sawDis = true end end
+          assert(sawDis, "17y-5g Mage-only disabled OPENSUM must report error")
+          OS.AdapterHost.SetEnabled("native", true)
+          OS.Driver.Close()
+          MockState.playerClass, MockState.playerLevel, MockState.resting = "WARLOCK", 60, true
+          OS.db.driver.warlockEnabled, OS.db.driver.mageScrollEnabled, OS.db.driver.autoPause = true, false, true
+
+          -- 6. WorldMapPins.lua: letDown deprioritized; paused Mage-only hides 10g; MkHdr non-inverted badgeTxt
+          WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent)
+          WorldMapFrame:SetSize(800, 600)
+          WorldMapFrame.GetMapID = function() return 1454 end
+          WorldMapFrame.ScrollContainer = { Child = CreateFrame("Frame", "WMChild5g", WorldMapFrame), GetCanvasScale = function() return 1 end }
+          WorldMapFrame.ScrollContainer.Child:SetSize(800, 600)
+          WorldMapFrame:Show()
+          OS.AdapterHost.ClearSightings()
+          OS.db.rider.letDown = { [OS.Key("LdCheap")] = OS.Epoch() - 60 }
+          OS.AdapterHost.ReportDriver("native", { name = "LdCheap", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 5000, state = "open", seats = 2, queue = 0, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+          OS.AdapterHost.ReportDriver("native", { name = "CleanExp", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 15000, state = "open", seats = 2, queue = 0, driverClass = "WARLOCK", driverLevel = 60, faction = "H" })
+          OS.WorldMapPins.Refresh()
+          assert(OS.WorldMapPins.pins[1]._offer.driver.name == "CleanExp", "17y-5g letDown driver must not beat clean driver")
+          OS.db.rider.letDown = {}
+          -- Paused Mage-only does not leak 10g
+          OS.AdapterHost.ClearSightings()
+          OS.AdapterHost.ReportDriver("native", { name = "PausedMage", dest = "Orgrimmar", mapID = 1454, x = 0.5, y = 0.5, price = 100000, state = "paused", seats = 2, warlockOpen = false, mageScroll = false, faction = "H" })
+          OS.WorldMapPins.Refresh()
+          assert(OS.WorldMapPins.pins[1]._offer.mageOnlyUnavail == true and OS.WorldMapPins.pins[1]._offer.price == 0, "17y-5g paused Mage-only must not leak 10g")
+          OS.WorldMapPins.ShowPopover(OS.WorldMapPins.pins[1])
+          local bt, bb = OS.WorldMapPins.popover.badgeTxt:GetTop(), OS.WorldMapPins.popover.badgeTxt:GetBottom()
+          assert(bt == nil or bb == nil or bt >= bb, "17y-5g badgeTxt vertical rect must not be inverted")
+          OS.WorldMapPins.HidePopover()
+          WorldMapFrame:Hide(); WorldMapFrame = nil
+        `, "17y-5g v0.4.7 Review & Helium P1 regressions");
+
+        // 17y-5h: Drive Setup tab, MUBER removal, MageSS 2-line Mini HUD, settings-aware Test Mode & Aggressive Whispers migration
+        const L5h = createLuaState(`
+          MockState.playerName = "Ux Lock"
+          MockState.playerClass = "WARLOCK"
+          MockState.playerLevel = 60
+          MockState.faction = "Horde"
+          MockState.shards = 20
+          MockState.resting = true
+        `);
+        runLua(L5h, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          -- Seed stale muber key & old default aggressiveWords BEFORE ADDON_LOADED/EnsureDB
+          OpenSummonDB = {
+            schemaVersion = 2,
+            adapters = { native = true, wuber = true, wyft = true, chat = true, sumunion = true, demondash = false, oddjobs = false, muber = false },
+            driver = { aggressiveWords = "sum, summ, +, inv" },
+          }
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          OS.EnsureDB()
+
+          -- 1. MUBER Forever removed & stale key cleared; 7 adapters in Networks tab
+          assert(OS.DEFAULTS.adapters.muber == nil and OS.db.adapters.muber == nil, "17y-5h muber must be absent from defaults and cleared from saved DB")
+          local adList = OS.AdapterHost.List()
+          assert(#adList == 7, "17y-5h expected 7 adapters after removing MUBER Forever, got " .. #adList)
+          for i = 1, #adList do assert(adList[i].id ~= "muber", "17y-5h muber adapter must not be registered") end
+          UI.ShowTab("networks")
+          local nr = UI.panels.networks.rows
+          local shownNets = 0
+          for i = 1, #nr do if nr[i]:IsShown() then shownNets = shownNets + 1; assert(nr[i].aid ~= "muber") end end
+          assert(shownNets == 7, "17y-5h expected 7 shown Networks rows, got " .. shownNets)
+
+          -- 2. Drive sub-nav reads "Setup", card title reads "Warlock Summon Setup", Whisper toggle uses subtle (OFF) / primary (ON) like QR
+          UI.ShowTab("drive")
+          local dp = UI.panels.drive
+          assert(dp.modeOverviewBtn.text:GetText() == "Setup", "17y-5h Drive sub-nav must read 'Setup', got " .. tostring(dp.modeOverviewBtn.text:GetText()))
+          assert(dp.shiftTitle ~= nil and dp.shiftTitle:GetText():find("Warlock Summon Setup", 1, true) ~= nil,
+            "17y-5h Shift card title must read 'Warlock Summon Setup', got " .. tostring(dp.shiftTitle and dp.shiftTitle:GetText()))
+          OS.db.driver.whisperBack = false
+          UI.RefreshDrive()
+          assert(dp.wbSetupBtn.text:GetText() == "OFF" and dp.wbSetupBtn._osVariant == "subtle",
+            "17y-5h Whisper setup button OFF must use 'subtle' variant, got " .. tostring(dp.wbSetupBtn._osVariant))
+          OS.db.driver.whisperBack = true
+          UI.RefreshDrive()
+          assert(dp.wbSetupBtn.text:GetText() == "ON" and dp.wbSetupBtn._osVariant == "primary",
+            "17y-5h Whisper setup button ON must use 'primary' variant, got " .. tostring(dp.wbSetupBtn._osVariant))
+          OS.db.driver.whisperBack = false
+          UI.RefreshDrive()
+
+          -- 3. Aggressive Whispers old default migrated; custom words preserved; +, +1, 1+, 1, 1! match while wait 1 min / 2+2 / summer / +1? reject
+          assert(OS.db.driver.aggressiveWords == "sum, summ, +, +1, 1+, 1, inv", "17y-5h old default aggressiveWords must migrate")
+          OS.db.driver.aggressiveWhispers = true
+          OS.db.driver.warlockEnabled = true
+          OS.db.driver.autoInvite = false
+          OS.Driver.Open("Orgrimmar", 20000, 3)
+          for _, spec in ipairs({ { "A1", "+" }, { "A2", "+1" }, { "A3", "1+" }, { "A4", "1" }, { "A5", "1!" } }) do
+            OS.FireWowEvent("CHAT_MSG_WHISPER", spec[2], spec[1])
+            assert(#OS.Driver.queue == 1, "17y-5h migrated trigger must accept '" .. spec[2] .. "'")
+            OS.Driver.Decline(OS.Driver.queue[1].id, "busy")
+          end
+          for _, spec in ipairs({ { "N1", "wait 1 min" }, { "N2", "2+2" }, { "N3", "summer" }, { "N4", "+1?" } }) do
+            OS.FireWowEvent("CHAT_MSG_WHISPER", spec[2], spec[1])
+            assert(#OS.Driver.queue == 0, "17y-5h migrated trigger must reject '" .. spec[2] .. "'")
+          end
+          OS.Driver.Close()
+          -- Custom words must NOT be overwritten
+          OS.db.driver.aggressiveWords = "taxi, +1"
+          OS.db._osDefaultsApplied = nil
+          OS.EnsureDB()
+          assert(OS.db.driver.aggressiveWords == "taxi, +1", "17y-5h custom aggressiveWords must stay untouched")
+
+          -- 4. Driver Mini HUD equal [SUM] / [MSS] 2-line display & Whisper button ON/OFF styling
+          OS.db.driver.warlockEnabled = true
+          OS.db.driver.mageScrollEnabled = false
+          OS.db.driver.acceptQuickRides = false
+          OS.db.driver.whisperBack = false
+          MockState.resting = true
+          OS.Driver.Open("Orgrimmar", 20000, 3)
+          UI.SyncCastButton()
+          local mh = UI.miniHud
+          assert(mh.wbBtn.text:GetText() == "Whisper: OFF" and mh.wbBtn._osVariant == "subtle",
+            "17y-5h Mini HUD Whisper OFF must use 'subtle' variant, got " .. tostring(mh.wbBtn._osVariant))
+          OS.db.driver.whisperBack = true
+          UI.SyncCastButton()
+          assert(mh.wbBtn.text:GetText() == "Whisper: ON" and mh.wbBtn._osVariant == "primary",
+            "17y-5h Mini HUD Whisper ON must use 'primary' variant, got " .. tostring(mh.wbBtn._osVariant))
+          OS.db.driver.whisperBack = false
+          UI.SyncCastButton()
+          assert(mh:GetHeight() == 214 and not mh.mageStatusText:IsShown() and mh.statusText:GetText():find("[SUM]", 1, true) ~= nil and mh.statusText:GetText():find("AVAILABLE · Orgrimmar · 2g", 1, true) ~= nil,
+            "17y-5h Warlock-only Mini HUD must be 214px with [SUM] AVAILABLE · Orgrimmar · 2g and hidden mageStatusText, got l1=" .. tostring(mh.statusText:GetText()))
+          OS.Driver.SetMageScrollEnabled(true)
+          OS.Driver.SetMageScrollPrice(10000)
+          UI.SyncCastButton()
+          assert(mh:GetHeight() == 232 and mh.mageStatusText:IsShown() and mh.statusText:GetText():find("[SUM]", 1, true) ~= nil and mh.statusText:GetText():find("AVAILABLE · Orgrimmar · 2g", 1, true) ~= nil and mh.mageStatusText:GetText():find("[MSS]", 1, true) ~= nil and mh.mageStatusText:GetText():find("AVAILABLE · Orgrimmar · 1g", 1, true) ~= nil,
+            "17y-5h Dual Mini HUD must be 232px showing equal [SUM] & [MSS] rows, got h=" .. mh:GetHeight() .. " l1=" .. tostring(mh.statusText:GetText()) .. " l2=" .. tostring(mh.mageStatusText:GetText()))
+          MockState.resting = false
+          UI.SyncCastButton()
+          assert(mh.mageStatusText:GetText():find("[MSS]", 1, true) ~= nil and mh.mageStatusText:GetText():find("NOT RESTING · Orgrimmar · 1g", 1, true) ~= nil,
+            "17y-5h non-resting Dual Mini HUD must show [MSS] NOT RESTING · Orgrimmar · 1g, got " .. tostring(mh.mageStatusText:GetText()))
+          MockState.resting = true
+          OS.Driver.SetMageScrollPrice(0)
+          UI.SyncCastButton()
+          assert(mh.mageStatusText:GetText():find("[MSS]", 1, true) ~= nil and mh.mageStatusText:GetText():find("AVAILABLE · Orgrimmar · Free", 1, true) ~= nil,
+            "17y-5h free Dual Mini HUD must show [MSS] AVAILABLE · Orgrimmar · Free, got " .. tostring(mh.mageStatusText:GetText()))
+          OS.Driver.SetWarlockEnabled(false)
+          OS.Driver.SetMageScrollPrice(10000)
+          UI.SyncCastButton()
+          assert(mh:GetHeight() == 232 and mh.statusText:GetText():find("[SUM]", 1, true) ~= nil and mh.statusText:GetText():find("UNAVAILABLE · Orgrimmar", 1, true) ~= nil and not mh.statusText:GetText():find("Free", 1, true) and mh.mageStatusText:GetText():find("[MSS]", 1, true) ~= nil and mh.mageStatusText:GetText():find("AVAILABLE · Orgrimmar · 1g", 1, true) ~= nil,
+            "17y-5h MageSS-only resting Mini HUD must show [SUM] UNAVAILABLE · Orgrimmar and [MSS] AVAILABLE · Orgrimmar · 1g, got l1=" .. tostring(mh.statusText:GetText()) .. " l2=" .. tostring(mh.mageStatusText:GetText()))
+          MockState.resting = false
+          OS.Driver.EvaluateAutoPause()
+          UI.SyncCastButton()
+          assert(mh.statusText:GetText():find("[SUM]", 1, true) ~= nil and mh.statusText:GetText():find("UNAVAILABLE · Orgrimmar", 1, true) ~= nil and mh.mageStatusText:GetText():find("[MSS]", 1, true) ~= nil and mh.mageStatusText:GetText():find("NOT RESTING · Orgrimmar · 1g", 1, true) ~= nil,
+            "17y-5h MageSS-only non-resting Mini HUD must show [MSS] NOT RESTING · Orgrimmar · 1g, got l2=" .. tostring(mh.mageStatusText:GetText()))
+          MockState.resting = true
+          OS.Driver.Close()
+
+          -- 4b. Non-resting MageSS invite & accept warning in live mode
+          MockState.prints, MockState.invited = {}, {}
+          OS.db.driver.warlockEnabled = false
+          OS.db.driver.mageScrollEnabled = true
+          OS.db.driver.mageScrollPrice = 10000
+          OS.db.driver.autoInvite = false
+          OS.db.driver.autoPause = false
+          OS.Driver.Open("Orgrimmar", 20000, 3)
+          OS.Emit("RIDE_REQUEST", { id = "LiveNrM1", rider = "Live Mage", rawRider = "Live Mage", adapterId = "native", dest = "Orgrimmar", price = 10000, isMageScroll = true })
+          assert(#OS.Driver.queue == 1)
+          MockState.resting = false
+          local nrPlan = OS.Driver.NextButtonPlan()
+          assert(nrPlan.mode == "invite" and nrPlan.sub:find("Not resting", 1, true) ~= nil,
+            "17y-5h non-resting MageSS NextButtonPlan must show Not resting subtitle, got " .. tostring(nrPlan.mode) .. "/" .. tostring(nrPlan.sub))
+          local okAccNr, errAccNr = OS.Driver.AcceptById("LiveNrM1")
+          assert(okAccNr == false and errAccNr == "not_resting", "17y-5h live non-resting AcceptById must fail with not_resting")
+          local okInvNr, errInvNr = OS.Driver.OnInviteClicked("LiveNrM1")
+          assert(okInvNr == false and errInvNr == "not_resting" and OS.Driver.queue[1].stage == "queued" and #MockState.invited == 0,
+            "17y-5h live non-resting OnInviteClicked must block invite with not_resting")
+          local sawNrWarn = false
+          for i = 1, #MockState.prints do if MockState.prints[i]:find("You are not resting, to invite mage for scroll service, please make sure you are in a City or Inn", 1, true) then sawNrWarn = true end end
+          assert(sawNrWarn, "17y-5h non-resting MageSS invite must print exact owner warning")
+          MockState.resting = true
+          OS.db.driver.autoPause = true
+          OS.Driver.Close()
+
+          -- 5. Settings-aware Test Mode & full paid (1g) + free (0c) MageSS flows
+          local statsBefore = OS.GetDriverStats().all
+          MockState.sentAddon, MockState.sentChat, MockState.joinedAttempts, MockState.invited, MockState.initiatedTrade = {}, {}, {}, {}, {}
+          OS.TestMode.SetEnabled(true)
+          OS.db.driver.warlockEnabled = false
+          OS.db.driver.acceptQuickRides = false
+          OS.db.driver.mageScrollEnabled = true
+          OS.db.driver.mageScrollPrice = 10000
+          OS.Driver.Open("Orgrimmar", 20000, 3)
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].rider == "Test Mage" and OS.Driver.queue[1].isMageScroll == true and OS.Driver.queue[1].isQuickRide == false and OS.Driver.queue[1].price == 10000,
+            "17y-5h MageSS-only Test Mode must seed ONLY Test Mage (1g, not Quick Ride)")
+          local mid = OS.Driver.queue[1].id
+          MockState.resting = false
+          MockState.prints = {}
+          local okTmNr, errTmNr = OS.Driver.OnInviteClicked(mid)
+          assert(okTmNr == false and errTmNr == "not_resting" and OS.Driver.queue[1].stage == "queued",
+            "17y-5h Test Mode non-resting MageSS OnInviteClicked must block with not_resting")
+          local sawTmNr = false
+          for i = 1, #MockState.prints do if MockState.prints[i]:find("You are not resting, to invite mage for scroll service, please make sure you are in a City or Inn", 1, true) then sawTmNr = true end end
+          assert(sawTmNr, "17y-5h Test Mode non-resting MageSS invite must print exact owner warning")
+          MockState.resting = true
+          OS.Driver.EvaluateAutoPause()
+          assert(OS.Driver.NextButtonPlan().mode == "invite")
+          assert(OS.Driver.OnInviteClicked(mid) == true and OS.Driver.queue[1].stage == "invited")
+          MockState.time = MockState.time + 1.3; OS.RunTickers()
+          assert(OS.Driver.queue[1].stage == "joined", "17y-5h Test Mage must join after 1.2s")
+          MockState.time = MockState.time + 1.3; OS.RunTickers()
+          assert(OS.Driver.queue[1].stage == "summon_accepted", "17y-5h Test Mage must cast scroll after 1.2s")
+          local _, dcS = OS.StepBar.DriverStep(OS.Driver.queue[1], nil)
+          assert(dcS == "Mage used scroll - teleporting", "17y-5h StepBar scroll caption mismatch: " .. tostring(dcS))
+          MockState.time = MockState.time + 1.3; OS.RunTickers()
+          assert(OS.Driver.queue[1].stage == "arrived", "17y-5h Test Mage must arrive after 2.4s")
+          local pTrd = OS.Driver.NextButtonPlan()
+          assert(pTrd.mode == "trade" and pTrd.title:find("Open Trade: Test Mage (1g)", 1, true) ~= nil,
+            "17y-5h Paid arrived Test Mage must show Open Trade (1g), got " .. tostring(pTrd.mode) .. "/" .. tostring(pTrd.title))
+          assert(OS.Driver.OpenTradeWith(mid) == true and OS.Driver.queue[1].stage == "paid" and OS.Driver.queue[1].paid == true)
+          assert(OS.Driver.NextButtonPlan().mode == "thanks")
+          assert(OS.Driver.OnThanksClicked(mid) == true and #OS.Driver.queue == 0)
+          OS.Driver.Close()
+
+          -- Free MageSS Test Mode (0c) in All-in-One: auto-invites -> steps -> auto-finishes in background (0 clicks, 0 live stats/traffic)
+          OS.db.driver.hudLayout = "allinone"
+          OS.db.driver.mageScrollPrice = 0
+          OS.Driver.Open("Orgrimmar", 20000, 3)
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].rider == "Test Mage" and OS.Driver.queue[1].price == 0 and OS.Driver.queue[1].stage == "invited",
+            "17y-5h All-in-One Free MageSS Test Mode must auto-invite Test Mage on Open, got stage=" .. tostring(OS.Driver.queue[1] and OS.Driver.queue[1].stage))
+          MockState.time = MockState.time + 1.3; OS.RunTickers()
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].stage == "joined", "17y-5h All-in-One Free Test Mage must join after 1.2s")
+          MockState.time = MockState.time + 1.3; OS.RunTickers()
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].stage == "summon_accepted", "17y-5h All-in-One Free Test Mage must cast scroll after 1.2s")
+          MockState.time = MockState.time + 1.3; OS.RunTickers()
+          assert(#OS.Driver.queue == 0 and OS.Driver.lastCompletedMss ~= nil and OS.Driver.lastCompletedMss.rider == "Test Mage",
+            "17y-5h All-in-One Free Test Mage must auto-finish in background with 0 clicks")
+          assert(OS.GetDriverStats().all.rides == statsBefore.rides and OS.GetDriverStats().all.gold == statsBefore.gold,
+            "17y-5h All-in-One Free Test Mage must leak ZERO live stats")
+          assert(#MockState.sentAddon == 0 and #MockState.sentChat == 0 and #MockState.invited == 0 and #MockState.uninvited == 0 and #MockState.initiatedTrade == 0,
+            "17y-5h All-in-One Free Test Mage must send ZERO live traffic")
+          OS.Driver.Close()
+
+          -- Free MageSS Test Mode (0c) in Split: manual click Invite -> arrives -> "Finish free MageSS: Test Mage" -> click Finish -> #queue == 0
+          OS.db.driver.hudLayout = "split"
+          OS.db.driver.mageScrollPrice = 0
+          OS.Driver.Open("Orgrimmar", 20000, 3)
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].rider == "Test Mage" and OS.Driver.queue[1].price == 0 and OS.Driver.queue[1].stage == "queued",
+            "17y-5h Split Free MageSS Test Mode must stay queued until manual Invite, got stage=" .. tostring(OS.Driver.queue[1] and OS.Driver.queue[1].stage))
+          local fmid = OS.Driver.queue[1].id
+          assert(OS.Driver.OnInviteClicked(fmid) == true and OS.Driver.queue[1].stage == "invited")
+          MockState.time = MockState.time + 1.3; OS.RunTickers()
+          MockState.time = MockState.time + 1.3; OS.RunTickers()
+          MockState.time = MockState.time + 1.3; OS.RunTickers()
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].stage == "arrived",
+            "17y-5h Split Free Test Mage must NOT auto-finish; must wait at arrived")
+          local pFr = OS.Driver.NextButtonPlan(nil, nil, "mss")
+          assert(pFr.mode == "thanks" and pFr.isMageScroll == true and pFr.title:find("Finish free MageSS: Test Mage", 1, true) ~= nil,
+            "17y-5h Split Free arrived Test Mage must show Finish free MageSS: Test Mage, got " .. tostring(pFr.title))
+          assert(OS.Driver.OnThanksClicked(fmid) == true and #OS.Driver.queue == 0)
+          OS.Driver.Close()
+          OS.db.driver.hudLayout = "allinone"
+
+          -- Warlock-only QR OFF (2g)
+          OS.db.driver.warlockEnabled = true
+          OS.db.driver.mageScrollEnabled = false
+          OS.db.driver.acceptQuickRides = false
+          OS.Driver.Open("Orgrimmar", 20000, 3)
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].rider == "Test Rider" and OS.Driver.queue[1].isQuickRide == false and OS.Driver.queue[1].isMageScroll == false and OS.Driver.queue[1].price == 20000)
+          OS.Driver.Close()
+
+          -- Warlock-only QR ON (1g 50s)
+          OS.db.driver.autoInvite = true
+          OS.db.driver.acceptQuickRides = true
+          OS.Driver.Open("Orgrimmar", 15000, 3)
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].rider == "Test Rider" and OS.Driver.queue[1].isQuickRide == true and OS.Driver.queue[1].price == 15000)
+          OS.Driver.Close()
+
+          -- Dual (Warlock ON + MageSS ON): seeds BOTH and disabling Test Mode wipes both cleanly
+          OS.db.driver.mageScrollEnabled = true
+          OS.db.driver.mageScrollPrice = 10000
+          OS.Driver.Open("Orgrimmar", 20000, 3)
+          assert(#OS.Driver.queue == 2, "17y-5h Dual Test Mode must seed 2 riders (Test Rider + Test Mage), got " .. #OS.Driver.queue)
+          OS.TestMode.SetEnabled(false)
+          assert(#OS.Driver.queue == 0, "17y-5h disabling Test Mode must wipe both Test Rider and Test Mage")
+          assert(#MockState.sentAddon == 0 and #MockState.sentChat == 0 and #MockState.joinedAttempts == 0 and #MockState.invited == 0 and #MockState.initiatedTrade == 0,
+            "17y-5h Test Mode must send ZERO outbound traffic")
+          assert(OS.GetDriverStats().all.rides == statsBefore.rides and OS.GetDriverStats().all.gold == statsBefore.gold,
+            "17y-5h Test Mode must leak ZERO rides/gold into live stats")
+        `, "17y-5h Drive Setup tab, MUBER removal, MageSS 2-line Mini HUD, settings-aware Test Mode & Aggressive Whispers migration");
+
+        // 17y-5i: Wuber & Wyft Statistics Import Wizard (replace-safe merge, earningsReset, split mark="0", lifetime fallback, Test Mode refusal, 0 post-build SetBackdrop)
+        const L5i = createLuaState(`
+          MockState.playerName = "Imp Lock"
+          MockState.playerClass = "WARLOCK"
+          MockState.playerLevel = 60
+          MockState.faction = "Horde"
+          MockState.epoch = 1735732800 -- 2025-01-01 12:00:00 UTC (day 20089)
+        `);
+        runLua(L5i, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          UI.ShowTab("drive")
+          UI.SetDriveMode("stats")
+
+          -- 1. Import button present and non-overlapping with Reset Stats & footerLabel
+          local dp = UI.panels.drive
+          local ib, rb, fl = dp.importStatsBtn, dp.resetStatsBtn, dp.statsWrap.footerLabel
+          assert(ib ~= nil and ib:IsShown() and ib.text:GetText() == "Import", "17y-5i Import button must be shown in Drive > Statistics")
+          assert(ib:GetRight() <= rb:GetLeft(), "17y-5i Import button must not overlap Reset Stats")
+          assert(fl:GetRight() <= ib:GetLeft(), "17y-5i footerLabel must not overlap Import button")
+
+          -- 2. Open wizard with neither WuberDB nor WyftDB -> both disabled ("No data")
+          WuberDB, WyftDB = nil, nil
+          ib._scripts["OnClick"](ib)
+          local m = UI.importModal
+          assert(m ~= nil and m:IsShown() and m.step1:IsShown() and not m.step2:IsShown() and not m.step3:IsShown(),
+            "17y-5i clicking Import must open wizard at Step 1")
+          assert(m.cards[1].btn:IsEnabled() == false and m.cards[1].btn.text:GetText() == "No data")
+          assert(m.cards[2].btn:IsEnabled() == false and m.cards[2].btn.text:GetText() == "No data")
+          local bd0 = MockState.setBackdropCalls
+
+          -- 3. Seed WuberDB (earningsReset, split mark="0", lifetime fallback, UTC+1 clamp) & WyftDB
+          local now = MockState.epoch
+          WuberDB = {
+            drive = {
+              stats = { rides = 15, copper = 300000 },
+              log = {
+                earningsReset = { at = now - 86400 * 10, ridesN = 1 },
+                rides = {
+                  (now - 86400 * 15) .. ",99999,OldReset,Org,t,99999,1",
+                  (now - 60)         .. ",20000,TodayOne,Org,t,20000,1",
+                  (now - 30)         .. ",5000,TodayOne,Org,t,5000,0",
+                  (now - 86400 * 5)  .. ",30000,FiveAgo,Org,t,30000,1",
+                  (now - 86400 * 20) .. ",40000,TwentyAgo,Org,t,40000,1",
+                  (now - 86400 * 40) .. ",50000,FortyAgo,Org,t,50000,1",
+                },
+                open = {
+                  ["2025010112"] = 15,
+                  ["2025010200"] = 15, -- UTC+1 next-day clamp -> counts into today
+                  ["2025010500"] = 60, -- corrupt far future -> excluded from today/d7/d30
+                  ["2024122712"] = 60,
+                  ["2024121212"] = 90,
+                  ["2024112212"] = 120,
+                },
+              },
+            },
+          }
+          WyftDB = {
+            drive = {
+              stats = { rides = 2, copper = 25000 },
+              log = {
+                rides = {
+                  (now - 120)       .. ",10000,WyToday,Org,t,10000,1",
+                  (now - 86400 * 3) .. ",15000,WyThree,Org,t,15000,1",
+                },
+                open = { ["2025010112"] = 45 },
+              },
+            },
+          }
+
+          -- 4. Refresh -> both enabled
+          m.refreshBtn._scripts["OnClick"](m.refreshBtn)
+          assert(m.cards[1].btn:IsEnabled() == true and m.cards[1].btn.text:GetText() == "Select")
+          assert(m.cards[2].btn:IsEnabled() == true and m.cards[2].btn.text:GetText() == "Select")
+
+          -- 5. Select Wuber -> exact confirmation prompt, click No -> cancelled
+          m.cards[1].btn._scripts["OnClick"](m.cards[1].btn)
+          assert(m.step2:IsShown() and not m.step1:IsShown())
+          assert(m.confirmText:GetText() == "Do you want to import these statistics from Wuber in OpenSummon?",
+            "17y-5i exact Wuber confirm prompt mismatch: " .. tostring(m.confirmText:GetText()))
+          assert(m.yesBtn.text:GetText() == "Yes" and m.noBtn.text:GetText() == "No")
+          m.noBtn._scripts["OnClick"](m.noBtn)
+          assert(not m:IsShown() and OS.GetDriverStats().all.rides == 0, "17y-5i clicking No must cancel without importing")
+
+          -- 6. Re-open -> Back -> Select Wuber -> Yes -> Step 3 & verify totals
+          ib._scripts["OnClick"](ib)
+          m.cards[1].btn._scripts["OnClick"](m.cards[1].btn)
+          m.backBtn._scripts["OnClick"](m.backBtn)
+          assert(m.step1:IsShown())
+          m.cards[1].btn._scripts["OnClick"](m.cards[1].btn)
+          m.yesBtn._scripts["OnClick"](m.yesBtn)
+          assert(m.step3:IsShown() and m.dHead:GetText():find("Wuber", 1, true) ~= nil)
+          local s1 = OS.GetDriverStats()
+          assert(s1.today.rides == 1 and s1.today.gold == 25000 and s1.today.secs == 1800 and s1.today.by.wuber.r == 1 and s1.today.by.wuber.g == 25000,
+            "17y-5i Wuber today mismatch: r=" .. s1.today.rides .. " g=" .. s1.today.gold .. " s=" .. s1.today.secs)
+          assert(s1.d7.rides == 2 and s1.d7.gold == 55000 and s1.d7.secs == 5400,
+            "17y-5i Wuber d7 mismatch: r=" .. s1.d7.rides .. " g=" .. s1.d7.gold .. " s=" .. s1.d7.secs)
+          assert(s1.d30.rides == 4 and s1.d30.gold == 95000 and s1.d30.secs == 9000,
+            "17y-5i Wuber d30 mismatch (earningsReset zeroes copper only; open hour caps at 60m): r=" .. s1.d30.rides .. " g=" .. s1.d30.gold .. " s=" .. s1.d30.secs)
+          assert(s1.all.rides == 15 and s1.all.gold == 300000 and s1.all.secs == 12600 and s1.all.by.wuber.r == 15 and s1.all.by.wuber.g == 300000,
+            "17y-5i Wuber all mismatch: r=" .. s1.all.rides .. " g=" .. s1.all.gold .. " s=" .. s1.all.secs)
+
+          -- 7. Live ride + re-import Wuber -> replaces previous Wuber import (no double-count!), preserves live native ride
+          OS.RecordDriverRide(20000, "native")
+          WuberDB.drive.stats.rides = 16
+          WuberDB.drive.stats.copper = 320000
+          m.anotherBtn._scripts["OnClick"](m.anotherBtn)
+          assert(m.step1:IsShown() and m.cards[1].head:GetText():find("Imported", 1, true) ~= nil)
+          m.cards[1].btn._scripts["OnClick"](m.cards[1].btn)
+          assert(m.pNote:IsShown() and m.pNote:GetText():find("Replaces previous Wuber import", 1, true) ~= nil)
+          m.yesBtn._scripts["OnClick"](m.yesBtn)
+          local s2 = OS.GetDriverStats()
+          assert(s2.all.rides == 17 and s2.all.gold == 340000 and s2.all.by.wuber.r == 16 and s2.all.by.wuber.g == 320000 and s2.all.by.native.r == 1 and s2.all.by.native.g == 20000,
+            "17y-5i replace-safe re-import mismatch: r=" .. s2.all.rides .. " g=" .. s2.all.gold)
+
+          -- 8. Import Another -> Wyft
+          m.anotherBtn._scripts["OnClick"](m.anotherBtn)
+          m.cards[2].btn._scripts["OnClick"](m.cards[2].btn)
+          assert(m.confirmText:GetText() == "Do you want to import these statistics from Wyft in OpenSummon?")
+          m.yesBtn._scripts["OnClick"](m.yesBtn)
+          local s3 = OS.GetDriverStats()
+          assert(s3.all.rides == 19 and s3.all.gold == 365000 and s3.all.by.wyft.r == 2 and s3.all.by.wyft.g == 25000 and s3.all.by.wuber.r == 16 and s3.all.by.native.r == 1,
+            "17y-5i Wyft import mismatch: r=" .. s3.all.rides .. " g=" .. s3.all.gold)
+          m.doneBtn._scripts["OnClick"](m.doneBtn)
+          assert(not m:IsShown())
+
+          -- 9. Test Mode refuses ApplyImportedStats
+          OS.TestMode.SetEnabled(true)
+          local tmOk, tmErr = OS.ApplyImportedStats("wuber")
+          assert(tmOk == false and tmErr == "test_mode", "17y-5i Test Mode must refuse ApplyImportedStats")
+          OS.TestMode.SetEnabled(false)
+
+          -- 10. Zero post-build SetBackdrop calls during navigation
+          assert(MockState.setBackdropCalls == bd0, "17y-5i wizard navigation must do 0 post-build SetBackdrop calls, delta=" .. (MockState.setBackdropCalls - bd0))
+
+          -- 11. ResetDriverStats zeroes live AND imported stats
+          OS.ResetDriverStats()
+          local s4 = OS.GetDriverStats()
+          assert(s4.all.rides == 0 and s4.all.gold == 0 and s4.all.secs == 0, "17y-5i ResetDriverStats must clear imported stats too")
+          WuberDB, WyftDB = nil, nil
+        `, "17y-5i Wuber & Wyft Statistics Import Wizard (replace-safe merge, earningsReset, split mark='0', lifetime fallback & Test Mode refusal)");
+
+        // 17y-5j: Cheapest-first Quick Ride / Map / MainWindow, OS-to-OS OPENSUM routing, paid vs free MageSS auto-trade & 2-rider MSS+SUM/Trade regressions
+        const L5j = createLuaState(`
+          MockState.playerName = "Host Lock"
+          MockState.playerClass = "WARLOCK"
+          MockState.playerLevel = 60
+          MockState.faction = "Horde"
+          MockState.realm = "EU-PvE"
+          MockState.resting = true
+          MockState.shards = 10
+        `);
+        runLua(L5j, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          local QBM = OS.QuickBookMenu
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- 1. Cheapest-first in GetQuickBookLocations, QuickBookMenu & MainWindow.rideActionBtn
+          local function seedQr3(dest, p, pfx)
+            local na = OS.AdapterHost.Get("native")
+            for i = 1, 3 do
+              na.HandleMessage("D~1~" .. dest .. "~1454~452~638~" .. p .. "~open~3~0~H~0.4.6~~~EU-PvE~1~WL:60", "CHANNEL", pfx .. i, "OpenSummonH")
+            end
+          end
+          -- 1a. 50s Normal beats 1g 50s QR
+          OS.AdapterHost.ClearSightings()
+          seedQr3("Orgrimmar", 30000, "OrgQr")
+          OS.AdapterHost.ReportDriver("wuber", { name = "CheapNorm", dest = "Orgrimmar", price = 5000, state = "open", seats = 3, faction = "H" })
+          local l1 = OS.Rider.GetQuickBookLocations({})[1]
+          assert(l1.qrAvailable == true and l1.qrPrice == 15000 and l1.normalBookPrice == 5000 and l1.bestIsQr == false and l1.displayPrice == 5000 and l1.allPenalized == false,
+            "17y-5j 50s Normal must beat 1g50s QR")
+          -- 1b. Free [U] (0c) beats 1g 50s QR
+          OS.AdapterHost.ClearSightings()
+          seedQr3("Orgrimmar", 30000, "OrgQrB")
+          OS.AdapterHost.ReportDriver("sumunion", { name = "FreeU", dest = "Orgrimmar", price = 0, state = "open", seats = 3, faction = "H" })
+          local l2 = OS.Rider.GetQuickBookLocations({})[1]
+          assert(l2.qrAvailable == true and l2.bestIsQr == false and l2.normalIsFree == true and l2.displayPrice == 0,
+            "17y-5j Free [U] must beat 1g50s QR")
+          -- 1c. Free QR (0c) beats 1g Normal
+          OS.AdapterHost.ClearSightings()
+          seedQr3("Orgrimmar", 0, "OrgFr")
+          OS.AdapterHost.ReportDriver("wuber", { name = "PaidNorm", dest = "Orgrimmar", price = 10000, state = "open", seats = 3, faction = "H" })
+          local l3 = OS.Rider.GetQuickBookLocations({})[1]
+          assert(l3.bestIsQr == true and l3.qrIsFree == true and l3.displayPrice == 0,
+            "17y-5j Free QR must beat 1g Normal")
+          -- 1d. Tied 1g QR == 1g Normal keeps QR
+          OS.AdapterHost.ClearSightings()
+          seedQr3("Orgrimmar", 10000, "OrgTd")
+          OS.AdapterHost.ReportDriver("wuber", { name = "TiedNorm", dest = "Orgrimmar", price = 10000, state = "open", seats = 3, faction = "H" })
+          local l4 = OS.Rider.GetQuickBookLocations({})[1]
+          assert(l4.qrAvailable == true and l4.qrPrice == 10000 and l4.bestIsQr == true,
+            "17y-5j tied 1g QR == 1g Normal must keep QR")
+          -- Verify QuickBookMenu list + map + rideActionBtn use bestIsQr/normalIsFree (50s Normal beats 1g50s QR)
+          OS.AdapterHost.ClearSightings()
+          seedQr3("Orgrimmar", 30000, "OrgUi")
+          OS.AdapterHost.ReportDriver("wuber", { name = "CheapUi", dest = "Orgrimmar", price = 5000, state = "open", seats = 3, faction = "H" })
+          UI.ShowTab("ride")
+          UI.SetRideMode("qb_list")
+          assert(QBM.rows[1]:IsShown() and QBM.rows[1].loc.bestIsQr == false and QBM.rows[1].actBtn.text:GetText() == "Book",
+            "17y-5j qb_list must show Book for cheaper Normal over QR")
+          UI.selectedLocationKey = "orgrimmar"
+          UI.SetRideMode("qb_map")
+          assert(QBM.lastLoc and QBM.lastLoc.bestIsQr == false, "17y-5j qb_map lastLoc must select cheaper Normal")
+          MockState.sentAddon = {}
+          UI.panels.ride.rideActionBtn._scripts["OnClick"](UI.panels.ride.rideActionBtn)
+          assert(OS.Rider.active and OS.Rider.active.isQuickRide == false and OS.Rider.active.price == 5000,
+            "17y-5j rideActionBtn must book cheaper 50s Normal, not 1g50s QR")
+          OS.Rider.Cancel()
+
+          -- 2. OS-to-OS routing: normal booking prefers OPENSUM even when Wuber beacon is newer; MageSS strictly OPENSUM-only
+          OS.AdapterHost.ClearSightings()
+          OS.AdapterHost.ReportDriver("native", { name = "DualOs", dest = "Orgrimmar", price = 20000, state = "open", seats = 3, faction = "H", mageScroll = true, magePrice = 10000, resting = true, ts = MockState.time - 5 })
+          OS.AdapterHost.ReportDriver("wuber", { name = "DualOs", dest = "Orgrimmar", price = 20000, state = "open", seats = 3, faction = "H", ts = MockState.time })
+          local drv = OS.AdapterHost.GetDrivers("Orgrimmar")[1]
+          assert(drv and drv.adapterId == "wuber" and #drv.sources == 2, "17y-5j setup: wuber beacon newer on merged OS driver")
+          MockState.sentAddon = {}
+          local okN, aidN = OS.AdapterHost.SendRequest(drv, { id = "OsRtAa", dest = "Orgrimmar", price = 20000 })
+          assert(okN == true and aidN == "native" and MockState.sentAddon[1].prefix == "OPENSUM",
+            "17y-5j OS-to-OS normal request must route via OPENSUM, got " .. tostring(aidN))
+          OS.AdapterHost.SetEnabled("native", false)
+          MockState.sentAddon = {}
+          assert(OS.AdapterHost.CanSendRequest(drv, false, true) == false, "17y-5j MageSS must require native")
+          local okMsOff, _, errMsOff = OS.AdapterHost.SendRequest(drv, { id = "MsOffA", dest = "Orgrimmar", price = 10000, isMageScroll = true })
+          assert(okMsOff == false and errMsOff == "no_adapter", "17y-5j MageSS must fail with no_adapter when native disabled")
+          local okFb, aidFb = OS.AdapterHost.SendRequest(drv, { id = "OsFbAa", dest = "Orgrimmar", price = 20000 })
+          assert(okFb == true and aidFb == "wuber", "17y-5j normal request must fall back to wuber when native disabled")
+          OS.AdapterHost.SetEnabled("native", true)
+
+          -- 3. FairSort 3-adapter transitive MageSS merge (native -> wuber -> wyft)
+          local m3 = OS.FairSort.Merge({
+            native = { { key = "tri os", name = "Tri Os", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", adapterId = "native", mageScroll = true, magePrice = 5000, resting = true, ts = 100 } },
+            wuber = { { key = "tri os", name = "Tri Os", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", adapterId = "wuber", ts = 105 } },
+            wyft = { { key = "tri os", name = "Tri Os", dest = "Orgrimmar", price = 20000, state = "open", faction = "H", adapterId = "wyft", ts = 110 } },
+          }, "H")
+          assert(#m3 == 1 and m3[1].mageScroll == true and m3[1].magePrice == 5000,
+            "17y-5j FairSort 3-adapter transitive MageSS merge must preserve mageScroll")
+
+          -- 4. Paid (1g) vs Free (0c) MageSS Auto-Open Trade (Driver 1.05s, Rider 2.5s; 0 on 0c)
+          OS.db.driver.warlockEnabled = false
+          OS.db.driver.mageScrollEnabled = true
+          OS.db.driver.mageScrollPrice = 10000
+          OS.db.driver.autoTrade = true
+          OS.Driver.Open("Orgrimmar", 20000, 3)
+          MockState.inGroup, MockState.groupMembers = true, { { unit = "party1", name = "PaidMage", connected = true } }
+          MockState.initiatedTrade = {}
+          OS.Emit("RIDE_REQUEST", { id = "MsPayA", rider = "PaidMage", rawRider = "PaidMage", adapterId = "native", dest = "Orgrimmar", price = 10000, isMageScroll = true })
+          OS.Driver.AcceptById("MsPayA")
+          OS.Driver.ScanRoster()
+          OS.Emit("RIDE_EVENT", { kind = "L", id = "MsPayA", from = "PaidMage" })
+          MockState.time = MockState.time + 1.15; OS.RunTickers()
+          assert(#MockState.initiatedTrade == 1, "17y-5j Paid MageSS must auto-open trade on Driver at 1.05s")
+          OS.Driver.Close()
+
+          OS.db.driver.mageScrollPrice = 0
+          OS.Driver.Open("Orgrimmar", 20000, 3)
+          MockState.groupMembers = { { unit = "party1", name = "FreeMage", connected = true } }
+          MockState.initiatedTrade = {}
+          OS.Emit("RIDE_REQUEST", { id = "MsFreA", rider = "FreeMage", rawRider = "FreeMage", adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true })
+          OS.Driver.AcceptById("MsFreA")
+          OS.Driver.ScanRoster()
+          OS.Emit("RIDE_EVENT", { kind = "L", id = "MsFreA", from = "FreeMage" })
+          MockState.time = MockState.time + 3.0; OS.RunTickers()
+          assert(#MockState.initiatedTrade == 0, "17y-5j Free MageSS must NOT auto-open trade")
+          OS.Driver.Close()
+
+          -- 5. Core 2-rider MSS+SUM & Trade P0/P1 regressions
+          OS.db.driver.warlockEnabled = true
+          OS.db.driver.mageScrollEnabled = true
+          OS.db.driver.mageScrollPrice = 10000
+          OS.Driver.Open("Orgrimmar", 20000, 3)
+          MockState.inGroup, MockState.groupMembers = true, {
+            { unit = "party1", name = "SumOne", realm = "EU-PvE", connected = true },
+            { unit = "party2", name = "SumTwo", realm = "EU-PvE", connected = true },
+          }
+          -- 5a. SUM+SUM mid-cast: j before e, CHANNEL_START -> portal, INTERRUPTED isolation
+          OS.Driver.queue = {
+            { id = "SumOne", rider = "SumOne", rawRider = "SumOne-EU-PvE", key = "sumone-eu-pve", adapterId = "native", dest = "Orgrimmar", price = 20000, status = "accepted", stage = "joined" },
+            { id = "SumTwo", rider = "SumTwo", rawRider = "SumTwo-EU-PvE", key = "sumtwo-eu-pve", adapterId = "native", dest = "Orgrimmar", price = 20000, status = "accepted", stage = "joined" },
+          }
+          OS.Driver.ScanRoster()
+          OS.Driver.pendingSummonReqId, OS.Driver.pendingSummonAt = "SumOne", MockState.time
+          OS.FireWowEvent("UNIT_SPELLCAST_START", "player", "c1", 698)
+          assert(OS.Driver.queue[1].stage == "summoning" and OS.Driver.castingReqId == "SumOne")
+          local pMid = OS.Driver.NextButtonPlan()
+          assert(pMid.mode == "wait" and pMid.reqId == "SumOne", "17y-5j active casting SUM must block e")
+          OS.Driver.pendingSummonReqId, OS.Driver.pendingSummonAt = "SumTwo", MockState.time
+          OS.FireWowEvent("UNIT_SPELLCAST_CHANNEL_START", "player", "c2", 698)
+          assert(OS.Driver.queue[1].stage == "portal", "17y-5j CHANNEL_START must advance castingReqId to portal")
+          OS.Driver.pendingSummonReqId, OS.Driver.pendingSummonAt = "SumTwo", MockState.time
+          OS.FireWowEvent("UNIT_SPELLCAST_INTERRUPTED", "player", "c3", 698)
+          assert(OS.Driver.queue[1].stage == "portal" and OS.Driver.castingReqId == "SumOne",
+            "17y-5j INTERRUPTED on separate pending request must not revert castingReqId")
+
+          -- 5b. ClearLog preserves pre-paid riders
+          OS.Driver.queue = {
+            { id = "PrePay", rider = "PrePay", rawRider = "PrePay-EU-PvE", key = "prepay-eu-pve", adapterId = "native", dest = "Orgrimmar", price = 20000, status = "accepted", stage = "accepted", paid = true, paidAmount = 20000, _acceptedAt = MockState.time - 999 },
+          }
+          OS.Driver.ClearLog()
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].id == "PrePay", "17y-5j ClearLog must preserve pre-paid rider")
+
+          -- 5c. TRADE_CLOSED -> R2 TRADE_SHOW -> R1 UI_INFO_MESSAGE isolation (T9) & M2 cancel->reopen->pay (T5.3)
+          OS.Driver.queue = {
+            { id = "TrR1", rider = "Alpha", rawRider = "Alpha-EU-PvE", key = OS.Key("Alpha-EU-PvE"), adapterId = "native", dest = "Orgrimmar", price = 10000, status = "accepted", stage = "arrived" },
+            { id = "TrR2", rider = "Bravo", rawRider = "Bravo-EU-PvE", key = OS.Key("Bravo-EU-PvE"), adapterId = "native", dest = "Orgrimmar", price = 10000, status = "accepted", stage = "arrived" },
+          }
+          MockState.npcName, MockState.npcRealm, MockState.targetTradeMoney = "Alpha", "EU-PvE", 10000
+          OS.FireWowEvent("TRADE_SHOW"); OS.FireWowEvent("TRADE_MONEY_CHANGED"); OS.FireWowEvent("TRADE_CLOSED")
+          MockState.npcName, MockState.npcRealm, MockState.targetTradeMoney = "Bravo", "EU-PvE", 10000
+          OS.FireWowEvent("TRADE_SHOW"); OS.FireWowEvent("TRADE_MONEY_CHANGED")
+          OS.FireWowEvent("UI_INFO_MESSAGE", 1, "Trade complete.")
+          assert(OS.Driver.queue[1].paid == true and not OS.Driver.queue[2].paid, "17y-5j delayed R1 Trade complete must credit R1, not R2")
+          OS.FireWowEvent("TRADE_CLOSED")
+
+          -- 5d. [MSS] PAUSED (manual) when paused while resting
+          MockState.resting = true
+          OS.Driver.Pause("manual")
+          UI.SyncCastButton()
+          assert(UI.miniHud.mageStatusText:GetText():find("PAUSED (manual)", 1, true) ~= nil,
+            "17y-5j [MSS] must show PAUSED (manual) when manually paused while resting")
+          OS.Driver.Close()
+
+          -- 5e. TestMode disable clears lastCompleted & lastRiderAskAt
+          OS.TestMode.SetEnabled(true)
+          OS.Driver.Open("Orgrimmar", 20000, 3)
+          OS.Driver.lastRiderAskAt = MockState.time
+          OS.Driver.lastCompleted = { id = "TmDone", completedAt = MockState.time }
+          OS.TestMode.SetEnabled(false)
+          assert(OS.Driver.lastRiderAskAt == 0 and OS.Driver.lastCompleted == nil,
+            "17y-5j TestMode disable must clear lastRiderAskAt & lastCompleted")
+        `, "17y-5j Cheapest-first QuickRide/Map, OS-to-OS OPENSUM routing, paid vs free MageSS auto-trade & 2-rider MSS+SUM regressions");
+
+        // 17y-5k: Unlisted server self-ruleset whisper learning + 600s cross-ruleset quarantine, cross-realm short-name declines, hudLayout (allinone/split + /os hud), Split NextButtonPlan/lastCompletedSum+Mss/DismissCompleted/ClearLog, Blue OpenSummonMageCastButton & Bindings.xml
+        const bindingsXml5k = fs.readFileSync(path.join(ADDON_DIR, "Bindings.xml"), "utf8");
+        assert.ok(
+          bindingsXml5k.includes('CLICK OpenSummonMageCastButton:LeftButton'),
+          "17y-5k Bindings.xml must include CLICK OpenSummonMageCastButton:LeftButton"
+        );
+
+        // 1. OS.LearnSelfRulesetFromPeer (unlisted server learn, refuse manual/mapped/invalid)
+        const L5kLearn = createLuaState(`
+          MockState.playerName = "Unlisted Lock"
+          MockState.playerClass = "WARLOCK"
+          MockState.playerLevel = 60
+          MockState.faction = "Horde"
+          MockState.realm = "UnknownRealm"
+          MockState.guid = "Player-99999-00001234"
+        `);
+        runLua(L5kLearn, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          assert(OS.ServerId() == 99999 and OS.DetectRuleset() == "", "17y-5k setup: unlisted server must start with empty DetectRuleset")
+          assert(OS.LearnSelfRulesetFromPeer("Z") == false and OS.LearnSelfRulesetFromPeer("") == false and OS.LearnSelfRulesetFromPeer(nil) == false,
+            "17y-5k LearnSelfRulesetFromPeer must refuse invalid codes")
+
+          local netEv, drvEv = 0, 0
+          OS.On("NETWORKS_CHANGED", function() netEv = netEv + 1 end)
+          OS.On("DRIVERS_CHANGED", function() drvEv = drvEv + 1 end)
+          assert(OS.LearnSelfRulesetFromPeer("B") == true, "17y-5k LearnSelfRulesetFromPeer('B') must succeed on unlisted server")
+          assert(OS.db.stats.learnedRuleset[99999] == "EU-PvP" and OS.DetectRuleset() == "EU-PvP",
+            "17y-5k learnedRuleset[99999] must persist EU-PvP")
+          assert(netEv >= 1 and drvEv >= 1, "17y-5k LearnSelfRulesetFromPeer must emit NETWORKS_CHANGED & DRIVERS_CHANGED")
+          assert(OS.LearnSelfRulesetFromPeer("A") == false, "17y-5k LearnSelfRulesetFromPeer must refuse overwrite once known")
+
+          -- Refuse manual override & mapped ServerId
+          OS.db.stats.learnedRuleset[99999] = nil
+          OS.db.driver.ruleset = "US-PvP"
+          assert(OS.LearnSelfRulesetFromPeer("A") == false and OS.db.stats.learnedRuleset[99999] == nil,
+            "17y-5k LearnSelfRulesetFromPeer must refuse when manual ruleset is set")
+        `, "17y-5k.1 OS.LearnSelfRulesetFromPeer unlisted/invalid/manual");
+
+        const L5kMapped = createLuaState(`
+          MockState.playerName = "Mapped Lock"
+          MockState.realm = "UnknownRealm"
+          MockState.guid = "Player-6841-00001234"
+        `);
+        runLua(L5kMapped, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(OS.DetectRuleset() == "EU-PvE", "17y-5k setup: 6841 must be mapped to EU-PvE")
+          assert(OS.LearnSelfRulesetFromPeer("B") == false and OS.DetectRuleset() == "EU-PvE",
+            "17y-5k LearnSelfRulesetFromPeer must refuse mapped ServerId")
+        `, "17y-5k.1b OS.LearnSelfRulesetFromPeer mapped refusal");
+
+        // 2. Native.lua peerMeta + whisper learn + No player named 600s quarantine + X ignored for quarantined peer
+        const L5kNative = createLuaState(`
+          MockState.playerName = "Native Host"
+          MockState.playerClass = "WARLOCK"
+          MockState.playerLevel = 60
+          MockState.faction = "Horde"
+          MockState.realm = "UnknownRealm"
+          MockState.guid = "Player-99999-00002222"
+        `);
+        runLua(L5kNative, `
+          local OS = OpenSummon
+          local na = OS.AdapterHost.Get("native")
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- Channel D beacon populates peerMeta without prematurely locking self ruleset
+          na.HandleMessage("D~1~Orgrimmar~1454~452~638~20000~open~3~0~H~0.4.6~~~UnknownRealm~1~WL:60~B88888~1", "CHANNEL", "PeerLock-OtherRealm", "OpenSummonH")
+          assert(OS.DetectRuleset() == "", "17y-5k channel D beacon must NOT prematurely lock self ruleset")
+
+          -- Real WHISPER from that peer learns self ruleset via peerMeta
+          na.HandleMessage("Q~1~H~0.4.6", "WHISPER", "PeerLock-OtherRealm")
+          assert(OS.DetectRuleset() == "EU-PvP" and OS.db.stats.learnedRuleset[99999] == "EU-PvP",
+            "17y-5k real WHISPER must learn self ruleset EU-PvP from peerMeta")
+
+          -- Cross-realm peer without rc in D beacon -> No player named within 15s quarantines for 600s
+          na.HandleMessage("D~1~Orgrimmar~1454~452~638~20000~open~3~0~H~0.4.6~~~OtherRealm~1~WL:60~@77777~1", "CHANNEL", "CrossPeer-OtherRealm", "OpenSummonH")
+          assert(#OS.AdapterHost.GetDrivers("Orgrimmar") == 2, "17y-5k setup: CrossPeer must initially be visible")
+          MockState.time = MockState.time + 5
+          OS.FireWowEvent("CHAT_MSG_SYSTEM", "No player named 'CrossPeer-OtherRealm' is currently playing.")
+          assert(OS.IsOtherRuleset("CrossPeer-OtherRealm") == true,
+            "17y-5k No player named within 15s (not ss) must quarantine peer for 600s")
+
+          -- Quarantined peer D beacon dropped & X ignored
+          local rxBefore = na:Stats().rx
+          na.HandleMessage("X~1~Orgrimmar", "CHANNEL", "CrossPeer-OtherRealm", "OpenSummonH")
+          assert(na:Stats().rx == rxBefore, "17y-5k X from quarantined peer must be ignored")
+          na.HandleMessage("D~1~Orgrimmar~1454~452~638~20000~open~3~0~H~0.4.6~~~OtherRealm~1~WL:60~@77777~1", "CHANNEL", "CrossPeer-OtherRealm", "OpenSummonH")
+          local foundQuar = false
+          for _, d in ipairs(OS.AdapterHost.GetDrivers("Orgrimmar")) do
+            if d.key == OS.Key("CrossPeer-OtherRealm") then foundQuar = true end
+          end
+          assert(not foundQuar, "17y-5k quarantined peer D beacon within 600s must be dropped")
+          MockState.time = MockState.time + 601
+          assert(OS.IsOtherRuleset("CrossPeer-OtherRealm") == false, "17y-5k 600s quarantine must expire after 601s")
+        `, "17y-5k.2 Native.lua peerMeta, whisper learn, No player named 600s quarantine & X ignore");
+
+        // 3. Driver.lua cross-realm short-name decline / already-in-group (unique match vs ambiguous skip)
+        // 4. hudLayout default "allinone", /os hud [split|allinone], SetHudLayout("split")
+        // 5. Split NextButtonPlan(..., "sum"|"mss"), lastCompletedSum/lastCompletedMss, DismissCompleted(kind), ClearLog(kind)
+        // 6. Blue OpenSummonMageCastButton accent, docking, zero /cast Ritual of Summoning
+        const L5kSplit = createLuaState(`
+          MockState.playerName = "Split Host"
+          MockState.playerClass = "WARLOCK"
+          MockState.playerLevel = 60
+          MockState.faction = "Horde"
+          MockState.realm = "EU-PvE"
+          MockState.resting = true
+          MockState.shards = 10
+        `);
+        runLua(L5kSplit, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- 4a. Default hudLayout == "allinone" & /os hud [split|allinone] & SetHudLayout
+          assert(OS.DEFAULTS.driver.hudLayout == "allinone" and OS.db.driver.hudLayout == "allinone",
+            "17y-5k hudLayout must default to allinone")
+          SlashCmdList["OPENSUMMON"]("hud split")
+          assert(OS.db.driver.hudLayout == "split", "17y-5k /os hud split must set split")
+          SlashCmdList["OPENSUMMON"]("hud allinone")
+          assert(OS.db.driver.hudLayout == "allinone", "17y-5k /os hud allinone must set allinone")
+          SlashCmdList["OPENSUMMON"]("hud")
+          assert(OS.db.driver.hudLayout == "split", "17y-5k /os hud toggle must flip to split")
+          assert(OS.Driver.SetHudLayout("bad_val") == "allinone" and OS.db.driver.hudLayout == "allinone",
+            "17y-5k SetHudLayout invalid arg must normalize to allinone")
+          assert(OS.Driver.SetHudLayout("split") == "split" and OS.db.driver.hudLayout == "split",
+            "17y-5k SetHudLayout('split') must return and persist split")
+
+          -- 3. Cross-realm short-name decline / already-in-group (unique vs ambiguous)
+          OS.db.driver.warlockEnabled = true
+          OS.db.driver.mageScrollEnabled = true
+          OS.db.driver.mageScrollPrice = 10000
+          OS.db.driver.autoInvite = false
+          OS.Driver.Open("Orgrimmar", 20000, 3)
+
+          -- Unique short-name decline
+          OS.Emit("RIDE_REQUEST", { id = "XrDecA", rider = "XrealmOne-OtherRealm", rawRider = "XrealmOne-OtherRealm", adapterId = "native", dest = "Orgrimmar", price = 20000 })
+          assert(OS.Driver.OnInviteClicked("XrDecA", true) == true)
+          MockState.sentAddon = {}
+          OS.FireWowEvent("CHAT_MSG_SYSTEM", "XrealmOne declines your group invitation.")
+          assert(#OS.Driver.queue == 0 and OS.Driver.pendingInvites[OS.Key("XrealmOne-OtherRealm")] == nil,
+            "17y-5k unique short-name decline must remove rider and clear pendingInvites")
+          local sentDeclined = false
+          for i = 1, #MockState.sentAddon do
+            if MockState.sentAddon[i].msg and MockState.sentAddon[i].msg:find("declined", 1, true) then sentDeclined = true end
+          end
+          assert(sentDeclined, "17y-5k unique short-name decline must send N~declined")
+
+          -- Unique short-name already-in-group
+          OS.Emit("RIDE_REQUEST", { id = "XrAlrA", rider = "XrealmTwo-OtherRealm", rawRider = "XrealmTwo-OtherRealm", adapterId = "native", dest = "Orgrimmar", price = 20000 })
+          assert(OS.Driver.OnInviteClicked("XrAlrA", true) == true)
+          OS.FireWowEvent("CHAT_MSG_SYSTEM", "XrealmTwo is already in a group.")
+          assert(#OS.Driver.queue == 1 and OS.Driver.queue[1].stage == "accepted" and OS.Driver.pendingInvites[OS.Key("XrealmTwo-OtherRealm")] == nil,
+            "17y-5k unique short-name already-in-group must revert stage to accepted and clear pendingInvites")
+          OS.Driver.Decline("XrAlrA", "busy")
+
+          -- Ambiguous short-name skip (Alice-RealmA + Alice-RealmB both invited)
+          OS.Emit("RIDE_REQUEST", { id = "AmbAlA", rider = "Alice-RealmA", rawRider = "Alice-RealmA", adapterId = "native", dest = "Orgrimmar", price = 20000 })
+          OS.Emit("RIDE_REQUEST", { id = "AmbAlB", rider = "Alice-RealmB", rawRider = "Alice-RealmB", adapterId = "native", dest = "Orgrimmar", price = 20000 })
+          assert(OS.Driver.OnInviteClicked("AmbAlA", true) == true and OS.Driver.OnInviteClicked("AmbAlB", true) == true)
+          OS.FireWowEvent("CHAT_MSG_SYSTEM", "Alice declines your group invitation.")
+          OS.FireWowEvent("CHAT_MSG_SYSTEM", "Alice is already in a group.")
+          assert(#OS.Driver.queue == 2 and OS.Driver.queue[1].stage == "invited" and OS.Driver.queue[2].stage == "invited",
+            "17y-5k ambiguous short-name system messages must NOT decline or revert either rider")
+          OS.Driver.Decline("AmbAlA", "busy")
+          OS.Driver.Decline("AmbAlB", "busy")
+
+          -- 5 & 6. Split NextButtonPlan('sum'|'mss'), Blue OpenSummonMageCastButton, docking, zero /cast Ritual of Summoning, lastCompletedSum/Mss, DismissCompleted(kind), ClearLog(kind)
+          MockState.inGroup = true
+          MockState.groupMembers = {
+            { unit = "party1", name = "SumSplit", realm = "EU-PvE", connected = true },
+            { unit = "party2", name = "MssSplit", realm = "EU-PvE", connected = true },
+          }
+          OS.Driver.queue = {
+            { id = "SumSpA", rider = "SumSplit", rawRider = "SumSplit-EU-PvE", key = OS.Key("SumSplit-EU-PvE"), adapterId = "native", dest = "Orgrimmar", price = 20000, status = "accepted", stage = "joined" },
+            { id = "MssSpA", rider = "MssSplit", rawRider = "MssSplit-EU-PvE", key = OS.Key("MssSplit-EU-PvE"), adapterId = "native", dest = "Orgrimmar", price = 10000, isMageScroll = true, status = "accepted", stage = "arrived" },
+          }
+          OS.Driver.ScanRoster()
+          UI.SyncCastButton()
+
+          local pSum = OS.Driver.NextButtonPlan(UI.BuildSummonMacro, "MssSpA", "sum")
+          local pMss = OS.Driver.NextButtonPlan(UI.BuildSummonMacro, "SumSpA", "mss")
+          assert(pSum.mode == "summon" and pSum.reqId == "SumSpA" and pSum.macro:find("/cast Ritual of Summoning", 1, true) ~= nil,
+            "17y-5k Split filter='sum' must ignore cross-filter selection and plan SUM summon")
+          assert(pMss.mode == "trade" and pMss.reqId == "MssSpA" and not pMss.macro:find("Ritual of Summoning", 1, true),
+            "17y-5k Split filter='mss' must ignore cross-filter selection and plan MSS trade with zero Ritual of Summoning")
+
+          local castBtn = MockState.frames["OpenSummonCastButton"]
+          local mageCastBtn = MockState.frames["OpenSummonMageCastButton"]
+          assert(castBtn and castBtn:IsShown() and mageCastBtn and mageCastBtn:IsShown(),
+            "17y-5k Split Dual shift must show both OpenSummonCastButton and OpenSummonMageCastButton")
+          assert(mageCastBtn._osAccent == "blue" and castBtn._osAccent ~= "blue",
+            "17y-5k OpenSummonMageCastButton must use blue accent, got " .. tostring(mageCastBtn._osAccent))
+          assert(not tostring(mageCastBtn:GetAttribute("macrotext") or ""):find("Ritual of Summoning", 1, true),
+            "17y-5k OpenSummonMageCastButton must never contain /cast Ritual of Summoning")
+
+          -- Docking: UI.mageMiniHud docked to RIGHT of UI.miniHud (+12)
+          local pt, rel, relPt, dx = UI.mageMiniHud:GetPoint(1)
+          assert(pt == "TOPLEFT" and rel == UI.miniHud and relPt == "TOPRIGHT" and dx == 12,
+            string.format("17y-5k mageMiniHud must dock TOPLEFT->TOPRIGHT +12 of miniHud, got %s->%s dx=%s", tostring(pt), tostring(relPt), tostring(dx)))
+
+          -- Paid MSS -> thanks plan also has zero /cast Ritual of Summoning
+          OS.Driver.MarkPaid("MssSpA")
+          UI.SyncCastButton()
+          local pMssTh = OS.Driver.NextButtonPlan(UI.BuildSummonMacro, nil, "mss")
+          assert(pMssTh.mode == "thanks" and pMssTh.macro:find("/w ", 1, true) ~= nil and not pMssTh.macro:find("Ritual of Summoning", 1, true),
+            "17y-5k MageSS thanks macro must include /w and zero Ritual of Summoning")
+          assert(not tostring(mageCastBtn:GetAttribute("macrotext") or ""):find("Ritual of Summoning", 1, true),
+            "17y-5k OpenSummonMageCastButton thanks macrotext must have zero Ritual of Summoning")
+
+          -- lastCompletedSum / lastCompletedMss & DismissCompleted(kind)
+          assert(OS.Driver.MarkDone("SumSpA") == true)
+          assert(OS.Driver.lastCompletedSum and OS.Driver.lastCompletedSum.id == "SumSpA" and OS.Driver.lastCompletedMss == nil,
+            "17y-5k MarkDone(SUM) must set lastCompletedSum only")
+          assert(OS.Driver.MarkDone("MssSpA") == true)
+          assert(OS.Driver.lastCompletedMss and OS.Driver.lastCompletedMss.id == "MssSpA" and OS.Driver.lastCompletedSum.id == "SumSpA",
+            "17y-5k MarkDone(MSS) must set lastCompletedMss without overwriting lastCompletedSum")
+          assert(OS.Driver.DismissCompleted("sum") == true and OS.Driver.lastCompletedSum == nil and OS.Driver.lastCompletedMss ~= nil,
+            "17y-5k DismissCompleted('sum') must clear only lastCompletedSum")
+          assert(OS.Driver.DismissCompleted("mss") == true and OS.Driver.lastCompletedMss == nil,
+            "17y-5k DismissCompleted('mss') must clear lastCompletedMss")
+
+          -- ClearLog(kind): preserves opposite kind + pre-paid riders
+          MockState.inGroup, MockState.groupMembers = false, {}
+          OS.Driver.ScanRoster()
+          OS.Driver.queue = {
+            { id = "ClrSumSt", rider = "ClrSumSt", rawRider = "ClrSumSt-EU-PvE", key = OS.Key("ClrSumSt-EU-PvE"), adapterId = "native", dest = "Orgrimmar", price = 20000, status = "accepted", stage = "accepted" },
+            { id = "ClrSumPd", rider = "ClrSumPd", rawRider = "ClrSumPd-EU-PvE", key = OS.Key("ClrSumPd-EU-PvE"), adapterId = "native", dest = "Orgrimmar", price = 20000, status = "accepted", stage = "accepted", paid = true, paidAmount = 20000 },
+            { id = "ClrMssSt", rider = "ClrMssSt", rawRider = "ClrMssSt-EU-PvE", key = OS.Key("ClrMssSt-EU-PvE"), adapterId = "native", dest = "Orgrimmar", price = 10000, isMageScroll = true, status = "accepted", stage = "accepted" },
+          }
+          OS.Driver.lastCompletedSum = { id = "DoneS", rider = "DoneS", completedAt = MockState.time }
+          OS.Driver.lastCompletedMss = { id = "DoneM", rider = "DoneM", isMageScroll = true, completedAt = MockState.time }
+          OS.Driver.ClearLog("sum")
+          assert(OS.Driver.lastCompletedSum == nil and OS.Driver.lastCompletedMss ~= nil and #OS.Driver.queue == 2,
+            "17y-5k ClearLog('sum') must clear stale SUM + lastCompletedSum while preserving pre-paid SUM & MSS")
+          OS.Driver.ClearLog("mss")
+          assert(OS.Driver.lastCompletedMss == nil and #OS.Driver.queue == 1 and OS.Driver.queue[1].id == "ClrSumPd",
+            "17y-5k ClearLog('mss') must clear stale MSS + lastCompletedMss while preserving pre-paid SUM")
+          OS.Driver.Close()
+        `, "17y-5k Split HUD, blue MageSS button, Bindings.xml, peerMeta/whisper ruleset learn, 600s quarantine & cross-realm short-name declines");
+
+        // Ensure corrupt hudLayout normalizes to "allinone" on DB load
+        const L5kNorm = createLuaState(`
+          OpenSummonDB = { schemaVersion = 2, driver = { hudLayout = "broken_mode" } }
+        `);
+        runLua(L5kNorm, `
+          local OS = OpenSummon
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          assert(OS.db.driver.hudLayout == "allinone", "17y-5k corrupt hudLayout must normalize to allinone")
+        `, "17y-5k.4b corrupt hudLayout normalization");
+
+        // 17y-5l: All-in-One blue/gold/purple accent switching, silent background free MageSS auto-invite (autoInvite=false), combat/seat/resting pump, QR 1-seat reserve, no re-invite spam on ERR_ALREADY_IN_GROUP_S/60s timeout, backward-loop 2-Mage simultaneous arrival, SetHudLayout("allinone") mid-shift flush, 3s auto-uninvite guards, Warlock/MageSS busy isolation & price setup preservation
+        const L5l = createLuaState(`
+          MockState.playerName = "BgHost Lock"
+          MockState.playerClass = "WARLOCK"
+          MockState.playerLevel = 60
+          MockState.faction = "Horde"
+          MockState.realm = "EU-PvE"
+          MockState.resting = true
+          MockState.shards = 15
+          MockState.visibleUnits = {}
+          function UnitIsVisible(u) return MockState.visibleUnits[u] == true end
+        `);
+        runLua(L5l, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          local D = OS.Driver
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+          D.SetHudLayout("allinone")
+          D.SetWarlockEnabled(true)
+          D.SetMageScrollEnabled(true)
+          D.SetMageScrollPrice(10000)
+          OS.db.driver.sounds = true
+          assert(D.Open("Orgrimmar", 20000, 3) == "open")
+
+          -- 1. All-in-One Big Button accent switching (blue / gold / purple)
+          local castBtn = MockState.frames["OpenSummonCastButton"]
+          UI.SyncCastButton()
+          assert(castBtn._osAccent == "purple", "17y-5l Warlock+MageSS idle must be purple, got " .. tostring(castBtn._osAccent))
+
+          -- Paid MageSS queued (invite) -> blue
+          D.queue = { { id = "AcM1", rider = "AcMage", rawRider = "AcMage", key = OS.Key("AcMage"), adapterId = "native", dest = "Orgrimmar", price = 10000, isMageScroll = true, status = "pending", stage = "queued" } }
+          UI.SyncCastButton()
+          assert(castBtn._osAccent == "blue", "17y-5l MageSS invite must be blue, got " .. tostring(castBtn._osAccent))
+
+          -- Paid MageSS joined (wait) -> blue
+          D.queue[1].status, D.queue[1].stage = "accepted", "joined"
+          UI.SyncCastButton()
+          assert(castBtn._osAccent == "blue", "17y-5l MageSS wait must be blue, got " .. tostring(castBtn._osAccent))
+
+          -- Paid MageSS arrived (trade) -> blue
+          D.queue[1].stage = "arrived"
+          UI.SyncCastButton()
+          assert(castBtn._osAccent == "blue", "17y-5l MageSS trade must be blue, got " .. tostring(castBtn._osAccent))
+
+          -- Paid MageSS paid (thanks) -> blue
+          D.queue[1].stage, D.queue[1].paid = "paid", true
+          UI.SyncCastButton()
+          assert(castBtn._osAccent == "blue", "17y-5l MageSS thanks must be blue, got " .. tostring(castBtn._osAccent))
+
+          -- Quick Ride queued (invite) -> gold
+          D.queue = { { id = "AcQr1", rider = "AcQr", rawRider = "AcQr", key = OS.Key("AcQr"), adapterId = "native", dest = "Orgrimmar", price = 15000, isQuickRide = true, isMageScroll = false, qrExpiresAt = MockState.time + 5, status = "pending", stage = "queued" } }
+          UI.SyncCastButton()
+          assert(castBtn._osAccent == "gold", "17y-5l Quick Ride invite must be gold, got " .. tostring(castBtn._osAccent))
+
+          -- Normal Warlock joined (summon) -> purple
+          D.queue = { { id = "AcSm1", rider = "AcSum", rawRider = "AcSum", key = OS.Key("AcSum"), adapterId = "native", dest = "Orgrimmar", price = 20000, isMageScroll = false, status = "accepted", stage = "joined" } }
+          UI.SyncCastButton()
+          assert(castBtn._osAccent == "purple", "17y-5l Normal Warlock summon must be purple, got " .. tostring(castBtn._osAccent))
+
+          -- Paused: Warlock+MageSS -> purple; Mage-only -> blue; Mage-only idle -> blue
+          D.queue = {}
+          D.Pause("manual")
+          UI.SyncCastButton()
+          assert(castBtn._osAccent == "purple", "17y-5l Warlock+MageSS paused must be purple, got " .. tostring(castBtn._osAccent))
+          D.SetWarlockEnabled(false)
+          UI.SyncCastButton()
+          assert(castBtn._osAccent == "blue", "17y-5l Mage-only paused must be blue, got " .. tostring(castBtn._osAccent))
+          D.Resume()
+          UI.SyncCastButton()
+          assert(castBtn._osAccent == "blue", "17y-5l Mage-only idle must be blue, got " .. tostring(castBtn._osAccent))
+          D.SetWarlockEnabled(true)
+
+          -- 2. Background free MageSS auto-invites silently even when autoInvite == false
+          D.SetMageScrollPrice(0)
+          D.SetAutoInvite(false)
+          MockState.invited, MockState.soundsPlayed, MockState.flashedIcon, MockState.sentChat = {}, {}, 0, {}
+          OS.Emit("RIDE_REQUEST", { id = "BgAi1", rider = "SilentMage", rawRider = "SilentMage", adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true })
+          assert(#D.queue == 1 and D.queue[1].stage == "invited" and #MockState.invited == 1,
+            "17y-5l bg-free MageSS must auto-invite even when autoInvite=false, got stage=" .. tostring(D.queue[1] and D.queue[1].stage))
+          assert(#MockState.soundsPlayed == 0 and MockState.flashedIcon == 0 and #MockState.sentChat == 0,
+            "17y-5l bg-free MageSS auto-invite must be silent (0 alert, 0 whisper)")
+          -- Normal Warlock rider with autoInvite=false stays queued and plays request alert
+          OS.Emit("RIDE_REQUEST", { id = "BgWl1", rider = "ManualLock", rawRider = "ManualLock", adapterId = "native", dest = "Orgrimmar", price = 20000, isMageScroll = false })
+          assert(#D.queue == 2 and D.queue[2].stage == "queued" and #MockState.soundsPlayed >= 1,
+            "17y-5l normal Warlock rider with autoInvite=false must remain queued and alert")
+          D.Decline("BgAi1", "busy")
+          D.Decline("BgWl1", "busy")
+
+          -- 3. Combat / seat / resting pump (_PumpBgFree)
+          -- 3a. Combat defer + PLAYER_REGEN_ENABLED pump
+          OS.db.driver.holdInCombat = true
+          MockState.combat = true
+          MockState.invited = {}
+          OS.Emit("RIDE_REQUEST", { id = "PmCbt", rider = "CombatMage", rawRider = "CombatMage", adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true })
+          assert(#D.queue == 1 and D.queue[1].stage == "queued" and #MockState.invited == 0,
+            "17y-5l bg-free MageSS must queue without inviting during combat")
+          MockState.combat = false
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+          assert(D.queue[1].stage == "invited" and #MockState.invited == 1,
+            "17y-5l exiting combat must pump & auto-invite queued bg-free MageSS")
+          D.Decline("PmCbt", "busy")
+
+          -- 3b. Full seats defer + ScanRoster seat-free pump
+          MockState.inGroup = true
+          MockState.groupMembers = {
+            { unit = "party1", name = "FullA", connected = true },
+            { unit = "party2", name = "FullB", connected = true },
+            { unit = "party3", name = "FullC", connected = true },
+            { unit = "party4", name = "FullD", connected = true },
+          }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(D.ComputeSeats() == 0)
+          MockState.invited = {}
+          OS.Emit("RIDE_REQUEST", { id = "PmSeat", rider = "SeatMage", rawRider = "SeatMage", adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true })
+          assert(#D.queue == 1 and D.queue[1].stage == "queued" and #MockState.invited == 0,
+            "17y-5l bg-free MageSS must queue when 0 seats open")
+          MockState.groupMembers = {
+            { unit = "party1", name = "FullA", connected = true },
+            { unit = "party2", name = "FullB", connected = true },
+            { unit = "party3", name = "FullC", connected = true },
+          }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(D.queue[1].stage == "invited" and #MockState.invited == 1,
+            "17y-5l ScanRoster freeing a seat must pump & auto-invite queued bg-free MageSS")
+          D.Decline("PmSeat", "busy")
+          MockState.inGroup, MockState.groupMembers = false, {}
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+
+          -- 3c. Resting pump (queued while in combat, exited combat non-resting -> waits -> PLAYER_UPDATE_RESTING pumps)
+          MockState.combat = true
+          MockState.invited = {}
+          OS.Emit("RIDE_REQUEST", { id = "PmRest", rider = "RestMage", rawRider = "RestMage", adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true })
+          assert(#D.queue == 1 and D.queue[1].stage == "queued")
+          MockState.resting = false
+          MockState.combat = false
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+          assert(D.queue[1].stage == "queued" and #MockState.invited == 0,
+            "17y-5l _PumpBgFree must NOT invite queued bg-free MageSS while not resting")
+          MockState.resting = true
+          OS.FireWowEvent("PLAYER_UPDATE_RESTING")
+          assert(D.queue[1].stage == "invited" and #MockState.invited == 1,
+            "17y-5l PLAYER_UPDATE_RESTING must pump & auto-invite queued bg-free MageSS")
+          D.Decline("PmRest", "busy")
+          OS.db.driver.holdInCombat = false
+
+          -- 4. QR 1-seat reserve (qrRes): 1 seat + pending QR holds bg-free MageSS; 5s QR timeout pumps it; 2 seats + pending QR allows bg-free immediately
+          D.SetAutoInvite(true)
+          D.SetAcceptQuickRides(true)
+          MockState.inGroup = true
+          MockState.groupMembers = {
+            { unit = "party1", name = "Fill1", connected = true },
+            { unit = "party2", name = "Fill2", connected = true },
+            { unit = "party3", name = "Fill3", connected = true },
+          }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(D.ComputeSeats() == 1)
+          MockState.invited = {}
+          OS.Emit("RIDE_REQUEST", { id = "QrRes1", rider = "QrHold", rawRider = "QrHold", adapterId = "native", dest = "Orgrimmar", price = 15000, isQuickRide = true })
+          assert(D.HasPendingQuickRide() == true)
+          OS.Emit("RIDE_REQUEST", { id = "BgRes1", rider = "ResMage", rawRider = "ResMage", adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true })
+          assert(#D.queue == 2 and D.queue[2].stage == "queued" and #MockState.invited == 0,
+            "17y-5l 1-seat QR reserve must hold bg-free MageSS queued when ComputeSeats()==1")
+          MockState.time = MockState.time + 5.1
+          OS.RunTickers()
+          assert(D.HasPendingQuickRide() == false and #D.queue == 1 and D.queue[1].id == "BgRes1" and D.queue[1].stage == "invited" and #MockState.invited == 1,
+            "17y-5l 5s QR timeout must pump held bg-free MageSS into invited")
+          D.Decline("BgRes1", "busy")
+
+          -- With 2 seats open + pending QR, bg-free MageSS auto-invites immediately while keeping 1 seat for QR
+          D.SetAcceptQuickRides(true)
+          MockState.groupMembers = {
+            { unit = "party1", name = "Fill1", connected = true },
+            { unit = "party2", name = "Fill2", connected = true },
+          }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(D.ComputeSeats() == 2)
+          MockState.invited = {}
+          OS.Emit("RIDE_REQUEST", { id = "QrRes2", rider = "QrHold2", rawRider = "QrHold2", adapterId = "native", dest = "Orgrimmar", price = 15000, isQuickRide = true })
+          OS.Emit("RIDE_REQUEST", { id = "BgRes2", rider = "ResMage2", rawRider = "ResMage2", adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true })
+          assert(#D.queue == 2 and D.queue[2].stage == "invited" and #MockState.invited == 1 and D.ComputeSeats() == 1,
+            "17y-5l with 2 seats + pending QR, bg-free MageSS must auto-invite leaving 1 seat for QR")
+          D.Decline("QrRes2", "busy")
+          D.Decline("BgRes2", "busy")
+          MockState.inGroup, MockState.groupMembers = false, {}
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+
+          -- 5. No re-invite spam on ERR_ALREADY_IN_GROUP_S or 60s pending-invite timeout
+          MockState.invited = {}
+          OS.Emit("RIDE_REQUEST", { id = "NoSp1", rider = "AlreadyGrpMage", rawRider = "AlreadyGrpMage", adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true })
+          assert(#D.queue == 1 and D.queue[1].stage == "invited" and #MockState.invited == 1)
+          OS.FireWowEvent("CHAT_MSG_SYSTEM", "AlreadyGrpMage is already in a group.")
+          assert(D.queue[1].stage == "accepted" and D.pendingInvites[OS.Key("AlreadyGrpMage")] == nil,
+            "17y-5l ERR_ALREADY_IN_GROUP_S must revert bg-free MageSS to accepted")
+          MockState.time = MockState.time + 10
+          OS.RunTickers()
+          D._PumpBgFree()
+          assert(D.queue[1].stage == "accepted" and #MockState.invited == 1,
+            "17y-5l bg-free MageSS must NOT re-invite spam after ERR_ALREADY_IN_GROUP_S")
+          D.Decline("NoSp1", "busy")
+
+          MockState.invited = {}
+          OS.Emit("RIDE_REQUEST", { id = "NoSp2", rider = "TimeoutMage", rawRider = "TimeoutMage", adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true })
+          assert(#D.queue == 1 and D.queue[1].stage == "invited" and #MockState.invited == 1)
+          MockState.time = MockState.time + 61
+          OS.RunTickers()
+          assert(D.queue[1].stage == "accepted" and D.pendingInvites[OS.Key("TimeoutMage")] == nil,
+            "17y-5l 60s invite timeout must revert bg-free MageSS to accepted")
+          MockState.time = MockState.time + 5
+          OS.RunTickers()
+          D._PumpBgFree()
+          assert(D.queue[1].stage == "accepted" and #MockState.invited == 1,
+            "17y-5l bg-free MageSS must NOT re-invite spam after 60s invite timeout")
+          D.Decline("NoSp2", "busy")
+
+          -- 6. Backward-loop 2-Mage simultaneous arrival (visibility bl() + UNIT_SPELLCAST_SUCCEEDED)
+          OS.ResetDriverStats()
+          MockState.inGroup = true
+          MockState.groupMembers = {
+            { unit = "party1", name = "SimMageA", connected = true },
+            { unit = "party2", name = "SimMageB", connected = true },
+          }
+          MockState.visibleUnits = {}
+          D.queue = {
+            { id = "SimA", rider = "SimMageA", rawRider = "SimMageA", key = OS.Key("SimMageA"), adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true, status = "accepted", stage = "joined" },
+            { id = "SimB", rider = "SimMageB", rawRider = "SimMageB", key = OS.Key("SimMageB"), adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true, status = "accepted", stage = "joined" },
+          }
+          D.ScanRoster()
+          assert(#D.queue == 2)
+          MockState.visibleUnits.party1 = true
+          MockState.visibleUnits.party2 = true
+          D.ScanRoster()
+          assert(#D.queue == 0, "17y-5l backward-loop visibility arrival must finish BOTH simultaneous free Mages in one pass, got #queue=" .. #D.queue)
+          local simSt = OS.GetDriverStats()
+          assert(simSt.all.by.mage.r == 2 and simSt.all.by.mage.g == 0,
+            "17y-5l both simultaneous free Mages must be recorded in stats, got r=" .. tostring(simSt.all.by.mage.r))
+
+          -- UNIT_SPELLCAST_SUCCEEDED 434752 advances joined bg-free MageSS to summon_accepted; post-accept arrival auto-finishes
+          MockState.visibleUnits = {}
+          MockState.groupMembers = { { unit = "party1", name = "CastMageA", connected = true } }
+          D.queue = {
+            { id = "CstA", rider = "CastMageA", rawRider = "CastMageA", key = OS.Key("CastMageA"), adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true, status = "accepted", stage = "joined" },
+          }
+          D.ScanRoster()
+          OS.FireWowEvent("UNIT_SPELLCAST_SUCCEEDED", "party1", "Cast-5l-1", 434752)
+          assert(#D.queue == 1 and D.queue[1].stage == "summon_accepted",
+            "17y-5l UNIT_SPELLCAST_SUCCEEDED 434752 must advance bg-free MageSS to summon_accepted")
+          MockState.visibleUnits.party1 = true
+          D.ScanRoster()
+          assert(#D.queue == 0 and D.lastCompletedMss ~= nil and D.lastCompletedMss.rider == "CastMageA",
+            "17y-5l post-summon_accepted arrival must auto-finish bg-free MageSS")
+          D._bgKick = {}
+          MockState.inGroup, MockState.groupMembers = false, {}
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+
+          -- 7. SetHudLayout("allinone") mid-shift flush (finishes arrived bg-free backwards + pumps queued bg-free)
+          D.SetHudLayout("split")
+          D.SetAutoInvite(false)
+          MockState.invited = {}
+          D.queue = {
+            { id = "FlArr1", rider = "FlushM1", rawRider = "FlushM1", key = OS.Key("FlushM1"), adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true, status = "accepted", stage = "arrived" },
+            { id = "FlArr2", rider = "FlushM2", rawRider = "FlushM2", key = OS.Key("FlushM2"), adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true, status = "accepted", stage = "arrived" },
+            { id = "FlQue1", rider = "FlushQ1", rawRider = "FlushQ1", key = OS.Key("FlushQ1"), adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true, status = "pending", stage = "queued" },
+          }
+          D.SetHudLayout("allinone")
+          assert(#D.queue == 1 and D.queue[1].id == "FlQue1" and D.queue[1].stage == "invited" and #MockState.invited == 1,
+            "17y-5l SetHudLayout('allinone') must finish both arrived free Mages backwards AND pump queued free Mage, got #queue=" .. #D.queue .. " stage=" .. tostring(D.queue[1] and D.queue[1].stage))
+          D.Decline("FlQue1", "busy")
+          D._bgKick = {}
+
+          -- 8. 3s auto-uninvite guards: crew, re-booked, already-left, autoKickAfterThanks=false, combat defer+flush, >60s stale drop
+          OS.db.driver.autoKickAfterThanks = true
+          MockState.inGroup = true
+
+          -- 8a. Crew guard
+          assert(D.AddCrew("CrewMage") == true)
+          MockState.groupMembers = { { unit = "party1", name = "CrewMage", connected = true } }
+          MockState.uninvited = {}
+          D.queue = { { id = "GkCrew", rider = "CrewMage", rawRider = "CrewMage", key = OS.Key("CrewMage"), adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true, status = "accepted", stage = "joined" } }
+          D.ScanRoster()
+          OS.Emit("RIDE_EVENT", { kind = "L", id = "GkCrew", from = "CrewMage" })
+          MockState.time = MockState.time + 8.1; OS.RunTickers()
+          assert(#MockState.uninvited == 0, "17y-5l 8s auto-uninvite MUST NOT kick crew member")
+          D.RemoveCrew("CrewMage")
+
+          -- 8b. Re-booked guard
+          MockState.groupMembers = { { unit = "party1", name = "RebookMage", connected = true } }
+          MockState.uninvited = {}
+          D.queue = { { id = "GkReb1", rider = "RebookMage", rawRider = "RebookMage", key = OS.Key("RebookMage"), adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true, status = "accepted", stage = "joined" } }
+          D.ScanRoster()
+          OS.Emit("RIDE_EVENT", { kind = "L", id = "GkReb1", from = "RebookMage" })
+          D.queue[#D.queue + 1] = { id = "GkReb2", rider = "RebookMage", rawRider = "RebookMage", key = OS.Key("RebookMage"), adapterId = "native", dest = "Orgrimmar", price = 5000, isMageScroll = true, status = "accepted", stage = "joined" }
+          MockState.time = MockState.time + 8.1; OS.RunTickers()
+          assert(#MockState.uninvited == 0, "17y-5l 8s auto-uninvite MUST NOT kick re-booked rider in queue")
+          D.queue = {}
+
+          -- 8c. Already-left guard
+          MockState.groupMembers = { { unit = "party1", name = "LeftMage", connected = true } }
+          MockState.uninvited = {}
+          D.queue = { { id = "GkLeft", rider = "LeftMage", rawRider = "LeftMage", key = OS.Key("LeftMage"), adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true, status = "accepted", stage = "joined" } }
+          D.ScanRoster()
+          OS.Emit("RIDE_EVENT", { kind = "L", id = "GkLeft", from = "LeftMage" })
+          MockState.groupMembers = {}
+          MockState.inGroup = false
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          MockState.time = MockState.time + 8.1; OS.RunTickers()
+          assert(#MockState.uninvited == 0, "17y-5l 8s auto-uninvite MUST NOT fire if rider already left group")
+
+          -- 8d. autoKickAfterThanks=false guard
+          OS.db.driver.autoKickAfterThanks = false
+          MockState.inGroup = true
+          MockState.groupMembers = { { unit = "party1", name = "NoKickMage", connected = true } }
+          MockState.uninvited = {}
+          D.queue = { { id = "GkOff", rider = "NoKickMage", rawRider = "NoKickMage", key = OS.Key("NoKickMage"), adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true, status = "accepted", stage = "joined" } }
+          D.ScanRoster()
+          OS.Emit("RIDE_EVENT", { kind = "L", id = "GkOff", from = "NoKickMage" })
+          MockState.time = MockState.time + 8.1; OS.RunTickers()
+          assert(#MockState.uninvited == 0, "17y-5l 8s auto-uninvite MUST NOT fire when autoKickAfterThanks=false")
+          OS.db.driver.autoKickAfterThanks = true
+
+          -- 8e. Combat defer + PLAYER_REGEN_ENABLED flush guard
+          MockState.groupMembers = { { unit = "party1", name = "CbtKickMage", connected = true } }
+          MockState.uninvited = {}
+          D.queue = { { id = "GkCbt", rider = "CbtKickMage", rawRider = "CbtKickMage", key = OS.Key("CbtKickMage"), adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true, status = "accepted", stage = "joined" } }
+          D.ScanRoster()
+          OS.Emit("RIDE_EVENT", { kind = "L", id = "GkCbt", from = "CbtKickMage" })
+          MockState.combat = true
+          MockState.time = MockState.time + 8.1; OS.RunTickers()
+          assert(#MockState.uninvited == 0, "17y-5l 8s auto-uninvite MUST defer during combat")
+          MockState.combat = false
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+          assert(#MockState.uninvited == 1 and MockState.uninvited[1] == "CbtKickMage",
+            "17y-5l deferred 8s auto-uninvite must flush on combat exit, got " .. tostring(MockState.uninvited[1]))
+
+          -- 8f. >60s stale drop guard
+          MockState.groupMembers = { { unit = "party1", name = "StaleKickMage", connected = true } }
+          MockState.uninvited = {}
+          D.queue = { { id = "GkStl", rider = "StaleKickMage", rawRider = "StaleKickMage", key = OS.Key("StaleKickMage"), adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true, status = "accepted", stage = "joined" } }
+          D.ScanRoster()
+          OS.Emit("RIDE_EVENT", { kind = "L", id = "GkStl", from = "StaleKickMage" })
+          MockState.combat = true
+          MockState.time = MockState.time + 69; OS.RunTickers()
+          MockState.combat = false
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+          assert(#MockState.uninvited == 0 and next(D._bgKick) == nil,
+            "17y-5l >60s stale _bgKick entry must be dropped without uninviting")
+          MockState.inGroup, MockState.groupMembers = false, {}
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+
+          -- 9. Warlock / MageSS busy isolation (GetShift().queue == 0, quickRide == true, incoming QR accepted with MageSS in queue)
+          D.SetAutoInvite(true)
+          D.SetAcceptQuickRides(true)
+          D.SetPrice(20000)
+          D.SetMageScrollPrice(0)
+          D.queue = {
+            { id = "IsoM1", rider = "IsoMage1", rawRider = "IsoMage1", key = OS.Key("IsoMage1"), adapterId = "native", dest = "Orgrimmar", price = 0, isMageScroll = true, status = "accepted", stage = "joined" },
+            { id = "IsoM2", rider = "IsoMage2", rawRider = "IsoMage2", key = OS.Key("IsoMage2"), adapterId = "native", dest = "Orgrimmar", price = 5000, isMageScroll = true, status = "pending", stage = "queued" },
+          }
+          local shIso = D.GetShift()
+          assert(shIso.queue == 0 and shIso.quickRide == true,
+            "17y-5l MageSS riders in queue must NOT make Warlock busy or disable quickRide, got queue=" .. tostring(shIso.queue) .. " quickRide=" .. tostring(shIso.quickRide))
+          MockState.sentAddon = {}
+          OS.Emit("RIDE_REQUEST", { id = "IsoQr1", rider = "IsoQrRider", rawRider = "IsoQrRider", adapterId = "native", dest = "Orgrimmar", price = 15000, isQuickRide = true })
+          local foundIsoQr = false
+          for i = 1, #D.queue do if D.queue[i].id == "IsoQr1" and D.queue[i].isQuickRide == true then foundIsoQr = true end end
+          assert(foundIsoQr, "17y-5l incoming Quick Ride MUST be accepted when only MageSS riders are in queue")
+          -- Now with a Warlock rider in queue, GetShift().queue == 1 and quickRide == false
+          local shBusy = D.GetShift()
+          assert(shBusy.queue == 1 and shBusy.quickRide == false,
+            "17y-5l Warlock rider in queue must set GetShift().queue==1 and quickRide==false")
+          D.queue = {}
+
+          -- 10. Price setup preservation (SetPrice, SetMageScrollPrice, magePriceBox & mageFreeBtn keep Warlock/MageSS prices independent)
+          UI.ShowTab("drive")
+          UI.SetDriveMode("overview")
+          local dp = UI.panels.drive
+          D.SetPrice(25000)
+          D.SetMageScrollPrice(5000)
+          UI.RefreshDrive()
+          assert(OS.db.driver.price == 25000 and OS.db.driver.mageScrollPrice == 5000 and D.GetShift().price == 25000 and D.GetShift().magePrice == 5000,
+            "17y-5l Warlock and MageSS prices must remain independent")
+          dp.mageFreeBtn._scripts["OnClick"](dp.mageFreeBtn)
+          assert(OS.db.driver.mageScrollPrice == 0 and OS.db.driver.price == 25000 and dp.magePriceBox:GetText() == "FREE",
+            "17y-5l mageFreeBtn must set mageScrollPrice=0 ('FREE') without altering Warlock price")
+          D.SetMageScrollPrice(10000)
+          UI.RefreshDrive()
+          assert(OS.db.driver.mageScrollPrice == 10000 and OS.db.driver.price == 25000 and D.GetShift().magePrice == 10000,
+            "17y-5l restoring paid MageSS price must preserve both Warlock and MageSS prices")
+          D.Close()
+        `, "17y-5l All-in-One blue/gold/purple accents, bg-free MageSS auto-invite/pump/QR reserve/anti-spam/2-Mage arrival/layout flush/3s uninvite guards, Warlock-MageSS busy isolation & price setup preservation");
+
+        // 17y-5l Rider 1-click blue MageSS macro button: x-realm token resolution, /targetexact fallback + UNIT_NAME_UPDATE upgrade, disabled states, BAG/COOLDOWN refresh, combat riderBtnDirty defer/flush, Ride tab plain button handoff & Test Mode SimulateMageScroll
+        const L5lRider = createLuaState(`
+          MockState.playerName = "Scroll Mage"
+          MockState.playerClass = "MAGE"
+          MockState.playerLevel = 60
+          MockState.faction = "Horde"
+          MockState.realm = "EU-PvE"
+          MockState.resting = true
+          MockState.liminalScrolls = 2
+          MockState.time = 2000
+        `);
+        runLua(L5lRider, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          local R = OS.Rider
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          -- 1. Cross-realm party & raid unit token resolution
+          MockState.inGroup = true
+          MockState.inRaid = false
+          MockState.groupMembers = {
+            { unit = "party1", name = "Other Guy", connected = true },
+            { unit = "party2", name = "Xhost", realm = "OtherRealm", connected = true },
+          }
+          R.active = {
+            id = "MsXR1",
+            driver = "Xhost",
+            rawDriver = "Xhost-OtherRealm",
+            driverKey = OS.Key("Xhost-OtherRealm"),
+            adapterId = "native",
+            dest = "Orgrimmar",
+            price = 0,
+            isMageScroll = true,
+            stage = "ingroup",
+            status = "accepted",
+          }
+          UI.SyncRiderHud()
+          local rBtn = MockState.frames["OpenSummonRiderHudBtn"]
+          assert(rBtn ~= nil and rBtn:GetAttribute("type") == "macro" and rBtn:GetAttribute("useOnKeyDown") == false,
+            "17y-5l OpenSummonRiderHudBtn must be configured as macro SecureActionButton")
+          assert(rBtn._scripts["OnClick"] == nil and type(rBtn._scripts["PostClick"]) == "function",
+            "17y-5l OpenSummonRiderHudBtn must use PostClick with no OnClick handler")
+          local xrPlan = R.NextButtonPlan()
+          assert(xrPlan.kind == "mage_scroll" and xrPlan.enabled == true and xrPlan.isMageScroll == true and xrPlan.title == "Teleport to Orgrimmar",
+            "17y-5l x-realm MageSS plan mismatch")
+          assert(xrPlan.macro:find("/stopmacro [combat]", 1, true) and xrPlan.macro:find("/dismount [mounted]", 1, true)
+            and xrPlan.macro:find("/target [@party2]", 1, true) and xrPlan.macro:find("/use [@party2] item:213548", 1, true),
+            "17y-5l x-realm party macro mismatch: " .. tostring(xrPlan.macro))
+          assert(rBtn:GetAttribute("macrotext") == xrPlan.macro and rBtn._osAccent == "blue" and rBtn._osDimmed == false,
+            "17y-5l OpenSummonRiderHudBtn must bind blue x-realm macrotext")
+
+          MockState.inRaid = true
+          MockState.groupMembers = {
+            { unit = "raid1", name = "Other Guy", connected = true },
+            { unit = "raid2", name = "Xhost", realm = "OtherRealm", connected = true },
+          }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(rBtn:GetAttribute("macrotext"):find("/target [@raid2]", 1, true) ~= nil,
+            "17y-5l x-realm raid macro must resolve @raid2, got " .. tostring(rBtn:GetAttribute("macrotext")))
+          MockState.inRaid = false
+
+          -- 2. /targetexact sanitized fallback (3-player party with unresolved unit) + UNIT_NAME_UPDATE upgrade to [@party1]
+          MockState.groupMembers = {
+            { unit = "party1", name = "Unknown", connected = true },
+            { unit = "party2", name = "Other", connected = true },
+          }
+          R.active.driver = "Xhost[1];bad"
+          UI.SyncRiderHud()
+          local fbMacro = rBtn:GetAttribute("macrotext")
+          assert(fbMacro:find("/targetexact Xhost1bad", 1, true) ~= nil and not fbMacro:find("/target [@", 1, true)
+            and fbMacro:find("/use item:213548", 1, true) ~= nil,
+            "17y-5l unresolved unit in 3-player party must fall back to sanitized /targetexact, got " .. tostring(fbMacro))
+          MockState.groupMembers = {
+            { unit = "party1", name = "Xhost", realm = "OtherRealm", connected = true },
+            { unit = "party2", name = "Other", connected = true },
+          }
+          OS.FireWowEvent("UNIT_NAME_UPDATE", "party1")
+          assert(rBtn:GetAttribute("macrotext"):find("/target [@party1]", 1, true) ~= nil
+            and rBtn:GetAttribute("macrotext"):find("/use [@party1] item:213548", 1, true) ~= nil
+            and not rBtn:GetAttribute("macrotext"):find("/targetexact", 1, true),
+            "17y-5l UNIT_NAME_UPDATE must upgrade /targetexact fallback to /target [@party1], got " .. tostring(rBtn:GetAttribute("macrotext")))
+          MockState.groupMembers = { { unit = "party1", name = "Xhost", realm = "OtherRealm", connected = true } }
+          R.active.driver = "Xhost"
+
+          -- 3. Disabled states (not_resting / no_scroll / scroll_cd / not_mage) + BAG_UPDATE_DELAYED & SPELL_UPDATE_COOLDOWN refresh
+          MockState.resting = false
+          OS.FireWowEvent("PLAYER_UPDATE_RESTING")
+          local pRest = R.NextButtonPlan()
+          assert(pRest.kind == "mage_scroll" and pRest.enabled == false and pRest.macro == ""
+            and pRest.sub == "Return to a City or Inn (must be Resting)" and rBtn:GetAttribute("macrotext") == "" and rBtn._osDimmed == true,
+            "17y-5l not_resting must disable MageSS button & clear macrotext")
+          MockState.resting = true
+          OS.FireWowEvent("PLAYER_UPDATE_RESTING")
+          assert(rBtn:GetAttribute("macrotext"):find("/target [@party1]", 1, true) ~= nil and rBtn._osDimmed == false,
+            "17y-5l restoring resting must re-enable MageSS button")
+
+          MockState.liminalScrolls = 0
+          OS.FireWowEvent("BAG_UPDATE_DELAYED")
+          local pBag = R.NextButtonPlan()
+          assert(pBag.kind == "mage_scroll" and pBag.enabled == false and pBag.macro == ""
+            and pBag.sub == "No Scroll of Liminal Passage in bags" and rBtn:GetAttribute("macrotext") == "" and rBtn._osDimmed == true,
+            "17y-5l BAG_UPDATE_DELAYED with 0 scrolls must disable button & clear macrotext")
+          MockState.liminalScrolls = 2
+          OS.FireWowEvent("BAG_UPDATE_DELAYED")
+          assert(rBtn:GetAttribute("macrotext"):find("/use [@party1] item:213548", 1, true) ~= nil and rBtn._osDimmed == false,
+            "17y-5l BAG_UPDATE_DELAYED with scrolls restored must re-bind macrotext")
+
+          MockState.liminalScrollCdStart = MockState.time - 15
+          MockState.liminalScrollCdDur = 60
+          OS.FireWowEvent("SPELL_UPDATE_COOLDOWN")
+          local pCd = R.NextButtonPlan()
+          assert(pCd.kind == "mage_scroll" and pCd.enabled == false and pCd.macro == ""
+            and pCd.sub == "Scroll on cooldown (45s left)" and rBtn:GetAttribute("macrotext") == "" and rBtn._osDimmed == true,
+            "17y-5l SPELL_UPDATE_COOLDOWN active CD must disable button & clear macrotext")
+          MockState.liminalScrollCdStart = 0
+          MockState.liminalScrollCdDur = 0
+          OS.FireWowEvent("SPELL_UPDATE_COOLDOWN")
+          assert(rBtn:GetAttribute("macrotext"):find("/use [@party1] item:213548", 1, true) ~= nil and rBtn._osDimmed == false,
+            "17y-5l SPELL_UPDATE_COOLDOWN cleared CD must re-bind macrotext")
+
+          MockState.playerClass = "WARRIOR"
+          UI.SyncRiderHud()
+          local pCls = R.NextButtonPlan()
+          assert(pCls.kind == "mage_scroll" and pCls.enabled == false and pCls.macro == ""
+            and pCls.sub == "Scroll of Liminal Passage requires Mage class" and rBtn:GetAttribute("macrotext") == "" and rBtn._osDimmed == true,
+            "17y-5l not_mage must disable button & clear macrotext")
+          MockState.playerClass = "MAGE"
+          UI.SyncRiderHud()
+          assert(rBtn:GetAttribute("macrotext"):find("/target [@party1]", 1, true) ~= nil and rBtn._osDimmed == false,
+            "17y-5l restoring MAGE class must restore macrotext")
+
+          -- 4. Combat lockdown riderBtnDirty defer/flush (no SetAttribute mutation in combat)
+          local preCombatMacro = rBtn:GetAttribute("macrotext")
+          MockState.combat = true
+          OS.FireWowEvent("PLAYER_REGEN_DISABLED")
+          assert(UI.riderBtnDirty == true and rBtn._osDimmed == true and rBtn._osAttention == false,
+            "17y-5l PLAYER_REGEN_DISABLED must set riderBtnDirty=true & dim RiderHud button")
+          local pCbt = R.NextButtonPlan()
+          assert(pCbt.kind == "mage_scroll" and pCbt.enabled == false and pCbt.macro == "" and pCbt.sub == "Paused during combat",
+            "17y-5l combat NextButtonPlan must report Paused during combat")
+          MockState.groupMembers = {
+            { unit = "party1", name = "Other Guy", connected = true },
+            { unit = "party2", name = "Xhost", realm = "OtherRealm", connected = true },
+          }
+          OS.FireWowEvent("GROUP_ROSTER_UPDATE")
+          assert(UI.riderBtnDirty == true and rBtn:GetAttribute("macrotext") == preCombatMacro,
+            "17y-5l combat SyncRiderHud must defer without mutating secure macrotext")
+          MockState.combat = false
+          OS.FireWowEvent("PLAYER_REGEN_ENABLED")
+          assert(UI.riderBtnDirty == false and rBtn._osDimmed == false
+            and rBtn:GetAttribute("macrotext"):find("/target [@party2]", 1, true) ~= nil,
+            "17y-5l PLAYER_REGEN_ENABLED must flush riderBtnDirty & update macrotext to @party2, got " .. tostring(rBtn:GetAttribute("macrotext")))
+
+          -- 5. Ride tab plain button handoff (MainWindow open clears secure macrotext; clicking hands off to RiderHud)
+          UI.ShowTab("ride")
+          local rideBtn = UI.panels.ride.rideActionBtn
+          assert(UI.frame:IsShown() and not UI.riderHud:IsShown() and rBtn:GetAttribute("macrotext") == "",
+            "17y-5l opening MainWindow must hide RiderHud & clear OpenSummonRiderHudBtn macrotext")
+          assert(rideBtn._osAccent == "blue" and rideBtn._osDimmed == false and rideBtn.text:GetText() == "Teleport to Orgrimmar",
+            "17y-5l Ride tab plain button must show blue Teleport to Orgrimmar")
+          rideBtn._scripts["OnClick"](rideBtn)
+          assert(not UI.frame:IsShown() and UI.riderHud:IsShown()
+            and rBtn:GetAttribute("macrotext"):find("/target [@party2]", 1, true) ~= nil and rBtn._osAccent == "blue",
+            "17y-5l live Ride tab plain button click must close MainWindow & surface blue RiderHud with macrotext")
+
+          R.active = nil
+          MockState.inGroup = false
+          MockState.groupMembers = {}
+          UI.SyncRiderHud()
+
+          -- 6. Test Mode SimulateMageScroll (empty macrotext, 0 outbound traffic, 0 live stats leak)
+          local histBefore = (OS.db.history and OS.db.history.rides) or 0
+          local drvStatsBefore = OS.GetDriverStats().all.rides
+          OS.TestMode.SetEnabled(true)
+          MockState.sentAddon, MockState.sentChat, MockState.invited, MockState.initiatedTrade = {}, {}, {}, {}
+          local tmList = OS.AdapterHost.GetDrivers("Orgrimmar")
+          local tmDrv = nil
+          for i = 1, #tmList do if tmList[i].mageScroll == true then tmDrv = tmList[i]; break end end
+          assert(tmDrv ~= nil, "17y-5l Test Mode must seed a MageSS driver for Orgrimmar")
+          assert(R.BookMageScroll(tmDrv) == true and R.active ~= nil and R.active.isMageScroll == true and R.active._testMode == true)
+          assert(OS.TestMode.SimulateAccept() == true and R.active.stage == "ingroup")
+          if UI.frame and UI.frame:IsShown() then UI.frame:Hide() end
+          UI.SyncRiderHud()
+          local tmPlan = R.NextButtonPlan()
+          assert(tmPlan.kind == "mage_scroll" and tmPlan.enabled == true and tmPlan.isMageScroll == true and tmPlan.macro == "",
+            "17y-5l Test Mode MageSS plan must stay enabled with empty macro")
+          assert(UI.riderHud:IsShown() and rBtn._osAccent == "blue" and rBtn:GetAttribute("macrotext") == "",
+            "17y-5l Test Mode RiderHud button must stay blue with empty macrotext")
+          rBtn._scripts["PostClick"](rBtn, "LeftButton", true)
+          assert(R.active.stage == "ingroup", "17y-5l PostClick must ignore down==true")
+          rBtn._scripts["PostClick"](rBtn, "LeftButton", false)
+          assert(R.active.stage == "summon_accepted",
+            "17y-5l Test Mode PostClick must trigger SimulateMageScroll -> summon_accepted, got " .. tostring(R.active.stage))
+          MockState.time = MockState.time + 1.1
+          OS.RunTickers()
+          assert(R.active.stage == "arrived" and R.active.arrivalSent == true,
+            "17y-5l Test Mode SimulateMageScroll 1s timer must advance to arrived with arrivalSent=true, got " .. tostring(R.active.stage))
+          assert(OS.TestMode.SimulateTrade() == true and R.active.stage == "paid")
+          assert(R.ThankAndLeave() == true and R.active == nil)
+          assert(#MockState.sentAddon == 0 and #MockState.sentChat == 0 and #MockState.invited == 0 and #MockState.initiatedTrade == 0,
+            "17y-5l Test Mode MageSS flow must produce 0 outbound traffic")
+          assert(((OS.db.history and OS.db.history.rides) or 0) == histBefore and OS.GetDriverStats().all.rides == drvStatsBefore,
+            "17y-5l Test Mode MageSS flow must leak 0 live stats")
+          OS.TestMode.SetEnabled(false)
+          assert(((OS.db.history and OS.db.history.rides) or 0) == histBefore,
+            "17y-5l disabling Test Mode must preserve live stats")
+        `, "17y-5l Rider 1-click blue MageSS macro button: x-realm, /targetexact + UNIT_NAME_UPDATE, disabled states, BAG/CD refresh, combat riderBtnDirty, Ride tab handoff & Test Mode SimulateMageScroll");
+
+        // 17y-5l SmarterFilter: OS.SmarterFilter == OS.AdapterHost.SmarterFilter, Emi/Stonard zone/name/AND tokens, aliases (stv/brm/sm), note match, mapID fallback, Ride > List filterBox + hint & GetDrivers exactness
+        const L5lFilter = createLuaState(`
+          MockState.playerName = "Filter Rider"
+          MockState.playerClass = "WARRIOR"
+          MockState.faction = "Horde"
+          MockState.realm = "EU-PvE"
+          local origGetMapInfo = C_Map.GetMapInfo
+          C_Map.GetMapInfo = function(id)
+            if id == 9991 then return { mapID = 9991, name = "Silithus Wastes" } end
+            return origGetMapInfo(id)
+          end
+        `);
+        runLua(L5lFilter, `
+          local OS = OpenSummon
+          local UI = OS.MainWindow
+          local AH = OS.AdapterHost
+          OS.FireWowEvent("ADDON_LOADED", "OpenSummon")
+          OS.FireWowEvent("PLAYER_LOGIN")
+
+          assert(type(OS.SmarterFilter) == "function" and OS.SmarterFilter == AH.SmarterFilter,
+            "17y-5l OS.SmarterFilter must be exported and equal OS.AdapterHost.SmarterFilter")
+          assert(#OS.SmarterFilter({}, "Swamp") == 0 and #OS.SmarterFilter(nil, "Swamp") == 0,
+            "17y-5l SmarterFilter must return empty list for empty/nil input")
+
+          AH.ClearSightings()
+          AH.ReportDriver("native", { name = "Emi", dest = "Stonard", price = 15000, state = "open", seats = 3, faction = "H", note = "fast clickers ready" })
+          AH.ReportDriver("native", { name = "DuroHost", dest = "Orgrimmar", price = 10000, state = "open", seats = 3, faction = "H" })
+          AH.ReportDriver("native", { name = "StvHost", dest = "Booty Bay", price = 15000, state = "open", seats = 3, faction = "H" })
+          AH.ReportDriver("native", { name = "BrmHost", dest = "Blackrock Spire", price = 15000, state = "open", seats = 3, faction = "H" })
+          AH.ReportDriver("native", { name = "SmHost", dest = "Scarlet Monastery", price = 15000, state = "open", seats = 3, faction = "H" })
+          AH.ReportDriver("native", { name = "MapHost", dest = "Custom Camp", mapID = 9991, x = 0.5, y = 0.5, price = 20000, state = "open", seats = 3, faction = "H" })
+
+          local all = AH.GetDrivers("", false)
+          assert(#all == 6, "17y-5l expected 6 drivers, got " .. #all)
+          local same = OS.SmarterFilter(all, "   ")
+          assert(same == all, "17y-5l empty/whitespace query must return input list unchanged")
+
+          local function hasOnly(res, name)
+            return #res == 1 and res[1].name == name
+          end
+          for _, q in ipairs({ "Swamp", "Sorr", "EMI", "ston", "EMI Swamp" }) do
+            local r = OS.SmarterFilter(all, q)
+            assert(hasOnly(r, "Emi"), "17y-5l query '" .. q .. "' must match only Emi, got #" .. #r .. " (" .. tostring(r[1] and r[1].name) .. ")")
+          end
+          local rBad = OS.SmarterFilter(all, "EMI Durotar")
+          assert(#rBad == 0, "17y-5l 'EMI Durotar' must NOT match Emi or non-Emi Durotar driver, got #" .. #rBad)
+          assert(hasOnly(OS.SmarterFilter(all, "Durotar"), "DuroHost"), "17y-5l 'Durotar' must match DuroHost")
+          assert(hasOnly(OS.SmarterFilter(all, "stv"), "StvHost"), "17y-5l alias 'stv' must match Booty Bay driver")
+          assert(hasOnly(OS.SmarterFilter(all, "brm"), "BrmHost"), "17y-5l alias 'brm' must match Blackrock Spire driver")
+          assert(hasOnly(OS.SmarterFilter(all, "sm"), "SmHost"), "17y-5l alias 'sm' must match Scarlet Monastery driver")
+          assert(hasOnly(OS.SmarterFilter(all, "clickers"), "Emi"), "17y-5l note token 'clickers' must match Emi")
+          assert(hasOnly(OS.SmarterFilter(all, "Silithus"), "MapHost"), "17y-5l mapID fallback 'Silithus' must match MapHost")
+
+          -- GetDrivers() exact destination filter remains untouched
+          local gdOrg = AH.GetDrivers("Orgrimmar", false)
+          assert(#gdOrg == 1 and gdOrg[1].name == "DuroHost", "17y-5l GetDrivers('Orgrimmar') exact match must stay intact")
+          assert(#AH.GetDrivers("EMI", false) == 0, "17y-5l GetDrivers('EMI') must stay destination-exact (not driver-name fuzzy)")
+
+          -- Ride > List UI filterBox + 'Where to or driver?' hint + clearFilterBtn
+          UI.ShowTab("ride")
+          UI.SetRideMode("drivers")
+          local rp = UI.panels.ride
+          assert(rp.filterHint ~= nil and rp.filterHint:GetText():find("Where to or driver?", 1, true) ~= nil and rp.filterHint:IsShown(),
+            "17y-5l Ride filterHint must show 'Where to or driver?'")
+          rp.filterBox:SetText("Swamp")
+          rp.filterBox._scripts["OnTextChanged"](rp.filterBox)
+          assert(not rp.filterHint:IsShown(), "17y-5l filterHint must hide when filterBox has text")
+          assert(rp.rows[1]:IsShown() and rp.rows[1].text:GetText():find("Emi", 1, true) ~= nil and not rp.rows[2]:IsShown(),
+            "17y-5l Ride > List filterBox('Swamp') must show only Emi via SmarterFilter")
+          rp.clearFilterBtn._scripts["OnClick"](rp.clearFilterBtn)
+          assert(rp.filterBox:GetText() == "" and rp.filterHint:IsShown() and rp.rows[2]:IsShown(),
+            "17y-5l clearFilterBtn must reset filterBox, restore filterHint & show full list")
+        `, "17y-5l SmarterFilter: export, Emi/Stonard zone+name+AND tokens, aliases stv/brm/sm, note, mapID fallback, Ride filterBox+hint & GetDrivers exactness");
       });
 
       if (subErrs.length > 0) {

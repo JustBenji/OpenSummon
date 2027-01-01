@@ -38,7 +38,7 @@ local function rP()aj,ak=0,0 end
 b.ClearRefusal,b.ActiveChannelName,b.ResetReachProofs=R,function()return r end,rP
 function b.NeedsManualJoin()return x==T0 and u()<=0 end
 local function aV()if V then return T0,C or sF end if D>0 then if o()<D then return T0,C or"refused"end D,C=0 end return F0 end
-local function aW()if not H(GetChannelName)then return T0 end local a,b=ab(GetChannelName,1),ab(GetChannelName,2)return M(a)==sN and a>0 and M(b)==sN and b>0 end
+local function aW()return(a.AreServerChannelsReady and a.AreServerChannelsReady())or F0 end
 local K,v,S,aq
 local function aX()if B then B,N,O,P=F0,T0,k(O),k(P)if K()>0 then n()end end end
 local function aK(b)V,C,D=T0,sF,o()+600 if b then a.NoteChannelCapHit()end n()end
@@ -102,6 +102,7 @@ if not j()then return F0,sD end
 if f()then return T0,sT end
 aq()if t then return F0,"tsu_conflict"end
 if not Z(d)then return F0,"invalid"end
+if d.warlockOpen==F0 then g=k(g)if c and c.on then c=nil end if m then az(F0,F0)end return F0,"warlock_disabled"end
 local r,u,n=ag(),a.PlayerClassAndLevel()local h=d.price
 local e=not F(h)and(M(h)==sN or aa(h)and h:find("^%d+$"))and U(h)or nil
 local p,s=y(d.state,""):lower(),U(d.seats)
@@ -118,7 +119,7 @@ if not m and c and c.on and c.m==q then return T0,0 end
 if i-A<30 then aA(30-i+A)return T0,0 end
 g,c=k(g),{m=q,on=T0,tr=0}return T0,S()
 end
-v=function()if not f()and j()and an()and a.Driver and H(a.Driver.GetShift)then b:BroadcastShift(a.Driver.GetShift())end end
+v=function()if not f()and j()and an()and a.Driver and H(a.Driver.GetShift)then local d=a.Driver.GetShift()if Z(d)and(d.warlockOpen~=F0 or m or(c and c.on))then b:BroadcastShift(d)end end end
 function b:CloseShift()for b=#d,1,-1 do local a=d[b]if a and a.k:sub(1,3)=="ok:"then if a.rid and a.rid~=""then X[a.rid]=nil end Y[a.k:sub(4)]=nil at(d,b)end end return az(F0,F0)end
 function b:BroadcastBounty()return F0,"unsupported"end
 function b:Ping()if f()then return F0,sT end if not j()then return F0,sD end if not x and not z()then K()end return F0,"passive"end
@@ -212,7 +213,9 @@ l.rx=l.rx+1 E[p]=nil i.RemoveDriver(b.id,q)
 elseif J=="req"then
 if B~=sW or t or not an()or a.Driver.state~="open"then return e()end
 local R,D=a.PlayerClassAndLevel()
-local u=U(H(a.Driver.GetShift)and a.Driver.GetShift().price or nil)
+local sh=H(a.Driver.GetShift)and a.Driver.GetShift()or nil
+if Z(sh)and sh.warlockOpen==false then return e()end
+local u=U(Z(sh)and sh.price or nil)
 if R~="WARLOCK"or D<20 or D>100 or not u or u~=T(u)or u<0 or u>99990000 then return e()end
 local M,C=false,a.Driver.queue
 if Z(C)then for S=1,#C do local z=C[S]if z and ac(z.rawRider or z.rider or z.key)==p then M=true break end end end

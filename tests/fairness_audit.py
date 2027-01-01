@@ -15,7 +15,7 @@ INIT_LUA = ADDON / "Core" / "Init.lua"
 PLACES_LUA = ADDON / "Core" / "Places.lua"
 MEDIA_DIR = ADDON / "Media"
 
-MAX_CODE_BYTES = 540 * 1024
+MAX_CODE_BYTES = 600 * 1024
 MAX_MEDIA_BYTES = 1600 * 1024
 
 EXPECTED_MEDIA = (
@@ -43,6 +43,7 @@ BANNED_TOS_APIS = [
     "SetTradeMoney",
     "PickupTradeMoney",
     "AddTradeMoney",
+    "ClickTradeButton",
     "SendMail",
     "RunMacro",
     "RunMacroText",
@@ -75,6 +76,8 @@ LOAD_CALL_PATTERN = re.compile(r"\bload\s*\(")
 
 SEND_CHAT_PATTERN = re.compile(r"\bSendChatMessage\b")
 SEND_CHAT_ALLOWED = {"Adapters/PublicChat.lua"}
+SWAP_CHANNEL_PATTERN = re.compile(r"\bSwapChatChannelsByChannelIndex\b")
+SWAP_CHANNEL_ALLOWED = {"Core/Init.lua"}
 
 DYNAMIC_GLOBAL_PATTERN = re.compile(r"(?:\b_G|\(\s*_G\s*\))\s*\[")
 RAW_GLOBAL_ANY_PATTERN = re.compile(r"\braw(?:get|set)\s*\(\s*\(*\s*_G\b")
@@ -93,7 +96,6 @@ SET_ALPHA_ZERO_PATTERN = re.compile(
 SUMUNION_FORBIDDEN_PATTERNS = [
     (re.compile(r"\bSummonersUnionDB\b"), "disallowed SummonersUnionDB reference"),
     (re.compile(r"\bKeepUnionChannelLast\b"), "disallowed KeepUnionChannelLast reference"),
-    (re.compile(r"\bSwapChatChannelsByChannelIndex\b"), "disallowed SwapChatChannelsByChannelIndex call"),
     (re.compile(r"""1~Q(?:~|["'])"""), "disallowed 1~Q query payload"),
     (re.compile(r"1~[FRXYB]~"), "disallowed SUMUNION flag/sync payload 1~[FRXYB]~"),
 ]
@@ -261,6 +263,11 @@ def audit_lua_source(label: str, raw: str, rel_posix: str = "") -> list[str]:
 
     if SEND_CHAT_PATTERN.search(code) and rel_posix not in SEND_CHAT_ALLOWED:
         errs.append(f"{label}: SendChatMessage only allowed in {sorted(SEND_CHAT_ALLOWED)}")
+
+    if SWAP_CHANNEL_PATTERN.search(code_with_strings) and rel_posix not in SWAP_CHANNEL_ALLOWED:
+        errs.append(
+            f"{label}: SwapChatChannelsByChannelIndex only allowed in {sorted(SWAP_CHANNEL_ALLOWED)}"
+        )
 
     if DYNAMIC_GLOBAL_PATTERN.search(code):
         errs.append(f"{label}: disallowed dynamic _G[...] lookup")

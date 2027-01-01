@@ -5,4 +5,6 @@
     end
   </Binding>
   <Binding name="CLICK OpenSummonCastButton:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK OpenSummonMageCastButton:LeftButton" category="ADDONS"/>
+  <Binding name="CLICK OpenSummonRiderHudBtn:LeftButton" category="ADDONS"/>
 </Bindings>
